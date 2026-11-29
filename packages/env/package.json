@@ -1,0 +1,18 @@
+{
+  "name": "@defied-forge/env",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./web": "./src/web.ts"
+  },
+  "dependencies": {
+    "dotenv": "catalog:",
+    "zod": "catalog:",
+    "@t3-oss/env-nextjs": "^0.13.11"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.3",
+    "@defied-forge/config": "workspace:*"
+  }
+}

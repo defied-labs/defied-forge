@@ -1,0 +1,27 @@
+{
+  "name": "defied-forge",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "turbo dev",
+    "build": "turbo build",
+    "check-types": "turbo check-types",
+    "dev:web": "turbo -F web dev",
+    "test": "pnpm --filter web test"
+  },
+  "packageManager": "pnpm@10.13.1",
+  "dependencies": {
+    "dotenv": "catalog:",
+    "zod": "catalog:",
+    "@defied-forge/env": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.3",
+    "@defied-forge/config": "workspace:*",
+    "turbo": "2.10.11"
+  }
+}
