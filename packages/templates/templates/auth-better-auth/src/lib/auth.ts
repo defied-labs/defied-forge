@@ -1,0 +1,48 @@
+import { betterAuth } from "better-auth";
+import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { nextCookies } from "better-auth/next-js";
+import { db } from "@/db";
+import * as schema from "@/db/schema";
+
+const list = (value: string | undefined) => {
+  const items = (value ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+  return items.length > 0 ? items : undefined;
+};
+
+// BETTER_AUTH_SECRET and BETTER_AUTH_URL are read from the environment (.env locally).
+function createAuth() {
+  if (process.env.NODE_ENV === "production" && !process.env.BETTER_AUTH_URL) {
+    throw new Error("BETTER_AUTH_URL is not set: use the app's public URL (https://...) in production.");
+  }
+  return betterAuth({
+    database: drizzleAdapter(db, { provider: "pg", schema }),
+    emailAndPassword: { enabled: true },
+    advanced: {
+      // Rate limiting keys on the client IP. Which header holds it depends on where the app runs:
+      // see "Deploying" in the README before going live behind a proxy or CDN.
+      ipAddress: {
+        ipAddressHeaders: list(process.env.AUTH_IP_HEADER),
+        trustedProxies: list(process.env.TRUSTED_PROXIES),
+      },
+    },
+    // Keep last: lets Server Actions set the session cookie.
+    plugins: [nextCookies()],
+  });
+}
+
+export type Auth = ReturnType<typeof createAuth>;
+
+let instance: Auth | undefined;
+
+/**
+ * The Better Auth instance, created on first use. `next build` and `docker build` import this
+ * module without secrets; creating it lazily keeps Better Auth's production secret check
+ * (it refuses to run without BETTER_AUTH_SECRET) at request time, where it belongs.
+ */
+export function getAuth(): Auth {
+  instance ??= createAuth();
+  return instance;
+}

@@ -66,9 +66,15 @@ importers:
       '@defied-forge/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@defied-forge/generator':
+        specifier: workspace:*
+        version: link:../../packages/generator
       '@defied-forge/stack-config':
         specifier: workspace:*
         version: link:../../packages/stack-config
+      '@defied-forge/templates':
+        specifier: workspace:*
+        version: link:../../packages/templates
       '@types/node':
         specifier: ^26.6.11
         version: 26.6.11
@@ -96,9 +102,15 @@ importers:
       '@defied-forge/env':
         specifier: workspace:*
         version: link:../../packages/env
+      '@defied-forge/generator':
+        specifier: workspace:*
+        version: link:../../packages/generator
       '@defied-forge/stack-config':
         specifier: workspace:*
         version: link:../../packages/stack-config
+      '@defied-forge/templates':
+        specifier: workspace:*
+        version: link:../../packages/templates
       '@defied/prism-core':
         specifier: ^0.2.1
         version: 0.2.1
@@ -262,11 +274,52 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3
 
+  packages/generator:
+    dependencies:
+      '@defied-forge/stack-config':
+        specifier: workspace:*
+        version: link:../stack-config
+    devDependencies:
+      '@defied-forge/config':
+        specifier: workspace:*
+        version: link:../config
+      '@types/node':
+        specifier: ^26.6.11
+        version: 26.6.11
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@types/node@26.6.11)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(jsdom@29.1.1)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+
   packages/stack-config:
     dependencies:
       zod:
         specifier: 'catalog:'
         version: 4.6.7
+    devDependencies:
+      '@defied-forge/config':
+        specifier: workspace:*
+        version: link:../config
+      '@types/node':
+        specifier: ^26.6.11
+        version: 26.6.11
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@types/node@26.6.11)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(jsdom@29.1.1)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+
+  packages/templates:
+    dependencies:
+      '@defied-forge/generator':
+        specifier: workspace:*
+        version: link:../generator
+      '@defied-forge/stack-config':
+        specifier: workspace:*
+        version: link:../stack-config
     devDependencies:
       '@defied-forge/config':
         specifier: workspace:*

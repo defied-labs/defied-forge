@@ -1,0 +1,254 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { requiredSelections } from "@defied-forge/generator";
+import {
+  ADDONS,
+  AUTHS,
+  type Addon,
+  BACKENDS,
+  DATABASES,
+  DEFAULTS,
+  LAYOUTS,
+  LINTERS,
+  PACKAGE_MANAGERS,
+  type ProjectConfig,
+  projectConfigSchema,
+} from "@defied-forge/stack-config";
+import { describe, expect, it } from "vitest";
+import { collectTemplateFiles, renderFilesModule } from "../src/embed";
+import { MODULES, PNPM_VERSION, VERSIONS, generateProject } from "../src";
+
+/** `forge create shop --yes`. */
+const DEFAULT_STACK: ProjectConfig = { name: "shop", ...DEFAULTS, addons: [...DEFAULTS.addons] };
+
+const MINIMAL: ProjectConfig = { ...DEFAULT_STACK, database: "none", auth: "none", addons: [], lint: "none" };
+
+describe("embedded templates", () => {
+  it("src/generated/files.ts matches templates/** (run `pnpm --filter @defied-forge/templates embed`)", () => {
+    const root = fileURLToPath(new URL("../templates", import.meta.url));
+    const committed = readFileSync(fileURLToPath(new URL("../src/generated/files.ts", import.meta.url)), "utf8").replace(/\r\n/g, "\n");
+    expect(committed).toBe(renderFilesModule(collectTemplateFiles(root)));
+  });
+});
+
+describe("golden: the default stack", () => {
+  const { tree, modules, pending, env, nextSteps } = generateProject(DEFAULT_STACK);
+
+  it("selects every default module, with nothing pending", () => {
+    expect(modules).toEqual(["base", "pm/pnpm", "db/postgres-drizzle", "auth/better-auth", "lint/biome", "addon/docker", "addon/github-actions", "addon/vitest"]);
+    expect(pending).toEqual([]);
+  });
+
+  it("produces exactly this file list", () => {
+    expect([...tree.keys()]).toMatchSnapshot();
+  });
+
+  it("every generated file's contents (except Prism's vendored components, covered by the snapshot test)", () => {
+    const own = [...tree].filter(([path]) => !/^src\/components\/ui\/[A-Z]\w+\.tsx$/.test(path));
+    expect(Object.fromEntries(own)).toMatchSnapshot();
+  });
+
+  it("key files", () => {
+    for (const path of ["package.json", "src/app/page.tsx", "next.config.ts", "src/db/schema.ts", "compose.yaml", ".github/workflows/ci.yml", ".env.example"]) {
+      expect(tree.get(path), path).toMatchSnapshot(path);
+    }
+    expect(tree.get("biome.json")).toContain(`schemas/${VERSIONS["@biomejs/biome"]}/schema.json`);
+    expect(JSON.parse(tree.get("package.json") ?? "").packageManager).toBe(`pnpm@${PNPM_VERSION}`);
+  });
+
+  it("asks for a random local auth secret, and documents but never fills it in .env.example", () => {
+    expect(env.find((variable) => variable.key === "BETTER_AUTH_SECRET")?.local).toBe("secret");
+    expect(tree.get(".env.example")).toMatch(/^BETTER_AUTH_SECRET=$/m);
+  });
+
+  it("tells the user to start Postgres and push the schema", () => {
+    expect(nextSteps).toEqual([
+      { command: "docker compose up -d db", note: "start Postgres" },
+      { script: "db:push", note: "create the tables" },
+    ]);
+  });
+
+  it("names the project only in package.json and README", () => {
+    const holders = [...tree].filter(([, content]) => content.includes("shop")).map(([path]) => path);
+    expect(holders.sort()).toEqual(["README.md", "package.json"]);
+  });
+
+  it("ships dotfiles (and dot-folders) under their real names and the MIT-0 notice", () => {
+    expect(tree.has(".gitignore")).toBe(true);
+    expect(tree.has(".gitattributes")).toBe(true);
+    expect(tree.has(".dockerignore")).toBe(true);
+    expect([...tree.keys()].some((path) => path.split("/").some((segment) => segment.startsWith("dot-")))).toBe(false);
+    expect(tree.get(".gitignore")).toMatch(/^\.env\*$/m);
+    expect(tree.get(".gitignore")).toMatch(/^!\.env\.example$/m);
+    expect(tree.get(".dockerignore")).toMatch(/^\.env\*$/m);
+    expect(tree.get("README.md")).toContain("MIT-0");
+  });
+});
+
+describe("golden: minimal stack (no database, auth, addons or linter)", () => {
+  const { tree, modules, pending, nextSteps } = generateProject(MINIMAL);
+
+  it("selects only base and pnpm, leaves no empty slot behind, and needs no extra steps", () => {
+    expect(modules).toEqual(["base", "pm/pnpm"]);
+    expect(pending).toEqual([]);
+    expect(nextSteps).toEqual([]);
+    expect(tree.has(".env.example")).toBe(false);
+    expect(tree.get("src/app/page.tsx")).toMatchSnapshot();
+    expect(tree.get("next.config.ts")).not.toContain("standalone");
+  });
+});
+
+describe("cross-module slots", () => {
+  it("Postgres + Docker without auth: compose has db, migrate and app wired, README says how to start Postgres", () => {
+    const { tree } = generateProject({ ...DEFAULT_STACK, auth: "none" });
+    expect(tree.get("compose.yaml")).toMatchSnapshot();
+    expect(tree.get("compose.yaml")).toContain('"127.0.0.1:5432:5432"');
+    expect(tree.get("README.md")).toContain("docker compose up -d db");
+    expect(tree.get(".env.example")).not.toContain("docker");
+  });
+
+  it("README without Docker tells you to point DATABASE_URL at your own Postgres", () => {
+    const readme = generateProject({ ...DEFAULT_STACK, addons: [] }).tree.get("README.md") ?? "";
+    expect(readme).toContain("Set `DATABASE_URL` in `.env` to your Postgres.");
+    expect(readme).not.toContain("docker compose");
+  });
+
+  it("Postgres without Better Auth still exports a module from schema.ts", () => {
+    const { tree } = generateProject({ ...DEFAULT_STACK, auth: "none" });
+    expect(tree.get("src/db/schema.ts")).toContain("export {};");
+    expect(tree.has("src/db/auth-schema.ts")).toBe(false);
+  });
+
+  it("Postgres without Docker: no compose file, and the next step says where DATABASE_URL goes", () => {
+    const { tree, nextSteps } = generateProject({ ...DEFAULT_STACK, addons: ["vitest"] });
+    expect(tree.has("compose.yaml")).toBe(false);
+    expect(nextSteps[0]).toEqual({ text: "Point DATABASE_URL in .env at your Postgres" });
+  });
+
+  it("Docker without a database: compose has only the app service", () => {
+    const { tree } = generateProject({ ...DEFAULT_STACK, database: "none", auth: "none" });
+    expect(tree.get("compose.yaml")).not.toContain("postgres");
+    expect(tree.get("compose.yaml")).not.toContain("volumes:");
+  });
+});
+
+/**
+ * What the modules really generate today (M1). Update deliberately when a module lands,
+ * together with the build test that proves it.
+ */
+const IMPLEMENTED_ALWAYS = ["layout:single", "backend:next", "lint:biome", "packageManager:pnpm", "database:postgres-drizzle", "addon:vitest"];
+
+/** Selections whose module also depends on another choice (pnpm-only addons, Better Auth on Postgres only). */
+function implementedFor(config: ProjectConfig): ReadonlySet<string> {
+  const pnpm = config.packageManager === "pnpm";
+  return new Set([
+    ...IMPLEMENTED_ALWAYS,
+    ...(pnpm ? ["addon:docker", "addon:github-actions"] : []),
+    ...(config.database === "postgres-drizzle" ? ["auth:better-auth"] : []),
+  ]);
+}
+
+describe("every combination", () => {
+  const configs = allConfigs();
+
+  it("covers the full 1800-combination space", () => {
+    expect(configs).toHaveLength(25 * 2 ** ADDONS.length * LINTERS.length * PACKAGE_MANAGERS.length);
+  });
+
+  it("generates without a GeneratorError, with no leftover markers, and reports pending honestly", () => {
+    for (const config of configs) {
+      const { tree, pending } = generateProject(config);
+      for (const [path, content] of tree) {
+        expect(content, path).not.toMatch(/forge:slot|__[a-z][a-zA-Z0-9]*__/);
+      }
+      // Exact, against a hand-kept list: a module claiming more than it generates fails here.
+      const implemented = implementedFor(config);
+      expect(pending, JSON.stringify(config)).toEqual(requiredSelections(config).filter((selection) => !implemented.has(selection)));
+      expect(JSON.parse(tree.get("package.json") ?? "").name).toBe(config.name);
+    }
+  });
+
+  it("every import resolves (files in the tree, packages in package.json) and every next-step script exists", () => {
+    const seen = new Set<string>();
+    for (const config of configs) {
+      const { tree, nextSteps } = generateProject(config);
+      const hash = createHash("sha1");
+      for (const [path, content] of tree) hash.update(path).update(" ").update(content).update(" ");
+      const key = hash.digest("hex");
+      if (seen.has(key)) continue; // many configs produce identical trees
+      seen.add(key);
+      const label = JSON.stringify(config);
+      const manifest = JSON.parse(tree.get("package.json") ?? "{}") as Record<string, Record<string, string> | undefined>;
+      const packages = new Set([...Object.keys(manifest.dependencies ?? {}), ...Object.keys(manifest.devDependencies ?? {})]);
+      for (const [path, content] of tree) {
+        if (!/\.(ts|tsx|mts|mjs)$/.test(path)) continue;
+        for (const specifier of importSpecifiers(content)) {
+          if (specifier.startsWith("node:")) continue;
+          if (specifier.startsWith(".") || specifier.startsWith("@/")) {
+            expect(resolvesInTree(tree, path, specifier), `${label}\n${path} imports ${specifier}`).toBe(true);
+          } else {
+            expect(packages, `${label}\n${path} imports ${specifier}`).toContain(packageName(specifier));
+          }
+        }
+      }
+      for (const step of nextSteps) {
+        if ("script" in step) expect(Object.keys(manifest.scripts ?? {}), `${label}: next step ${step.script}`).toContain(step.script);
+      }
+    }
+    expect(seen.size).toBeGreaterThan(10);
+  }, 60_000);
+
+  it("every module claims only selections that exist in stack-config", () => {
+    const valid = new Set(configs.flatMap((config) => requiredSelections(config)));
+    for (const module of MODULES) {
+      for (const config of configs) {
+        if (!module.when(config)) continue;
+        for (const selection of module.implements(config)) expect(valid, `${module.id}: ${selection}`).toContain(selection);
+      }
+    }
+  });
+});
+
+/** `import ... from "x"` (also multi-line and `import type`), `export ... from "x"`, and bare `import "x"`. */
+function importSpecifiers(content: string): string[] {
+  const fromClauses = [...content.matchAll(/\b(?:import|export)\b[^;]*?\bfrom\s*["']([^"']+)["']/g)].map((match) => match[1] ?? "");
+  const sideEffects = [...content.matchAll(/^\s*import\s*["']([^"']+)["']/gm)].map((match) => match[1] ?? "");
+  return [...fromClauses, ...sideEffects];
+}
+
+function packageName(specifier: string): string {
+  const parts = specifier.split("/");
+  return specifier.startsWith("@") ? parts.slice(0, 2).join("/") : (parts[0] ?? specifier);
+}
+
+/** Resolves like TypeScript's bundler resolution with the `@/* -> src/*` path: exact, extensions, or index. */
+function resolvesInTree(tree: ReadonlyMap<string, string>, from: string, specifier: string): boolean {
+  const base = specifier.startsWith("@/") ? `src/${specifier.slice(2)}` : joinPosix(from.slice(0, from.lastIndexOf("/") + 1), specifier);
+  return ["", ".ts", ".tsx", "/index.ts", "/index.tsx"].some((suffix) => tree.has(`${base}${suffix}`));
+}
+
+function joinPosix(directory: string, relativePath: string): string {
+  const segments: string[] = directory.split("/").filter(Boolean);
+  for (const segment of relativePath.split("/")) {
+    if (segment === "..") segments.pop();
+    else if (segment !== ".") segments.push(segment);
+  }
+  return segments.join("/");
+}
+
+function allConfigs(): ProjectConfig[] {
+  const addonSets: Addon[][] = Array.from({ length: 2 ** ADDONS.length }, (_, mask) => ADDONS.filter((_a, bit) => (mask >> bit) & 1));
+  const configs: ProjectConfig[] = [];
+  for (const layout of LAYOUTS)
+    for (const backend of BACKENDS)
+      for (const database of DATABASES)
+        for (const auth of AUTHS)
+          for (const addons of addonSets)
+            for (const lint of LINTERS)
+              for (const packageManager of PACKAGE_MANAGERS) {
+                const config = { name: "shop", layout, backend, database, auth, addons, lint, packageManager };
+                if (projectConfigSchema.safeParse(config).success) configs.push(config);
+              }
+  return configs;
+}

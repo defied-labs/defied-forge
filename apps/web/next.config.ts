@@ -14,7 +14,7 @@ const turbopackRoot = existsSync(join(workspaceRoot, "packages"))
 
 const nextConfig: NextConfig = {
   // Workspace packages ship TypeScript source.
-  transpilePackages: ["@defied-forge/brand", "@defied-forge/stack-config"],
+  transpilePackages: ["@defied-forge/brand", "@defied-forge/generator", "@defied-forge/stack-config", "@defied-forge/templates"],
   typedRoutes: true,
   reactCompiler: true,
   turbopack: {

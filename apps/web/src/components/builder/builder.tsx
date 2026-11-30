@@ -130,8 +130,8 @@ export function Builder() {
           <CardHeader>
             <CardTitle level={2}>Your command</CardTitle>
             <CardDescription>
-              Runs without prompts. Today it validates the stack and writes
-              forge.json; generation is in progress.
+              Runs without prompts. The default stack is generated in full;
+              options not generated yet are recorded in forge.json and listed.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-5">

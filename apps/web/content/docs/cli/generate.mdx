@@ -1,0 +1,25 @@
+---
+title: forge generate
+description: Generate a project again from an existing forge.json.
+---
+
+```bash
+forge generate [target] [options]
+```
+
+Reads `forge.json` (version `1`), validates it with the same schema and rules as `forge create`, and writes the project into
+`target`: a missing or empty folder. With no `target`, the folder is named after the `name` in `forge.json`. It never prompts.
+
+The same `forge.json` and CLI version always produce the same files, byte for byte.
+
+## Options
+
+| Option | Effect |
+| --- | --- |
+| `--config <path>` | The `forge.json` to read. Defaults to `./forge.json`. |
+| `--git`, `--no-git` | Initialize a git repository with one commit. Default: on. |
+| `--install`, `--no-install` | Install dependencies with the package manager in `forge.json`. Default: off. |
+| `--theme <dark\|light>` | Terminal colors, as for `forge create`. |
+
+A `forge.json` with another version, an unknown key or a combination the rules reject is refused with exit code `1`, and
+nothing is written.

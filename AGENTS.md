@@ -32,6 +32,8 @@ defied-forge/
 │   ├── brand/       # Brand overrides (mint #5ad1a1) on Prism tokens: feeds web theme CSS + CLI palette
 │   ├── cli-ui/      # CLI design system: Ink 8 + @inkjs/ui themed from @defied-forge/brand
 │   ├── stack-config/# Single source of truth for options, rules, flags, command builder (CLI + web)
+│   ├── generator/   # Pure engine: ProjectConfig + modules -> VirtualTree (slots, placeholders, package.json merge, conflicts)
+│   ├── templates/   # Modules (one per option value), template files (templates/**), pinned versions catalog
 │   ├── config/      # Shared tsconfig
 │   ├── env/         # Typed env
 ```
@@ -42,6 +44,13 @@ defied-forge/
 - `pnpm-workspace.yaml` `packageExtensions` gives `@inkjs/ui` and `ink-testing-library` the React/Ink peers they forget to declare; without it they load apps/web's React and Ink fails with "Invalid hook call".
 - Test Ink render errors with `renderToString` (rethrows); live `render` routes them to Ink's ErrorBoundary.
 - Run options (`git`, `install`, in `stack-config/src/run.ts`) are not `ProjectConfig` and never reach `forge.json`. The wizard asks them only when it runs; fully-flagged commands (the builder's) use `RUN_DEFAULTS`, and `buildCreateCommand` emits `--no-git`/`--install` only for non-defaults.
+- Generator: `packages/generator` is pure (no I/O); `packages/templates` holds modules + files. Template files live in `templates/<module>/**` (`dot-<name>` becomes `.<name>`) and are embedded into `src/generated/files.ts`: after editing any template run `pnpm --filter @defied-forge/templates embed` (a drift test fails otherwise). Placeholders are `__name__` (not `{{}}`); slots are whole-line `forge:slot <name>` comments. Dependencies are listed by name; versions only in `src/versions.ts`.
+- Prism components in generated apps come from `pnpm --filter @defied-forge/templates sync:prism` (pinned prism-cli, network). Never edit `templates/base/src/components/ui/*.tsx` except the `index.ts` barrel.
+- A config value with no module is reported as `pending` ("Not generated yet"), never dropped. The project name lives only in `package.json`/README (TS reads it from package.json) so long names can't break formatter checks.
+- M2 modules: `pm/pnpm`, `db/postgres-drizzle`, `auth/better-auth`, `addon/docker`, `addon/github-actions`, `addon/vitest` (order in `packages/templates/src/index.ts` = slot fill order). Docker/GitHub Actions are pnpm-only until M3; Better Auth needs Postgres. Cross-module fills use `slots(config)` and the other module's `when` (see db-postgres-drizzle.ts).
+- Env vars come from modules (`env`); the CLI writes the local `.env` (random secrets, `local: "secret"`), never the pure generator. Better Auth is created lazily (`getAuth()`) so builds without secrets stay clean; `AuthStatus` awaits `headers()` before `getAuth()` on purpose.
+- The build test needs Docker (`FORGE_SKIP_DOCKER=1` skips only Docker parts). It strips Vitest's injected env (BASE_URL, NODE_ENV...) from child processes: Better Auth's client reads BASE_URL.
+- `pnpm --filter @defied/forge-cli test:build` installs, lints, type-checks, builds and serves a generated project (slow, online; CI job `generate-build`). The writer stages into `.<name>.forge-<hex>` and renames into place.
 - `apps/cli` e2e tests run `dist/`; a running `pnpm dev` (`tsup --watch`) rebuilds it mid-run on source edits and causes spurious `MODULE_NOT_FOUND`. Stop dev or re-run.
 
 ### Web notes

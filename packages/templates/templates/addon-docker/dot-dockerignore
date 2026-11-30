@@ -1,0 +1,8 @@
+node_modules
+.next
+.git
+# Secrets never go into the image (Next copies .env* into .next/standalone): pass them at runtime.
+.env*
+!.env.example
+npm-debug.log*
+pnpm-debug.log*

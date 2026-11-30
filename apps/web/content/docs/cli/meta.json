@@ -1,4 +1,4 @@
 {
   "title": "CLI",
-  "pages": ["create", "exit-codes", "environment"]
+  "pages": ["create", "generate", "exit-codes", "environment"]
 }

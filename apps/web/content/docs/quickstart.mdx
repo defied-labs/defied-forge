@@ -23,7 +23,9 @@ Without a terminal (CI, scripts) Forge never waits for input: it fails with exit
 
 ## Check the result
 
-Forge creates `my-app/forge.json` and refuses to touch a folder that already has files in it.
+Forge writes the project to `my-app/` (with `forge.json` at its root) and refuses to touch a folder that already has files in
+it. It then prints the next steps in order: `cd my-app`, install, start Postgres, push the schema and start the dev server.
+Sign up at `http://localhost:3000/sign-up`.
 
 ```json title="my-app/forge.json"
 {

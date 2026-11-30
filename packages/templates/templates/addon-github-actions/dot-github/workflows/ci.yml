@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Least privilege: the workflow only reads the repository.
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Lint, type check, test, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Reads the pnpm version from package.json "packageManager".
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Once pnpm-lock.yaml is committed, CI installs exactly what you tested locally.
+      - name: Install
+        run: if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else pnpm install --no-frozen-lockfile; fi
+      - name: Lint
+        run: pnpm run --if-present lint
+      - name: Type check
+        run: pnpm check-types
+      - name: Test
+        run: pnpm run --if-present test
+      - name: Build
+        run: pnpm build

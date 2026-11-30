@@ -1,0 +1,25 @@
+/**
+ * Refreshes the Prism component snapshot in templates/base from the pinned prism-cli:
+ *   pnpm --filter @defied-forge/templates sync:prism
+ *
+ * Runs at template-build time, never inside `forge create`: generation stays offline
+ * and deterministic. Commit the result. test/prism-snapshot.test.ts (network, opt-in)
+ * fails if the snapshot no longer matches what the pinned CLI produces.
+ */
+import { cpSync, mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { prismSnapshot } from "../src/prism-sync.ts";
+
+const base = fileURLToPath(new URL("../templates/base", import.meta.url));
+const snapshot = prismSnapshot();
+try {
+  const target = join(base, "src/components/ui");
+  // Only component files are replaced: the hand-written "use client" barrel (index.ts) stays.
+  mkdirSync(target, { recursive: true });
+  for (const file of snapshot.components) cpSync(join(snapshot.dir, "src/components/ui", file), join(target, file));
+  cpSync(join(snapshot.dir, "prism.json"), join(base, "prism.json"));
+  console.log(`Synced ${snapshot.components.length} components from @defied/prism-cli@${snapshot.version}`);
+} finally {
+  rmSync(snapshot.dir, { recursive: true, force: true });
+}

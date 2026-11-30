@@ -1,0 +1,1216 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`cross-module slots > Postgres + Docker without auth: compose has db, migrate and app wired, README says how to start Postgres 1`] = `
+"# Local stack. \`docker compose up --build\` runs everything; data lives in named volumes
+# (\`docker compose down -v\` wipes it). The credentials below are for local development only.
+services:
+  app:
+    build: .
+    ports:
+      - "3000:3000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@db:5432/app
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: app
+    ports:
+      # Local machine only: the app container reaches it as db:5432 without this.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d app"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+  # One-shot: creates/updates the tables before the app starts (development schema sync).
+  migrate:
+    build:
+      context: .
+      target: build
+    command: ["pnpm", "db:push", "--force"]
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@db:5432/app
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  pgdata:
+"
+`;
+
+exports[`golden: minimal stack (no database, auth, addons or linter) > selects only base and pnpm, leaves no empty slot behind, and needs no extra steps 1`] = `
+"import { ToastDemo } from "@/components/toast-demo";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui";
+import { SITE_NAME } from "@/lib/site";
+
+const INCLUDED = [
+  "Next.js App Router with TypeScript",
+  "Tailwind CSS v4",
+  "Defied Prism components in src/components/ui",
+];
+
+export default function Home() {
+  return (
+    <main className="mx-auto flex min-h-dvh max-w-2xl flex-col justify-center px-prism-4 py-prism-12">
+      <Card variant="outlined">
+        <CardHeader>
+          <CardTitle level={1}>{SITE_NAME}</CardTitle>
+          <CardDescription>
+            Created with Defied Forge. Edit <code className="font-prism-mono">src/app/page.tsx</code> to get started.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <ul className="flex list-disc flex-col gap-prism-1 pl-prism-5 text-prism-sm text-prism-muted-fg">
+            {INCLUDED.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </CardContent>
+        <CardFooter className="flex flex-wrap items-center justify-between gap-prism-4">
+          <ToastDemo />
+        </CardFooter>
+      </Card>
+    </main>
+  );
+}
+"
+`;
+
+exports[`golden: the default stack > every generated file's contents (except Prism's vendored components, covered by the snapshot test) 1`] = `
+{
+  ".dockerignore": "node_modules
+.next
+.git
+# Secrets never go into the image (Next copies .env* into .next/standalone): pass them at runtime.
+.env*
+!.env.example
+npm-debug.log*
+pnpm-debug.log*
+",
+  ".env.example": "# Postgres connection string.
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/app
+
+# Signs sessions and cookies. Generate one with \`openssl rand -base64 32\`; never commit the real value.
+BETTER_AUTH_SECRET=
+
+# Public URL of the app (Better Auth's base URL). Required in production, with https.
+BETTER_AUTH_URL=http://localhost:3000
+
+# Header holding the real client IP for rate limiting, set by your proxy/CDN (e.g. cf-connecting-ip). Empty: x-forwarded-for.
+AUTH_IP_HEADER=
+
+# Comma-separated IPs/CIDRs of proxies that append to x-forwarded-for (e.g. your load balancer). Empty: none.
+TRUSTED_PROXIES=
+",
+  ".gitattributes": "# LF everywhere, so Windows checkouts don't flood diffs or break shell scripts.
+* text=auto eol=lf
+",
+  ".github/workflows/ci.yml": "name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Least privilege: the workflow only reads the repository.
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Lint, type check, test, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Reads the pnpm version from package.json "packageManager".
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Once pnpm-lock.yaml is committed, CI installs exactly what you tested locally.
+      - name: Install
+        run: if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else pnpm install --no-frozen-lockfile; fi
+      - name: Lint
+        run: pnpm run --if-present lint
+      - name: Type check
+        run: pnpm check-types
+      - name: Test
+        run: pnpm run --if-present test
+      - name: Build
+        run: pnpm build
+",
+  ".gitignore": "# dependencies
+node_modules/
+
+# Next.js
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+
+# env files hold secrets (.env, .env.local, .env.production...); .env.example is the committed template
+.env*
+!.env.example
+
+# logs and OS files
+npm-debug.log*
+pnpm-debug.log*
+.DS_Store
+",
+  "Dockerfile": "# syntax=docker/dockerfile:1
+# Production image: Next.js standalone output on Node 22, running as a non-root user.
+
+FROM node:22-alpine AS base
+ENV NEXT_TELEMETRY_DISABLED=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN corepack enable
+WORKDIR /app
+
+FROM base AS deps
+COPY package.json pnpm-lock.yaml* ./
+# Once pnpm-lock.yaml is committed, installs are reproducible; before that, pnpm resolves fresh.
+RUN if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else pnpm install; fi
+
+FROM base AS build
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+RUN pnpm build
+
+FROM node:22-alpine AS runner
+WORKDIR /app
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
+RUN addgroup -S -g 1001 nodejs && adduser -S -u 1001 -G nodejs nextjs
+COPY --from=build --chown=nextjs:nodejs /app/public ./public
+COPY --from=build --chown=nextjs:nodejs /app/.next/standalone ./
+COPY --from=build --chown=nextjs:nodejs /app/.next/static ./.next/static
+USER nextjs
+EXPOSE 3000
+CMD ["node", "server.js"]
+",
+  "README.md": "# shop
+
+Created with Defied Forge. \`forge.json\` records the stack it was generated from.
+
+## Develop
+
+Install dependencies with the package manager you chose, then:
+
+| Script        | What it does                                  |
+| ------------- | --------------------------------------------- |
+| \`dev\`         | Start the dev server on http://localhost:3000 |
+| \`build\`       | Production build                              |
+| \`start\`       | Serve the production build                    |
+| \`check-types\` | Generate route types and run the type checker |
+
+## UI
+
+Components live in \`src/components/ui\` as source: they are yours to edit. They come from
+[Defied Prism](https://www.npmjs.com/package/@defied/prism-cli); add more with \`npx @defied/prism-cli add <name>\`.
+Import them from \`@/components/ui\`.
+
+## Database
+
+PostgreSQL through Drizzle ORM. Tables live in \`src/db\`: export new ones from \`src/db/schema.ts\`.
+
+Start a local Postgres with \`docker compose up -d db\` (it matches \`DATABASE_URL\` in \`.env\`).
+
+- \`db:push\` syncs the schema to the database in \`DATABASE_URL\`. Development only: it can drop columns.
+- \`db:generate\` writes SQL migrations to \`drizzle/\`; commit them.
+- \`db:migrate\` applies those migrations. Run it against production before deploying a schema change.
+- \`db:studio\` opens a data browser.
+
+## Authentication
+
+Better Auth with email and password: \`/sign-up\`, \`/sign-in\`, and the session on the home page.
+Server code reads the session with \`getAuth().api.getSession({ headers })\` from \`src/lib/auth.ts\`;
+client components use \`authClient\` from \`src/lib/auth-client.ts\`. Add OAuth providers in \`src/lib/auth.ts\`.
+
+### Deploying
+
+- \`BETTER_AUTH_SECRET\`: \`.env\` has a random one for this machine. Use a different one in production
+  (\`openssl rand -base64 32\`), set in your platform's environment, never in the image or the repository.
+- \`BETTER_AUTH_URL\`: the public \`https://\` URL. The app refuses to start in production without it, and requests
+  from any other origin are rejected.
+- Sign-in is rate limited per client IP. Behind a proxy or CDN, tell Better Auth where the real IP is, or every
+  visitor shares one limit: \`AUTH_IP_HEADER\` (e.g. \`cf-connecting-ip\` on Cloudflare) or \`TRUSTED_PROXIES\`
+  (your load balancer's addresses). Without a proxy, clients can spoof \`x-forwarded-for\`: put one in front in production.
+
+## Lint and format
+
+Biome: \`lint\` checks, \`format\` fixes. Prism's components in \`src/components/ui\` are excluded (\`prism sync\` rewrites them).
+
+## Docker
+
+\`docker compose up --build\` runs everything locally: the app, its services and a one-shot step that creates the
+tables. \`docker build .\` produces the production image (Next.js standalone output, non-root user). Secrets are never
+baked in: pass the variables listed in \`.env.example\` at runtime. Don't deploy a \`.next/standalone\` built on your
+machine: Next copies your \`.env\` into it.
+
+## CI
+
+\`.github/workflows/ci.yml\` runs lint, type check, tests and build on every push to \`main\` and every pull request.
+Commit \`pnpm-lock.yaml\` so CI installs exactly what you tested.
+
+## Tests
+
+Vitest: \`test\` runs the suite once, \`test:watch\` reruns on change. Tests live next to the code as \`*.test.ts\`.
+
+## License
+
+The generated code belongs to you, with no restrictions (MIT-0). Defied Forge claims no rights over it.
+",
+  "biome.json": "{
+  "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
+  "files": {
+    "includes": ["**", "!.next", "!next-env.d.ts", "!prism.json", "!forge.json", "!src/components/ui"]
+  },
+  "formatter": { "enabled": true, "indentStyle": "space", "lineWidth": 120 },
+  "linter": { "enabled": true },
+  "assist": { "actions": { "source": { "organizeImports": "on" } } }
+}
+",
+  "compose.yaml": "# Local stack. \`docker compose up --build\` runs everything; data lives in named volumes
+# (\`docker compose down -v\` wipes it). The credentials below are for local development only.
+services:
+  app:
+    build: .
+    ports:
+      - "3000:3000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@db:5432/app
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: app
+    ports:
+      # Local machine only: the app container reaches it as db:5432 without this.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d app"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+  # One-shot: creates/updates the tables before the app starts (development schema sync).
+  migrate:
+    build:
+      context: .
+      target: build
+    command: ["pnpm", "db:push", "--force"]
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@db:5432/app
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  pgdata:
+",
+  "drizzle.config.ts": "import { defineConfig } from "drizzle-kit";
+
+// drizzle-kit doesn't read .env by itself. In CI and Docker the variables come from the environment.
+try {
+  process.loadEnvFile();
+} catch {
+  // No .env file: use the environment as is.
+}
+
+const url = process.env.DATABASE_URL;
+if (!url) throw new Error("DATABASE_URL is not set: copy .env.example to .env, or export it.");
+
+export default defineConfig({
+  dialect: "postgresql",
+  schema: "./src/db/schema.ts",
+  out: "./drizzle",
+  dbCredentials: { url },
+});
+",
+  "next.config.ts": "import type { NextConfig } from "next";
+
+const nextConfig: NextConfig = {
+  // Type-safe <Link href>: a typo in a route fails \`check-types\` instead of shipping a 404.
+  typedRoutes: true,
+  // Self-contained server in .next/standalone, used by the Dockerfile.
+  output: "standalone",
+};
+
+export default nextConfig;
+",
+  "package.json": "{
+  "name": "shop",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "packageManager": "pnpm@10.34.9",
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  },
+  "type": "module",
+  "scripts": {
+    "build": "next build",
+    "check-types": "next typegen && tsc --noEmit",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "db:push": "drizzle-kit push",
+    "db:studio": "drizzle-kit studio",
+    "dev": "next dev",
+    "format": "biome check --write .",
+    "lint": "biome check .",
+    "start": "next start",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@defied/prism-core": "0.2.1",
+    "@defied/prism-react": "0.2.0",
+    "@defied/prism-tokens": "0.2.0",
+    "better-auth": "1.7.29",
+    "drizzle-orm": "0.45.4",
+    "next": "16.4.6",
+    "pg": "8.23.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "22.20.7",
+    "@types/pg": "8.23.1",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "drizzle-kit": "0.31.11",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}
+",
+  "postcss.config.mjs": "const config = {
+  plugins: ["@tailwindcss/postcss"],
+};
+
+export default config;
+",
+  "prism.json": "{
+  "framework": "react",
+  "styling": "tailwind",
+  "componentsPath": "src/components/ui",
+  "components": [
+    "button",
+    "input",
+    "label",
+    "field",
+    "card",
+    "icon-button",
+    "toast"
+  ]
+}
+",
+  "public/robots.txt": "User-agent: *
+Allow: /
+",
+  "src/app/(auth)/sign-in/page.tsx": "import type { Metadata } from "next";
+import { AuthForm } from "@/components/auth/auth-form";
+
+export const metadata: Metadata = { title: "Sign in" };
+
+export default function SignInPage() {
+  return (
+    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-prism-4 py-prism-12">
+      <AuthForm mode="sign-in" />
+    </main>
+  );
+}
+",
+  "src/app/(auth)/sign-up/page.tsx": "import type { Metadata } from "next";
+import { AuthForm } from "@/components/auth/auth-form";
+
+export const metadata: Metadata = { title: "Create an account" };
+
+export default function SignUpPage() {
+  return (
+    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-prism-4 py-prism-12">
+      <AuthForm mode="sign-up" />
+    </main>
+  );
+}
+",
+  "src/app/api/auth/[...all]/route.ts": "import { toNextJsHandler } from "better-auth/next-js";
+import { getAuth } from "@/lib/auth";
+
+// Every Better Auth endpoint: /api/auth/sign-up/email, /api/auth/sign-in/email, /api/auth/get-session...
+export function GET(request: Request) {
+  return toNextJsHandler(getAuth()).GET(request);
+}
+
+export function POST(request: Request) {
+  return toNextJsHandler(getAuth()).POST(request);
+}
+",
+  "src/app/globals.css": "@import "tailwindcss";
+@import "@defied/prism-tokens/tokens.css";
+@import "@defied/prism-tokens/tailwind.css";
+
+/* Re-theme Prism from your brand color: npx @defied/prism-cli theme --primary "#0d9488" */
+",
+  "src/app/layout.tsx": "import type { Metadata } from "next";
+import type { ReactNode } from "react";
+import { Toaster } from "@/components/ui";
+import { SITE_NAME } from "@/lib/site";
+import "./globals.css";
+
+export const metadata: Metadata = {
+  title: SITE_NAME,
+  description: "Created with Defied Forge",
+};
+
+export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
+  return (
+    <html lang="en">
+      <body className="min-h-dvh bg-prism-bg font-prism-sans text-prism-fg antialiased">
+        {children}
+        <Toaster />
+      </body>
+    </html>
+  );
+}
+",
+  "src/app/page.tsx": "import { AuthStatus } from "@/components/auth/auth-status";
+import { ToastDemo } from "@/components/toast-demo";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui";
+import { SITE_NAME } from "@/lib/site";
+
+const INCLUDED = [
+  "Next.js App Router with TypeScript",
+  "Tailwind CSS v4",
+  "Defied Prism components in src/components/ui",
+  "Drizzle ORM on PostgreSQL (src/db)",
+  "Better Auth: email and password sign-in",
+  "Biome lint and format",
+  "Dockerfile and compose.yaml",
+  "GitHub Actions CI",
+  "Vitest unit tests",
+];
+
+export default function Home() {
+  return (
+    <main className="mx-auto flex min-h-dvh max-w-2xl flex-col justify-center px-prism-4 py-prism-12">
+      <Card variant="outlined">
+        <CardHeader>
+          <CardTitle level={1}>{SITE_NAME}</CardTitle>
+          <CardDescription>
+            Created with Defied Forge. Edit <code className="font-prism-mono">src/app/page.tsx</code> to get started.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <ul className="flex list-disc flex-col gap-prism-1 pl-prism-5 text-prism-sm text-prism-muted-fg">
+            {INCLUDED.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </CardContent>
+        <CardFooter className="flex flex-wrap items-center justify-between gap-prism-4">
+          <ToastDemo />
+          <AuthStatus />
+        </CardFooter>
+      </Card>
+    </main>
+  );
+}
+",
+  "src/components/auth/auth-form.tsx": ""use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { type FormEvent, useState } from "react";
+import {
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+  Field,
+  FieldError,
+  FieldLabel,
+  Input,
+} from "@/components/ui";
+import { authClient } from "@/lib/auth-client";
+
+const COPY = {
+  "sign-in": {
+    title: "Sign in",
+    description: "Welcome back.",
+    submit: "Sign in",
+    switchText: "No account yet?",
+    switchLabel: "Create one",
+    switchHref: "/sign-up",
+  },
+  "sign-up": {
+    title: "Create an account",
+    description: "Email and password, stored in your own database.",
+    submit: "Create account",
+    switchText: "Already have an account?",
+    switchLabel: "Sign in",
+    switchHref: "/sign-in",
+  },
+} as const;
+
+export function AuthForm({ mode }: Readonly<{ mode: keyof typeof COPY }>) {
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const copy = COPY[mode];
+
+  const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const email = String(form.get("email") ?? "");
+    const password = String(form.get("password") ?? "");
+    setPending(true);
+    setError(null);
+    const { error: failure } =
+      mode === "sign-up"
+        ? await authClient.signUp.email({ name: String(form.get("name") ?? ""), email, password })
+        : await authClient.signIn.email({ email, password });
+    setPending(false);
+    if (failure) {
+      setError(failure.message ?? "Something went wrong. Try again.");
+      return;
+    }
+    router.push("/");
+    router.refresh();
+  };
+
+  return (
+    <Card variant="outlined">
+      <CardHeader>
+        <CardTitle level={1}>{copy.title}</CardTitle>
+        <CardDescription>{copy.description}</CardDescription>
+      </CardHeader>
+      <form onSubmit={onSubmit}>
+        <CardContent className="flex flex-col gap-prism-4">
+          {mode === "sign-up" ? (
+            <Field>
+              <FieldLabel>Name</FieldLabel>
+              <Input name="name" autoComplete="name" required />
+            </Field>
+          ) : null}
+          <Field>
+            <FieldLabel>Email</FieldLabel>
+            <Input name="email" type="email" autoComplete="email" required />
+          </Field>
+          <Field invalid={error !== null}>
+            <FieldLabel>Password</FieldLabel>
+            <Input
+              name="password"
+              type="password"
+              autoComplete={mode === "sign-up" ? "new-password" : "current-password"}
+              minLength={8}
+              required
+            />
+            {error ? <FieldError>{error}</FieldError> : null}
+          </Field>
+        </CardContent>
+        <CardFooter className="flex flex-wrap items-center justify-between gap-prism-4">
+          <Button type="submit" loading={pending}>
+            {copy.submit}
+          </Button>
+          <p className="text-prism-sm text-prism-muted-fg">
+            {copy.switchText}{" "}
+            <Link href={copy.switchHref} className="text-prism-link underline">
+              {copy.switchLabel}
+            </Link>
+          </p>
+        </CardFooter>
+      </form>
+    </Card>
+  );
+}
+",
+  "src/components/auth/auth-status.tsx": "import { headers } from "next/headers";
+import Link from "next/link";
+import { SignOutButton } from "@/components/auth/sign-out-button";
+import { getAuth } from "@/lib/auth";
+
+/** Server Component: who is signed in, read from the session cookie on each request. */
+export async function AuthStatus() {
+  // headers() first: during \`next build\` it stops prerendering here, before Better Auth is created.
+  const requestHeaders = await headers();
+  const session = await getAuth().api.getSession({ headers: requestHeaders });
+  if (!session) {
+    return (
+      <p className="text-prism-sm text-prism-muted-fg">
+        <Link href="/sign-in" className="text-prism-link underline">
+          Sign in
+        </Link>{" "}
+        or{" "}
+        <Link href="/sign-up" className="text-prism-link underline">
+          create an account
+        </Link>
+      </p>
+    );
+  }
+  return (
+    <div className="flex items-center gap-prism-3">
+      <p className="text-prism-sm">
+        Signed in as <strong>{session.user.email}</strong>
+      </p>
+      <SignOutButton />
+    </div>
+  );
+}
+",
+  "src/components/auth/sign-out-button.tsx": ""use client";
+
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { Button } from "@/components/ui";
+import { authClient } from "@/lib/auth-client";
+
+export function SignOutButton() {
+  const router = useRouter();
+  const [pending, setPending] = useState(false);
+  const signOut = async () => {
+    setPending(true);
+    await authClient.signOut();
+    router.refresh();
+    setPending(false);
+  };
+  return (
+    <Button variant="outline" size="sm" loading={pending} onClick={signOut}>
+      Sign out
+    </Button>
+  );
+}
+",
+  "src/components/toast-demo.tsx": ""use client";
+
+import { Button, toast } from "@/components/ui";
+
+export function ToastDemo() {
+  return (
+    <Button
+      onClick={() =>
+        toast({ status: "success", title: "Prism is wired", description: "Components live in src/components/ui." })
+      }
+    >
+      Show a toast
+    </Button>
+  );
+}
+",
+  "src/components/ui/index.ts": ""use client";
+
+/**
+ * Prism components are generated by \`prism add\` and rewritten by \`prism sync\`,
+ * so they can't carry Next's "use client" themselves. This barrel is the client
+ * boundary: import UI from "@/components/ui", never from the component files.
+ */
+export * from "./Button";
+export * from "./Card";
+export * from "./Field";
+export * from "./IconButton";
+export * from "./Input";
+export * from "./Label";
+export * from "./Toast";
+",
+  "src/db/auth-schema.ts": "import { boolean, index, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+
+// Better Auth's core tables (user, session, account, verification). Column names follow its
+// Drizzle generator; extend them through Better Auth's \`additionalFields\`, not by renaming.
+
+export const user = pgTable("user", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  email: text("email").notNull().unique(),
+  emailVerified: boolean("email_verified").notNull().default(false),
+  image: text("image"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at")
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => new Date()),
+});
+
+export const session = pgTable(
+  "session",
+  {
+    id: text("id").primaryKey(),
+    expiresAt: timestamp("expires_at").notNull(),
+    token: text("token").notNull().unique(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at")
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+    ipAddress: text("ip_address"),
+    userAgent: text("user_agent"),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+  },
+  (table) => [index("session_user_id_idx").on(table.userId)],
+);
+
+export const account = pgTable(
+  "account",
+  {
+    id: text("id").primaryKey(),
+    accountId: text("account_id").notNull(),
+    providerId: text("provider_id").notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    accessToken: text("access_token"),
+    refreshToken: text("refresh_token"),
+    idToken: text("id_token"),
+    accessTokenExpiresAt: timestamp("access_token_expires_at"),
+    refreshTokenExpiresAt: timestamp("refresh_token_expires_at"),
+    scope: text("scope"),
+    password: text("password"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at")
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [index("account_user_id_idx").on(table.userId)],
+);
+
+export const verification = pgTable(
+  "verification",
+  {
+    id: text("id").primaryKey(),
+    identifier: text("identifier").notNull(),
+    value: text("value").notNull(),
+    expiresAt: timestamp("expires_at").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at")
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [index("verification_identifier_idx").on(table.identifier)],
+);
+",
+  "src/db/index.ts": "import { drizzle } from "drizzle-orm/node-postgres";
+import { Pool } from "pg";
+import * as schema from "./schema";
+
+// One pool per server process, reused across dev hot reloads. It connects on the
+// first query, so \`next build\` and \`docker build\` never need a database.
+const globalForDb = globalThis as typeof globalThis & { forgePool?: Pool };
+const pool = globalForDb.forgePool ?? new Pool({ connectionString: process.env.DATABASE_URL });
+if (process.env.NODE_ENV !== "production") globalForDb.forgePool = pool;
+
+export const db = drizzle({ client: pool, schema });
+",
+  "src/db/schema.ts": "// Every Drizzle table, re-exported here: drizzle-kit reads this file and \`db\` gets typed queries from it.
+// Add your tables in their own files and export them below.
+export * from "./auth-schema";
+",
+  "src/lib/auth-client.ts": "import { createAuthClient } from "better-auth/react";
+
+// Same origin as the app, so no baseURL is needed.
+export const authClient = createAuthClient();
+",
+  "src/lib/auth.ts": "import { betterAuth } from "better-auth";
+import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { nextCookies } from "better-auth/next-js";
+import { db } from "@/db";
+import * as schema from "@/db/schema";
+
+const list = (value: string | undefined) => {
+  const items = (value ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+  return items.length > 0 ? items : undefined;
+};
+
+// BETTER_AUTH_SECRET and BETTER_AUTH_URL are read from the environment (.env locally).
+function createAuth() {
+  if (process.env.NODE_ENV === "production" && !process.env.BETTER_AUTH_URL) {
+    throw new Error("BETTER_AUTH_URL is not set: use the app's public URL (https://...) in production.");
+  }
+  return betterAuth({
+    database: drizzleAdapter(db, { provider: "pg", schema }),
+    emailAndPassword: { enabled: true },
+    advanced: {
+      // Rate limiting keys on the client IP. Which header holds it depends on where the app runs:
+      // see "Deploying" in the README before going live behind a proxy or CDN.
+      ipAddress: {
+        ipAddressHeaders: list(process.env.AUTH_IP_HEADER),
+        trustedProxies: list(process.env.TRUSTED_PROXIES),
+      },
+    },
+    // Keep last: lets Server Actions set the session cookie.
+    plugins: [nextCookies()],
+  });
+}
+
+export type Auth = ReturnType<typeof createAuth>;
+
+let instance: Auth | undefined;
+
+/**
+ * The Better Auth instance, created on first use. \`next build\` and \`docker build\` import this
+ * module without secrets; creating it lazily keeps Better Auth's production secret check
+ * (it refuses to run without BETTER_AUTH_SECRET) at request time, where it belongs.
+ */
+export function getAuth(): Auth {
+  instance ??= createAuth();
+  return instance;
+}
+",
+  "src/lib/site.test.ts": "import { describe, expect, it } from "vitest";
+import packageJson from "../../package.json";
+import { SITE_NAME } from "./site";
+
+// An example to copy: tests live next to the code they test, as *.test.ts(x).
+describe("SITE_NAME", () => {
+  it("comes from package.json, so renaming the app is a one-line change", () => {
+    expect(SITE_NAME).toBe(packageJson.name);
+  });
+});
+",
+  "src/lib/site.ts": "import packageJson from "../../package.json";
+
+/** The project name lives in package.json only: rename the app there. */
+export const SITE_NAME = packageJson.name;
+",
+  "tsconfig.json": "{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["dom", "dom.iterable", "esnext"],
+    "allowJs": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "jsx": "react-jsx",
+    "incremental": true,
+    "plugins": [{ "name": "next" }],
+    "paths": { "@/*": ["./src/*"] }
+  },
+  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts", ".next/dev/types/**/*.ts"],
+  "exclude": ["node_modules"]
+}
+",
+  "vitest.config.ts": "import { fileURLToPath } from "node:url";
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  // Same "@/..." imports as the app (tsconfig paths).
+  resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
+  test: { include: ["src/**/*.test.{ts,tsx}"] },
+});
+",
+}
+`;
+
+exports[`golden: the default stack > key files > .env.example 1`] = `
+"# Postgres connection string.
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/app
+
+# Signs sessions and cookies. Generate one with \`openssl rand -base64 32\`; never commit the real value.
+BETTER_AUTH_SECRET=
+
+# Public URL of the app (Better Auth's base URL). Required in production, with https.
+BETTER_AUTH_URL=http://localhost:3000
+
+# Header holding the real client IP for rate limiting, set by your proxy/CDN (e.g. cf-connecting-ip). Empty: x-forwarded-for.
+AUTH_IP_HEADER=
+
+# Comma-separated IPs/CIDRs of proxies that append to x-forwarded-for (e.g. your load balancer). Empty: none.
+TRUSTED_PROXIES=
+"
+`;
+
+exports[`golden: the default stack > key files > .github/workflows/ci.yml 1`] = `
+"name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Least privilege: the workflow only reads the repository.
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Lint, type check, test, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Reads the pnpm version from package.json "packageManager".
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Once pnpm-lock.yaml is committed, CI installs exactly what you tested locally.
+      - name: Install
+        run: if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else pnpm install --no-frozen-lockfile; fi
+      - name: Lint
+        run: pnpm run --if-present lint
+      - name: Type check
+        run: pnpm check-types
+      - name: Test
+        run: pnpm run --if-present test
+      - name: Build
+        run: pnpm build
+"
+`;
+
+exports[`golden: the default stack > key files > compose.yaml 1`] = `
+"# Local stack. \`docker compose up --build\` runs everything; data lives in named volumes
+# (\`docker compose down -v\` wipes it). The credentials below are for local development only.
+services:
+  app:
+    build: .
+    ports:
+      - "3000:3000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@db:5432/app
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: app
+    ports:
+      # Local machine only: the app container reaches it as db:5432 without this.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d app"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+  # One-shot: creates/updates the tables before the app starts (development schema sync).
+  migrate:
+    build:
+      context: .
+      target: build
+    command: ["pnpm", "db:push", "--force"]
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@db:5432/app
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  pgdata:
+"
+`;
+
+exports[`golden: the default stack > key files > next.config.ts 1`] = `
+"import type { NextConfig } from "next";
+
+const nextConfig: NextConfig = {
+  // Type-safe <Link href>: a typo in a route fails \`check-types\` instead of shipping a 404.
+  typedRoutes: true,
+  // Self-contained server in .next/standalone, used by the Dockerfile.
+  output: "standalone",
+};
+
+export default nextConfig;
+"
+`;
+
+exports[`golden: the default stack > key files > package.json 1`] = `
+"{
+  "name": "shop",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "packageManager": "pnpm@10.34.9",
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  },
+  "type": "module",
+  "scripts": {
+    "build": "next build",
+    "check-types": "next typegen && tsc --noEmit",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "db:push": "drizzle-kit push",
+    "db:studio": "drizzle-kit studio",
+    "dev": "next dev",
+    "format": "biome check --write .",
+    "lint": "biome check .",
+    "start": "next start",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@defied/prism-core": "0.2.1",
+    "@defied/prism-react": "0.2.0",
+    "@defied/prism-tokens": "0.2.0",
+    "better-auth": "1.7.29",
+    "drizzle-orm": "0.45.4",
+    "next": "16.4.6",
+    "pg": "8.23.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "22.20.7",
+    "@types/pg": "8.23.1",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "drizzle-kit": "0.31.11",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}
+"
+`;
+
+exports[`golden: the default stack > key files > src/app/page.tsx 1`] = `
+"import { AuthStatus } from "@/components/auth/auth-status";
+import { ToastDemo } from "@/components/toast-demo";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui";
+import { SITE_NAME } from "@/lib/site";
+
+const INCLUDED = [
+  "Next.js App Router with TypeScript",
+  "Tailwind CSS v4",
+  "Defied Prism components in src/components/ui",
+  "Drizzle ORM on PostgreSQL (src/db)",
+  "Better Auth: email and password sign-in",
+  "Biome lint and format",
+  "Dockerfile and compose.yaml",
+  "GitHub Actions CI",
+  "Vitest unit tests",
+];
+
+export default function Home() {
+  return (
+    <main className="mx-auto flex min-h-dvh max-w-2xl flex-col justify-center px-prism-4 py-prism-12">
+      <Card variant="outlined">
+        <CardHeader>
+          <CardTitle level={1}>{SITE_NAME}</CardTitle>
+          <CardDescription>
+            Created with Defied Forge. Edit <code className="font-prism-mono">src/app/page.tsx</code> to get started.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <ul className="flex list-disc flex-col gap-prism-1 pl-prism-5 text-prism-sm text-prism-muted-fg">
+            {INCLUDED.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </CardContent>
+        <CardFooter className="flex flex-wrap items-center justify-between gap-prism-4">
+          <ToastDemo />
+          <AuthStatus />
+        </CardFooter>
+      </Card>
+    </main>
+  );
+}
+"
+`;
+
+exports[`golden: the default stack > key files > src/db/schema.ts 1`] = `
+"// Every Drizzle table, re-exported here: drizzle-kit reads this file and \`db\` gets typed queries from it.
+// Add your tables in their own files and export them below.
+export * from "./auth-schema";
+"
+`;
+
+exports[`golden: the default stack > produces exactly this file list 1`] = `
+[
+  ".dockerignore",
+  ".env.example",
+  ".gitattributes",
+  ".github/workflows/ci.yml",
+  ".gitignore",
+  "Dockerfile",
+  "README.md",
+  "biome.json",
+  "compose.yaml",
+  "drizzle.config.ts",
+  "next.config.ts",
+  "package.json",
+  "postcss.config.mjs",
+  "prism.json",
+  "public/robots.txt",
+  "src/app/(auth)/sign-in/page.tsx",
+  "src/app/(auth)/sign-up/page.tsx",
+  "src/app/api/auth/[...all]/route.ts",
+  "src/app/globals.css",
+  "src/app/layout.tsx",
+  "src/app/page.tsx",
+  "src/components/auth/auth-form.tsx",
+  "src/components/auth/auth-status.tsx",
+  "src/components/auth/sign-out-button.tsx",
+  "src/components/toast-demo.tsx",
+  "src/components/ui/Button.tsx",
+  "src/components/ui/Card.tsx",
+  "src/components/ui/Field.tsx",
+  "src/components/ui/IconButton.tsx",
+  "src/components/ui/Input.tsx",
+  "src/components/ui/Label.tsx",
+  "src/components/ui/Toast.tsx",
+  "src/components/ui/index.ts",
+  "src/db/auth-schema.ts",
+  "src/db/index.ts",
+  "src/db/schema.ts",
+  "src/lib/auth-client.ts",
+  "src/lib/auth.ts",
+  "src/lib/site.test.ts",
+  "src/lib/site.ts",
+  "tsconfig.json",
+  "vitest.config.ts",
+]
+`;

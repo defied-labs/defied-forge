@@ -1,0 +1,6 @@
+{
+  "extends": "@defied-forge/config/tsconfig.base.json",
+  // .ts extensions: build scripts (scripts/*.mts) run src/ files directly under Node's type stripping.
+  "compilerOptions": { "noEmit": true, "allowImportingTsExtensions": true },
+  "include": ["src", "test"]
+}

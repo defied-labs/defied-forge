@@ -1,0 +1,2 @@
+# LF everywhere, so Windows checkouts don't flood diffs or break shell scripts.
+* text=auto eol=lf

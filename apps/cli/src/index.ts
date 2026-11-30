@@ -1,5 +1,6 @@
 import { Command, InvalidArgumentError, Option } from "commander";
-import { type CreateOptions, EXIT, runCreate } from "./commands/create.js";
+import { type CreateOptions, EXIT, type Io, runCreate } from "./commands/create.js";
+import { type GenerateOptions, runGenerate } from "./commands/generate.js";
 import {
   ADDONS,
   AUTHS,
@@ -12,6 +13,21 @@ import {
   RUN_STEPS,
 } from "@defied-forge/stack-config";
 import { TAGLINE, VERSION } from "./meta.js";
+import { abortActiveWrites } from "./writer/write-project.js";
+
+// Ctrl+C outside the wizard (Ink handles it there): never leave a staging folder or an empty target behind.
+process.once("SIGINT", () => {
+  abortActiveWrites();
+  process.exit(EXIT.cancelled);
+});
+// A closed pipe (`forge create ... | head`) must not crash generation halfway: keep going, the output is just lost.
+for (const stream of [process.stdout, process.stderr]) {
+  stream.on("error", (error: NodeJS.ErrnoException) => {
+    if (error.code === "EPIPE") return;
+    abortActiveWrites();
+    process.exitCode = EXIT.error;
+  });
+}
 
 const list = (values: readonly string[]) => values.join(" | ");
 
@@ -61,15 +77,31 @@ create
   .option("--dry-run", "print the resolved config and run options as JSON ({ config, run }) and write nothing")
   .addOption(single("--theme <theme>", "dark | light (default: detected)"))
   .action(async (name: string | undefined, options: CreateOptions) => {
-    process.exitCode = await runCreate(name, options, {
-      cwd: process.cwd(),
-      env: process.env,
-      stdin: process.stdin,
-      stdout: process.stdout,
-      stderr: process.stderr,
-      interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
-    });
+    process.exitCode = await runCreate(name, options, processIo());
   });
+
+const generateCommand = program
+  .command("generate")
+  .description("Generate a project from an existing forge.json into an empty or missing folder. Never prompts.")
+  .argument("[target]", "folder to generate into (default: the name in forge.json)")
+  .addOption(single("--config <path>", "forge.json to read (default: ./forge.json)"));
+for (const step of RUN_STEPS) toggle(generateCommand, step);
+generateCommand
+  .addOption(single("--theme <theme>", "dark | light (default: detected)"))
+  .action(async (target: string | undefined, options: GenerateOptions) => {
+    process.exitCode = await runGenerate(target, options, processIo());
+  });
+
+function processIo(): Io {
+  return {
+    cwd: process.cwd(),
+    env: process.env,
+    stdin: process.stdin,
+    stdout: process.stdout,
+    stderr: process.stderr,
+    interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+  };
+}
 
 try {
   await program.parseAsync(process.argv);

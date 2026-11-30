@@ -1,10 +1,8 @@
-import { lstat, mkdir, readdir, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import type { ThemeName } from "@defied/prism-tokens";
 import {
   Banner,
   DefiedProvider,
-  StatusMessage,
   Summary,
   ThemedText,
   detectThemeName,
@@ -29,6 +27,9 @@ import {
 } from "@defied-forge/stack-config";
 import { TAGLINE, VERSION } from "../meta.js";
 import { type Answers, Wizard } from "../wizard/wizard.js";
+import { EXIT, ErrorList, materialize } from "./materialize.js";
+
+export { EXIT } from "./materialize.js";
 
 export type CreateOptions = RawFlags &
   Readonly<{ yes?: boolean; dryRun?: boolean; theme?: string; git?: boolean; install?: boolean }>;
@@ -43,10 +44,7 @@ export type Io = Readonly<{
   interactive: boolean;
 }>;
 
-export const CONFIG_FILE = "forge.json";
 const DEFAULT_NAME = "my-app";
-
-export const EXIT = { ok: 0, error: 1, cancelled: 130 } as const;
 
 /** `forge create [project-name]`. Returns the process exit code; never throws for user errors. */
 export async function runCreate(
@@ -96,27 +94,15 @@ export async function runCreate(
     return EXIT.ok;
   }
 
-  const target = resolve(io.cwd, config.name);
-  const written = await writeConfig(target, config);
-  if (!written.ok) return fail(written.errors);
-
   if (!usesWizard)
     print(
       io.stdout,
       <Summary title="Your project" items={[...summarize(config), ...summarizeRun(resolved.value.run)]} />,
     );
-  print(
-    io.stdout,
-    <Box flexDirection="column">
-      <StatusMessage variant="success">
-        Wrote {`${config.name}/${CONFIG_FILE}`}
-      </StatusMessage>
-      <ThemedText tone="muted">
-        Project generation, git and install are not implemented yet.
-      </ThemedText>
-    </Box>,
-  );
-  return EXIT.ok;
+  return materialize(config, resolved.value.run, resolve(io.cwd, config.name), {
+    out: (node) => print(io.stdout, node),
+    err: (node) => print(io.stderr, node),
+  });
 }
 
 /** Stack config plus run options. Run options are asked only inside the wizard, never on their own. */
@@ -192,92 +178,4 @@ function runWizard(
         }),
     );
   });
-}
-
-/** Creates `target/forge.json`, refusing to touch a directory that already has content. */
-async function writeConfig(
-  target: string,
-  config: ProjectConfig,
-): Promise<Result<string>> {
-  try {
-    const claimed = await claimTarget(target, config.name);
-    if (!claimed.ok) return claimed;
-    const file = join(target, CONFIG_FILE);
-    const body = `${JSON.stringify({ version: 1, generator: `@defied/forge-cli@${VERSION}`, ...config }, null, 2)}\n`;
-    await writeFile(file, body, { flag: "wx" });
-    return { ok: true, value: file };
-  } catch (error) {
-    return { ok: false, errors: [describeFsError(error, config.name)] };
-  }
-}
-
-/**
- * Makes `target` ours: a fresh mkdir (atomic, so nothing can sneak in between
- * check and write), or an existing *real* empty directory. Symlinks and
- * junctions are refused because writing through them escapes cwd/<name>.
- */
-async function claimTarget(
-  target: string,
-  name: string,
-): Promise<Result<void>> {
-  try {
-    await mkdir(target);
-    return { ok: true, value: undefined };
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-  }
-  const stats = await lstat(target);
-  if (stats.isSymbolicLink()) {
-    return {
-      ok: false,
-      errors: [
-        `"${name}" is a symbolic link or junction. Choose another name.`,
-      ],
-    };
-  }
-  if (!stats.isDirectory()) {
-    return {
-      ok: false,
-      errors: [
-        `"${name}" already exists and is not a directory. Choose another name.`,
-      ],
-    };
-  }
-  if ((await readdir(target)).length > 0) {
-    return {
-      ok: false,
-      errors: [
-        `Directory "${name}" already exists and is not empty. Choose another name.`,
-      ],
-    };
-  }
-  return { ok: true, value: undefined };
-}
-
-/** User-facing message for a filesystem failure: the error code, never a stack or absolute path. */
-function describeFsError(error: unknown, name: string): string {
-  const code = (error as NodeJS.ErrnoException | undefined)?.code;
-  switch (code) {
-    case "EACCES":
-    case "EPERM":
-      return `Permission denied while creating "${name}".`;
-    case "ENOSPC":
-      return `No space left on device while creating "${name}".`;
-    case "EEXIST":
-      return `"${name}" changed while it was being created. Try again.`;
-    default:
-      return `Could not create "${name}" (${code ?? "unknown error"}).`;
-  }
-}
-
-function ErrorList({ errors }: Readonly<{ errors: readonly string[] }>) {
-  return (
-    <Box flexDirection="column">
-      {errors.map((error) => (
-        <StatusMessage key={error} variant="error">
-          {error}
-        </StatusMessage>
-      ))}
-    </Box>
-  );
 }

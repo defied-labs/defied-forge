@@ -1,6 +1,6 @@
 ---
 title: forge create
-description: Create a project config. Asks for anything you don't pass as a flag.
+description: Create a project. Asks for anything you don't pass as a flag.
 ---
 
 
@@ -42,4 +42,31 @@ Passing both forms of a pair (`--git --no-git`) is an error.
 
 A value option given twice (for example `--db`) is an error, not "last one wins".
 
-<Callout type="warn">Project generation, git and install are not implemented yet: today `forge create` writes `forge.json` only.</Callout>
+<Callout type="warn">
+  The default stack is generated in full today. Options that aren't generated yet (SQLite, Hono, NestJS, Turborepo, ESLint,
+  npm, bun) are still recorded in `forge.json`, and `forge create` lists them after writing the project.
+</Callout>
+
+## Secrets and next steps
+
+A project with a database or auth gets a `.env.example` (committed, documents every variable) and a local `.env` (gitignored)
+with working values: a local database URL and a fresh random `BETTER_AUTH_SECRET`. The secret is generated on your machine
+and never printed. CI and Docker builds don't need it: Better Auth is created on the first request, not at build time.
+
+After writing the project, Forge prints the steps in order, for your package manager. For the default stack:
+
+```bash
+cd my-app
+pnpm install
+docker compose up -d db   # start Postgres
+pnpm db:push              # create the tables
+pnpm dev
+```
+
+## Writing the project
+
+The project is written to a hidden folder next to the target and renamed into place once complete, so an error never leaves a
+half-written project. The target must be missing or an empty real folder, never a symbolic link or junction.
+
+With `--install`, dependencies are installed before git runs, so the first commit includes the lockfile. A failed install exits
+with code `1` and keeps the project; a failed git step (for example no `user.name`) is a warning.

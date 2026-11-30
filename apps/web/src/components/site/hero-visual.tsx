@@ -33,9 +33,15 @@ const LABEL_WIDTH = Math.max(...RECAP.map((item) => item.label.length));
  * shows the CLI's output. LaserFlow freezes under prefers-reduced-motion and
  * pauses off-screen; without WebGL2 only the CSS glow behind it remains.
  */
-export function HeroVisual({
-  className = "",
-}: Readonly<{ className?: string }>) {
+export type HeroVisualProps = Readonly<{
+  className?: string;
+  /** From the real generator (computed on the server by the page): files `forge create my-app --yes` writes. */
+  fileCount: number;
+  /** Labels of the default options not generated yet, as the CLI lists them. */
+  pending: readonly string[];
+}>;
+
+export function HeroVisual({ className = "", fileCount, pending }: HeroVisualProps) {
   const surfaceRef = useRef<HTMLDivElement>(null);
   const { resolvedTheme } = useTheme();
 
@@ -88,11 +94,16 @@ export function HeroVisual({
               </span>
             ))}
             {"\n"}
-            <span className="text-prism-link">✔</span> Wrote my-app/forge.json
+            <span className="text-prism-link">✔</span> Created my-app/ ({fileCount} files)
             {"\n"}
-            <span className="text-prism-muted-fg">
-              Project generation, git and install are not implemented yet.
-            </span>
+            {pending.length > 0 ? (
+              <>
+                <span className="text-prism-warning-fg">⚠</span> Not generated yet (coming in a later Forge release,
+                recorded in forge.json): {pending.join(", ")}.{"\n"}
+              </>
+            ) : null}
+            <span className="text-prism-link">✔</span> Initialized a git
+            repository with &quot;Initial commit from Defied Forge&quot;.
           </pre>
         </figure>
       </div>

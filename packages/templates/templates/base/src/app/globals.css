@@ -1,0 +1,5 @@
+@import "tailwindcss";
+@import "@defied/prism-tokens/tokens.css";
+@import "@defied/prism-tokens/tailwind.css";
+
+/* Re-theme Prism from your brand color: npx @defied/prism-cli theme --primary "#0d9488" */

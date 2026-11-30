@@ -13,7 +13,9 @@
   "dependencies": {
     "@defied-forge/brand": "workspace:*",
     "@defied-forge/env": "workspace:*",
+    "@defied-forge/generator": "workspace:*",
     "@defied-forge/stack-config": "workspace:*",
+    "@defied-forge/templates": "workspace:*",
     "@defied/prism-core": "^0.2.1",
     "@defied/prism-react": "^0.2.0",
     "@defied/prism-tokens": "0.2.0",

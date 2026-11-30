@@ -1,4 +1,6 @@
-import { STEPS } from "@defied-forge/stack-config";
+import { describeSelection } from "@defied-forge/generator";
+import { DEFAULTS, STEPS } from "@defied-forge/stack-config";
+import { generateProject } from "@defied-forge/templates";
 import {
   Blocks,
   FileCheck2,
@@ -73,10 +75,13 @@ const STATUS = [
   {
     icon: FileCheck2,
     title: "Generate the project",
-    text: "Turn forge.json into a working repository with everything wired.",
+    text: "The default stack ships today: Postgres, Better Auth, Docker, CI and tests, with sign-up proven in CI. The rest of the menu is next.",
     state: "In progress",
   },
 ] as const;
+
+/** What `forge create my-app --yes` really produces today; the hero shows it instead of invented copy. */
+const HERO_RUN = generateProject({ name: "my-app", ...DEFAULTS, addons: [...DEFAULTS.addons] });
 
 export default function Home() {
   return (
@@ -94,8 +99,8 @@ export default function Home() {
             <Lead className="max-w-xl">
               Pick a production stack once, from the terminal or the browser.
               Defied Forge checks every combination with a single schema and
-              hands you a config you can trust. Project generation is the next
-              milestone.
+              generates the project. The default stack works today, sign-up
+              included; the rest of the menu is next.
             </Lead>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
               <CommandBox
@@ -111,7 +116,11 @@ export default function Home() {
               </Link>
             </div>
           </div>
-          <HeroVisual />
+          <HeroVisual
+            // + forge.json, and the local .env when there are env vars: both added by the CLI's writer.
+            fileCount={HERO_RUN.tree.size + 1 + (HERO_RUN.env.length > 0 ? 1 : 0)}
+            pending={HERO_RUN.pending.map(describeSelection)}
+          />
         </Container>
       </section>
 

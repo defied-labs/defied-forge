@@ -3,7 +3,8 @@ title: forge.json
 description: The config file Forge writes, and what each field means.
 ---
 
-`forge.json` is the single output of `forge create`. Generation will read it; until then it is your validated record of the stack.
+`forge.json` sits at the root of every generated project and records the stack it was generated from. `forge generate` reads
+it back to produce the same project again, byte for byte.
 
 | Field                                                     | Meaning                                                                    |
 | --------------------------------------------------------- | -------------------------------------------------------------------------- |

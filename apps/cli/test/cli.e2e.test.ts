@@ -1,4 +1,4 @@
-import { execFile, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   AUTHS,
@@ -28,7 +28,7 @@ import {
   createArgs,
   projectConfigSchema,
 } from "@defied-forge/stack-config";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 
 // Exercises the built bundle (the `test` script runs tsup first): what `npx @defied/forge-cli` actually runs.
 const BIN = fileURLToPath(new URL("../dist/index.js", import.meta.url));
@@ -45,15 +45,50 @@ function defied(...args: string[]) {
   return defiedWithEnv({}, ...args);
 }
 
-function defiedWithEnv(env: Record<string, string>, ...args: string[]) {
+/**
+ * Hermetic git: a known identity and an empty global config, so the developer's or CI's
+ * git setup (signing, hooks, missing user.name) can't change what these tests see.
+ */
+const GIT_HOME = mkdtempSync(join(tmpdir(), "defied-git-"));
+writeFileSync(join(GIT_HOME, "gitconfig"), "");
+const GIT_ENV = {
+  GIT_CONFIG_GLOBAL: join(GIT_HOME, "gitconfig"),
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_AUTHOR_NAME: "Forge Test",
+  GIT_AUTHOR_EMAIL: "forge-test@example.invalid",
+  GIT_COMMITTER_NAME: "Forge Test",
+  GIT_COMMITTER_EMAIL: "forge-test@example.invalid",
+};
+
+afterAll(() => {
+  rmSync(GIT_HOME, { recursive: true, force: true });
+});
+
+function cliEnv(env: Record<string, string> = {}) {
   const { DEFIED_THEME: _ignored, ...baseEnv } = process.env;
+  return { ...baseEnv, NO_COLOR: "1", FORCE_COLOR: "0", ...GIT_ENV, ...env };
+}
+
+function defiedWithEnv(env: Record<string, string>, ...args: string[]) {
   const result = spawnSync(process.execPath, [BIN, ...args], {
     cwd,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"], // no TTY: the non-interactive path
-    env: { ...baseEnv, NO_COLOR: "1", FORCE_COLOR: "0", ...env },
+    env: cliEnv(env),
   });
   return { code: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+function git(dir: string, ...args: string[]) {
+  return spawnSync("git", args, { cwd: dir, encoding: "utf8", env: cliEnv() });
+}
+
+/** Every file under dir (POSIX paths), skipping .git. */
+function listFiles(dir: string): string[] {
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && !relative(dir, join(entry.parentPath, entry.name)).split(sep).includes(".git"))
+    .map((entry) => relative(dir, join(entry.parentPath, entry.name)).split(sep).join("/"))
+    .sort();
 }
 
 describe("forge create (built CLI, no TTY)", () => {
@@ -79,15 +114,21 @@ describe("forge create (built CLI, no TTY)", () => {
     });
   });
 
-  it("run options are shown in the recap but never written to forge.json", () => {
-    const run = defied("create", "shop", "--yes", "--no-git", "--install");
+  it("run options are resolved from flags but never written to forge.json", () => {
+    // --dry-run: --install would otherwise really run `pnpm install` (covered by build.e2e.test.ts).
+    const preview = defied("create", "shop", "--yes", "--no-git", "--install", "--dry-run");
+    expect(preview.code).toBe(0);
+    expect(JSON.parse(preview.stdout).run).toEqual({ git: false, install: true });
+
+    const run = defied("create", "shop", "--yes", "--no-git");
     expect(run.stderr).toBe("");
     expect(run.code).toBe(0);
     expect(run.stdout).toMatch(/Git\s+No/);
-    expect(run.stdout).toMatch(/Install\s+Yes/);
+    expect(run.stdout).toMatch(/Install\s+No/);
     const written = JSON.parse(readFileSync(join(cwd, "shop", "forge.json"), "utf8"));
     expect(Object.keys(written)).not.toContain("git");
     expect(Object.keys(written)).not.toContain("install");
+    expect(existsSync(join(cwd, "shop", ".git"))).toBe(false);
   });
 
   it("--yes defaults to git on, install off", () => {
@@ -284,6 +325,188 @@ describe("forge create (built CLI, no TTY)", () => {
   });
 });
 
+describe("project generation (built CLI)", () => {
+  it("generates the whole default stack, with nothing pending, and prints its next steps in order", () => {
+    const run = defied("create", "shop", "--yes", "--no-git");
+    expect(run.code).toBe(0);
+    const files = listFiles(join(cwd, "shop"));
+    expect(files).toEqual(
+      expect.arrayContaining([
+        "forge.json",
+        "package.json",
+        "src/app/page.tsx",
+        "src/components/ui/Button.tsx",
+        "biome.json",
+        ".gitignore",
+        "src/lib/auth.ts",
+        "drizzle.config.ts",
+        "Dockerfile",
+        "compose.yaml",
+        ".github/workflows/ci.yml",
+        "vitest.config.ts",
+        ".env",
+        ".env.example",
+      ]),
+    );
+    expect(JSON.parse(readFileSync(join(cwd, "shop", "package.json"), "utf8")).name).toBe("shop");
+    expect(run.stdout).toContain(`Created shop/ (${files.length} files)`);
+    expect(run.stdout).not.toContain("Not generated yet");
+    const steps = run.stdout.slice(run.stdout.indexOf("Next steps:")).split("\n").map((line) => line.trim()).filter(Boolean);
+    expect(steps).toEqual(["Next steps:", "cd shop", "pnpm install", "docker compose up -d db  (start Postgres)", "pnpm db:push  (create the tables)", "pnpm dev"]);
+  });
+
+  it("still reports what isn't generated yet for other package managers", () => {
+    const run = defied("create", "shop", "--yes", "--pm", "npm", "--no-git");
+    expect(run.code).toBe(0);
+    expect(run.stdout.replace(/\s+/g, " ")).toContain("Not generated yet (coming in a later Forge release, recorded in forge.json): npm, Docker, GitHub Actions.");
+    expect(run.stdout).toContain("npm run db:push");
+    expect(run.stdout).toContain("Point DATABASE_URL in .env at your Postgres"); // no compose file without the Docker module
+  });
+
+  it("writes a local .env with a fresh random secret per project, never committed, never printed", () => {
+    const first = defied("create", "one", "--yes");
+    expect(first.code).toBe(0);
+    expect(defied("create", "two", "--yes", "--no-git").code).toBe(0);
+    const secret = (name: string) => /^BETTER_AUTH_SECRET=(.*)$/m.exec(readFileSync(join(cwd, name, ".env"), "utf8"))?.[1] ?? "";
+    expect(secret("one")).toMatch(/^[A-Za-z0-9+/]{43}=$/); // 32 random bytes, base64
+    expect(first.stdout + first.stderr).not.toContain(secret("one"));
+    expect(readFileSync(join(cwd, "one", ".env"), "utf8")).toMatch(/^DATABASE_URL=postgres:\/\/postgres:postgres@localhost:5432\/app$/m);
+    expect(secret("one")).not.toBe(secret("two"));
+    expect(readFileSync(join(cwd, "one", ".env.example"), "utf8")).toMatch(/^BETTER_AUTH_SECRET=$/m);
+    const committed = git(join(cwd, "one"), "ls-files").stdout.split("\n");
+    expect(committed).toContain(".env.example");
+    expect(committed).not.toContain(".env");
+  });
+
+  it("initializes git with one commit containing every file", () => {
+    const run = defied("create", "shop", "--yes", "--db", "none", "--addons", "none");
+    expect(run.code).toBe(0);
+    expect(run.stdout).toContain('Initialized a git repository with "Initial commit from Defied Forge"');
+    const dir = join(cwd, "shop");
+    expect(git(dir, "log", "--format=%s").stdout.trim()).toBe("Initial commit from Defied Forge");
+    expect(git(dir, "status", "--porcelain").stdout).toBe("");
+    expect(git(dir, "ls-files").stdout.trim().split("\n").sort()).toEqual(listFiles(dir));
+  });
+
+  it("skips git inside an existing repository instead of nesting one", () => {
+    expect(git(cwd, "init", "--quiet").status).toBe(0);
+    const run = defied("create", "shop", "--yes");
+    expect(run.code).toBe(0);
+    expect(run.stdout).toContain("Already inside a git repository");
+    expect(existsSync(join(cwd, "shop", ".git"))).toBe(false);
+  });
+
+  it("leaves no staging folder behind, on success or on refusal", () => {
+    expect(defied("create", "shop", "--yes", "--no-git").code).toBe(0);
+    mkdirSync(join(cwd, "taken"));
+    writeFileSync(join(cwd, "taken", "keep.txt"), "mine");
+    expect(defied("create", "taken", "--yes", "--no-git").code).toBe(1);
+    expect(readdirSync(cwd).sort()).toEqual(["shop", "taken"]);
+    expect(readdirSync(join(cwd, "taken"))).toEqual(["keep.txt"]);
+  });
+
+  it("generates into an existing empty folder", () => {
+    mkdirSync(join(cwd, "shop"));
+    expect(defied("create", "shop", "--yes", "--no-git").code).toBe(0);
+    expect(existsSync(join(cwd, "shop", "package.json"))).toBe(true);
+  });
+});
+
+describe("forge generate (built CLI)", () => {
+  it("regenerates a byte-identical project from forge.json (no auth here, so even .env has no random secret)", () => {
+    // Several fields away from the defaults, so a reader that ignored forge.json would produce a different tree.
+    expect(defied("create", "shop", "--yes", "--lint", "none", "--auth", "none", "--addons", "docker,vitest", "--no-git").code).toBe(0);
+    const run = defied("generate", "copy", "--config", join("shop", "forge.json"), "--no-git");
+    expect(run.stderr).toBe("");
+    expect(run.code).toBe(0);
+    const original = listFiles(join(cwd, "shop"));
+    expect(listFiles(join(cwd, "copy"))).toEqual(original);
+    expect(original).not.toContain("biome.json"); // --lint none was read back from forge.json
+    expect(original).not.toContain("src/lib/auth.ts"); // --auth none
+    expect(original).not.toContain(".github/workflows/ci.yml"); // no github-actions addon
+    expect(original).toContain("compose.yaml");
+    expect(original).toContain(".env");
+    for (const file of original) {
+      expect(readFileSync(join(cwd, "copy", file), "utf8"), file).toBe(readFileSync(join(cwd, "shop", file), "utf8"));
+    }
+  });
+
+  it("defaults to ./forge.json and the name inside it", () => {
+    writeFileSync(join(cwd, "forge.json"), JSON.stringify({ version: 1, name: "fromfile", layout: "single", backend: "next", database: "none", auth: "none", addons: [], lint: "biome", packageManager: "pnpm" }));
+    const run = defied("generate", "--no-git");
+    expect(run.code).toBe(0);
+    expect(JSON.parse(readFileSync(join(cwd, "fromfile", "package.json"), "utf8")).name).toBe("fromfile");
+  });
+
+  it.each([
+    ["no forge.json", null, "No forge.json found"],
+    ["invalid JSON", "{nope", "forge.json is not valid JSON"],
+    ["another version", JSON.stringify({ version: 2, name: "x" }), "forge.json has version 2; this CLI reads version 1"],
+    ["an unknown key", JSON.stringify({ version: 1, name: "x", layout: "single", backend: "next", database: "none", auth: "none", addons: [], lint: "biome", packageManager: "pnpm", extra: true }), "Unrecognized key"],
+    ["a broken rule", JSON.stringify({ version: 1, name: "x", layout: "single", backend: "nestjs", database: "none", auth: "none", addons: [], lint: "biome", packageManager: "pnpm" }), "NestJS runs as a separate app"],
+    ["an unsafe name", JSON.stringify({ version: 1, name: "../evil", layout: "single", backend: "next", database: "none", auth: "none", addons: [], lint: "biome", packageManager: "pnpm" }), '"name"'],
+  ])("refuses %s, writing nothing", (_label, contents, message) => {
+    if (contents !== null) writeFileSync(join(cwd, "forge.json"), contents);
+    const run = defied("generate", "out", "--no-git");
+    expect(run.code).toBe(1);
+    expect(run.stderr).toContain(message);
+    expect(readdirSync(cwd).filter((entry) => entry !== "forge.json")).toEqual([]);
+  });
+});
+
+describe("robustness (review findings)", () => {
+  const minimal = JSON.stringify({ version: 1, name: "shop", layout: "single", backend: "next", database: "none", auth: "none", addons: [], lint: "biome", packageManager: "pnpm" });
+
+  it.each([["trail."], ["sp "], ["con"]])("generate refuses target %j that Windows tools can't open", (target) => {
+    writeFileSync(join(cwd, "forge.json"), minimal);
+    const run = defied("generate", target, "--no-git");
+    expect(run.code).toBe(1);
+    expect(run.stderr).toContain("can't be used as a folder name");
+    expect(readdirSync(cwd)).toEqual(["forge.json"]);
+  });
+
+  it.each([["."], [".."]])("generate refuses %j (the current folder or a parent)", (target) => {
+    writeFileSync(join(cwd, "forge.json"), minimal);
+    const run = defied("generate", target, "--no-git");
+    expect(run.code).toBe(1);
+    expect(run.stderr).toContain("not the current folder or one of its parents");
+  });
+
+  it("accepts forge.json saved with a UTF-8 BOM (Windows PowerShell 5)", () => {
+    writeFileSync(join(cwd, "forge.json"), `﻿${minimal}`);
+    expect(defied("generate", "out", "--no-git").code).toBe(0);
+  });
+
+  it("quotes the cd step when the folder name needs it", () => {
+    writeFileSync(join(cwd, "forge.json"), minimal);
+    const run = defied("generate", "my app", "--no-git");
+    expect(run.code).toBe(0);
+    expect(run.stdout).toContain('cd "my app"');
+  });
+
+  it("finishes the project, without a stack trace, when stdout is closed early (| head)", async () => {
+    const child = spawn(process.execPath, [BIN, "create", "shop", "--yes", "--no-git"], { cwd, env: cliEnv(), stdio: ["ignore", "pipe", "pipe"] });
+    child.stdout.destroy();
+    let stderr = "";
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
+    const code = await new Promise<number | null>((resolve) => child.on("close", resolve));
+    expect(stderr).not.toMatch(/node:events|EPIPE|at \w/);
+    expect(code).toBe(0);
+    expect(readdirSync(cwd)).toEqual(["shop"]);
+    expect(existsSync(join(cwd, "shop", "package.json"))).toBe(true);
+  });
+
+  it("degrades to a warning, not a crash, when the path is too long for Windows to run git in", () => {
+    const name = "a".repeat(212); // valid npm name; cwd + name exceeds Windows' 260-char process cwd limit
+    const run = defied("create", name, "--yes");
+    expect(run.stderr).not.toMatch(/node:events|ENOTCONN|at \w/);
+    expect(run.code).toBe(0);
+    expect(existsSync(join(cwd, name, "package.json"))).toBe(true);
+  });
+});
+
 describe("web builder commands (buildCreateCommand) against the real CLI", () => {
   it("every valid stack's generated command makes the CLI resolve exactly that config", async () => {
     const configs = allValidConfigs();
@@ -363,12 +586,11 @@ describe("published package shape", () => {
 
 /** Async twin of defied(): same env and no TTY, without blocking the event loop. */
 function defiedAsync(...args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {
-  const { DEFIED_THEME: _ignored, ...baseEnv } = process.env;
   return new Promise((resolve) => {
     execFile(
       process.execPath,
       [BIN, ...args],
-      { cwd, encoding: "utf8", env: { ...baseEnv, NO_COLOR: "1", FORCE_COLOR: "0" } },
+      { cwd, encoding: "utf8", env: cliEnv() },
       (error, stdout, stderr) => {
         const code = error ? (typeof error.code === "number" ? error.code : 1) : 0;
         resolve({ code, stdout, stderr });

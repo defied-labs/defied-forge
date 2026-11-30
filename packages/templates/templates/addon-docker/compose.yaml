@@ -1,0 +1,13 @@
+# Local stack. `docker compose up --build` runs everything; data lives in named volumes
+# (`docker compose down -v` wipes it). The credentials below are for local development only.
+services:
+  app:
+    build: .
+    ports:
+      - "3000:3000"
+    env_file:
+      - path: .env
+        required: false
+    # forge:slot compose-app
+  # forge:slot compose-services
+# forge:slot compose-volumes

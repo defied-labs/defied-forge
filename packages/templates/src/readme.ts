@@ -1,0 +1,63 @@
+/**
+ * README sections each module adds at `<!-- forge:slot readme-sections -->` in base's README.md.
+ * Kept as plain Markdown without tables so Biome's Markdown formatter leaves them as written.
+ * Each starts with a blank line (the marker sits right under the previous paragraph), so sections stay
+ * separated by exactly one blank line whichever modules are selected.
+ */
+
+export const README_DATABASE = (withDocker: boolean) => `
+## Database
+
+PostgreSQL through Drizzle ORM. Tables live in \`src/db\`: export new ones from \`src/db/schema.ts\`.
+${withDocker ? "\nStart a local Postgres with `docker compose up -d db` (it matches `DATABASE_URL` in `.env`).\n" : "\nSet `DATABASE_URL` in `.env` to your Postgres.\n"}
+- \`db:push\` syncs the schema to the database in \`DATABASE_URL\`. Development only: it can drop columns.
+- \`db:generate\` writes SQL migrations to \`drizzle/\`; commit them.
+- \`db:migrate\` applies those migrations. Run it against production before deploying a schema change.
+- \`db:studio\` opens a data browser.
+`;
+
+export const README_AUTH = `
+## Authentication
+
+Better Auth with email and password: \`/sign-up\`, \`/sign-in\`, and the session on the home page.
+Server code reads the session with \`getAuth().api.getSession({ headers })\` from \`src/lib/auth.ts\`;
+client components use \`authClient\` from \`src/lib/auth-client.ts\`. Add OAuth providers in \`src/lib/auth.ts\`.
+
+### Deploying
+
+- \`BETTER_AUTH_SECRET\`: \`.env\` has a random one for this machine. Use a different one in production
+  (\`openssl rand -base64 32\`), set in your platform's environment, never in the image or the repository.
+- \`BETTER_AUTH_URL\`: the public \`https://\` URL. The app refuses to start in production without it, and requests
+  from any other origin are rejected.
+- Sign-in is rate limited per client IP. Behind a proxy or CDN, tell Better Auth where the real IP is, or every
+  visitor shares one limit: \`AUTH_IP_HEADER\` (e.g. \`cf-connecting-ip\` on Cloudflare) or \`TRUSTED_PROXIES\`
+  (your load balancer's addresses). Without a proxy, clients can spoof \`x-forwarded-for\`: put one in front in production.
+`;
+
+export const README_DOCKER = `
+## Docker
+
+\`docker compose up --build\` runs everything locally: the app, its services and a one-shot step that creates the
+tables. \`docker build .\` produces the production image (Next.js standalone output, non-root user). Secrets are never
+baked in: pass the variables listed in \`.env.example\` at runtime. Don't deploy a \`.next/standalone\` built on your
+machine: Next copies your \`.env\` into it.
+`;
+
+export const README_CI = `
+## CI
+
+\`.github/workflows/ci.yml\` runs lint, type check, tests and build on every push to \`main\` and every pull request.
+Commit \`pnpm-lock.yaml\` so CI installs exactly what you tested.
+`;
+
+export const README_TESTS = `
+## Tests
+
+Vitest: \`test\` runs the suite once, \`test:watch\` reruns on change. Tests live next to the code as \`*.test.ts\`.
+`;
+
+export const README_LINT = `
+## Lint and format
+
+Biome: \`lint\` checks, \`format\` fixes. Prism's components in \`src/components/ui\` are excluded (\`prism sync\` rewrites them).
+`;
