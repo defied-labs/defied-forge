@@ -1,0 +1,23 @@
+{
+  "name": "@defied-forge/brand",
+  "description": "Defied brand layer over Defied Prism tokens: one override set feeding the web theme CSS and the CLI palette.",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "check-types": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@defied/prism-tokens": "0.2.0"
+  },
+  "devDependencies": {
+    "@defied-forge/config": "workspace:*",
+    "@types/node": "^26.6.11",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.2"
+  }
+}

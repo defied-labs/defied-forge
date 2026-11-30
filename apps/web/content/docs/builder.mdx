@@ -1,0 +1,14 @@
+---
+title: Web builder
+description: Configure a stack in the browser and copy one command.
+---
+
+The [builder](/new) runs on the same schema as the CLI:
+
+- Options that conflict with your earlier choices disappear.
+- When a change forces another answer to move, the builder says what changed and why.
+- The command lists every stack option explicitly, so it runs without prompts (`npx --yes` for npm).
+- Git and install are checkboxes under "After creating". They add `--no-git` or `--install` only when you change the default.
+
+Every command the builder can produce is executed against the real CLI in the test suite and must resolve to exactly the stack
+you picked.

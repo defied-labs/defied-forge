@@ -1,0 +1,100 @@
+"use client";
+
+import { Check, Copy } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Button, ButtonIcon, toast } from "@/components/ui";
+
+export type CommandBoxProps = Readonly<{
+  command: string;
+  /** Accessible name for the region, e.g. "Install command". */
+  label?: string;
+  /** Wrap long commands onto several lines instead of scrolling (narrow columns, generated commands). */
+  wrap?: boolean;
+  className?: string;
+}>;
+
+/** `$ command` with a copy button. The command is selectable text, so copying works without JS too. */
+export function CommandBox({
+  command,
+  label = "Command",
+  wrap = false,
+  className = "",
+}: CommandBoxProps) {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(command);
+      setCopied(true);
+    } catch {
+      // Clipboard can be blocked (permissions, insecure origin): say so instead of pretending.
+      toast({
+        status: "danger",
+        title: "Couldn't copy",
+        description: "Select the command and copy it manually.",
+      });
+    }
+  };
+
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      className={`flex min-w-0 gap-3 rounded-prism-lg border border-prism-border bg-prism-secondary py-1.5 pr-1.5 pl-4 ${wrap ? "items-start" : "items-center"} ${className}`}
+    >
+      <code
+        // Focusable when it can scroll, so keyboard users can reach the end of long commands.
+        tabIndex={wrap ? undefined : 0}
+        className={`min-w-0 flex-1 font-prism-mono text-prism-sm text-prism-fg ${
+          wrap
+            ? "py-1.5 leading-prism-normal"
+            : "overflow-x-auto whitespace-nowrap scrollbar-thin"
+        }`}
+      >
+        <span
+          aria-hidden="true"
+          className="mr-2 select-none text-prism-muted-fg"
+        >
+          $
+        </span>
+        <span data-slot="command">
+          {wrap
+            ? // Break only between "--flag value" pairs, never inside one (browsers also break after "-").
+              commandSegments(command).map((segment, index) => (
+                <span key={segment}>
+                  {index > 0 ? " " : null}
+                  <span className="whitespace-nowrap">{segment}</span>
+                </span>
+              ))
+            : command}
+        </span>
+      </code>
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={copy}
+        aria-label={copied ? "Copied" : `Copy: ${command}`}
+        className="flex items-center"
+      >
+        <ButtonIcon className="flex items-center">
+          {copied ? <Check /> : <Copy />}
+        </ButtonIcon>
+        {copied ? "Copied" : "Copy"}
+      </Button>
+      <span role="status" className="sr-only">
+        {copied ? "Copied to clipboard" : ""}
+      </span>
+    </div>
+  );
+}
+
+/** "npx @defied/forge-cli create a --db none --pm npm" -> ["npx @defied/forge-cli create a", "--db none", "--pm npm"]. */
+export function commandSegments(command: string): string[] {
+  return command.split(/ (?=--)/);
+}

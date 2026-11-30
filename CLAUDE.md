@@ -25,16 +25,42 @@ This file provides context about the project for AI assistants.
 ```
 defied-forge/
 ├── apps/
-│   ├── web/         # Frontend application
+│   ├── web/         # Site: landing, /new builder, /pricing ((site) group) + Fumadocs docs at /docs (content/docs/*.mdx)
+│   ├── cli/         # @defied/forge-cli (npm bin `forge`): Ink wizard, zod config schema, tsup bundle (Node >=22)
+│   ├── tui/         # OpenTUI experiment (Bun only; OpenTUI needs Node >=26.4 + experimental FFI)
 ├── packages/
+│   ├── brand/       # Brand overrides (mint #5ad1a1) on Prism tokens: feeds web theme CSS + CLI palette
+│   ├── cli-ui/      # CLI design system: Ink 8 + @inkjs/ui themed from @defied-forge/brand
+│   ├── stack-config/# Single source of truth for options, rules, flags, command builder (CLI + web)
+│   ├── config/      # Shared tsconfig
+│   ├── env/         # Typed env
 ```
+
+### CLI notes
+
+- `packages/stack-config` is the single source of truth for flags, wizard steps, defaults and compatibility rules. The CLI, the web builder and /docs all read it; `apps/cli/test/cli.e2e.test.ts` runs every builder-generated command through the real binary.
+- `pnpm-workspace.yaml` `packageExtensions` gives `@inkjs/ui` and `ink-testing-library` the React/Ink peers they forget to declare; without it they load apps/web's React and Ink fails with "Invalid hook call".
+- Test Ink render errors with `renderToString` (rethrows); live `render` routes them to Ink's ErrorBoundary.
+- Run options (`git`, `install`, in `stack-config/src/run.ts`) are not `ProjectConfig` and never reach `forge.json`. The wizard asks them only when it runs; fully-flagged commands (the builder's) use `RUN_DEFAULTS`, and `buildCreateCommand` emits `--no-git`/`--install` only for non-defaults.
+- `apps/cli` e2e tests run `dist/`; a running `pnpm dev` (`tsup --watch`) rebuilds it mid-run on source edits and causes spurious `MODULE_NOT_FOUND`. Stop dev or re-run.
+
+### Web notes
+
+- UI components come from Defied Prism (`prism add <name>` in apps/web, Tailwind style). Never edit them for Next concerns: `prism sync` overwrites them. Import only from `@/components/ui` (a `"use client"` barrel).
+- Brand colors live in `packages/brand`. After changing them run `pnpm --filter web theme`; `apps/web/test/theme.test.ts` fails if `src/styles/prism-theme.css` drifts.
+- Accent text uses the `link` token (`text-prism-link`), not `primary`: it is AA on both themes.
+- `check-types` runs `next typegen` first (typedRoutes). typedRoutes omits bare "/docs" for the optional catch-all: link it via `DOCS_HOME` in site-chrome.tsx.
+- Docs: Fumadocs (fumadocs-ui is aliased to @fumadocs/base-ui). Pages live in `apps/web/content/docs`; option tables come from `<StackOptionsTable />` / `<CompatibilityRules />` (schema-generated, so not indexed by search). `--color-fd-*` are mapped to Prism tokens in index.css.
+- Fonts: next/font variables are set on `<html>` (index.css derives `--prism-font-*` on :root). Mono ligatures are disabled so `--flag` never renders as an em dash.
+- Hero uses React Bits LaserFlow, vendored unmodified in `src/components/reactbits/`; re-fetch from reactbits.dev instead of editing.
 
 ## Common Commands
 
 - `pnpm install` - Install dependencies
 - `pnpm dev` - Start development server
 - `pnpm build` - Build for production
-- `pnpm test` - Run tests
+- `pnpm test` - Run tests (all workspaces via turbo)
+- `pnpm dev:cli` - Build and run `forge create`
 
 ## Better Fullstack project context
 

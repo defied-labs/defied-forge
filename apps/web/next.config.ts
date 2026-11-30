@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { createMDX } from "fumadocs-mdx/next";
 import type { NextConfig } from "next";
 
 const appDir = dirname(fileURLToPath(import.meta.url));
@@ -12,6 +13,8 @@ const turbopackRoot = existsSync(join(workspaceRoot, "packages"))
   : appDir;
 
 const nextConfig: NextConfig = {
+  // Workspace packages ship TypeScript source.
+  transpilePackages: ["@defied-forge/brand", "@defied-forge/stack-config"],
   typedRoutes: true,
   reactCompiler: true,
   turbopack: {
@@ -21,4 +24,7 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: workspaceRoot,
 };
 
-export default nextConfig;
+// Compiles content/docs/*.mdx for Fumadocs (powers `defineDocs` from fumadocs-mdx/macro).
+const withMDX = createMDX();
+
+export default withMDX(nextConfig);

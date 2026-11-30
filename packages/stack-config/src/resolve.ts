@@ -1,0 +1,157 @@
+import { z } from "zod";
+import {
+  ADDONS,
+  AUTHS,
+  BACKENDS,
+  type ConfigField,
+  DATABASES,
+  DEFAULTS,
+  LAYOUTS,
+  LINTERS,
+  PACKAGE_MANAGERS,
+  type ProjectConfig,
+  compatibilityIssues,
+  projectConfigSchema,
+  projectNameSchema,
+} from "./schema";
+import { STEPS, availableChoices, type PartialConfig } from "./steps";
+
+/** Raw option values exactly as commander hands them over. */
+export type RawFlags = Readonly<{
+  layout?: string;
+  backend?: string;
+  db?: string;
+  auth?: string;
+  addons?: string;
+  lint?: string;
+  pm?: string;
+}>;
+
+/** Flag name users type, per config field. */
+export const FLAG_BY_FIELD: Readonly<Record<ConfigField | "name", string>> = {
+  name: "<project-name>",
+  layout: "--layout",
+  backend: "--backend",
+  database: "--db",
+  auth: "--auth",
+  addons: "--addons",
+  lint: "--lint",
+  packageManager: "--pm",
+};
+
+export type Result<T> = Readonly<{ ok: true; value: T }> | Readonly<{ ok: false; errors: readonly string[] }>;
+
+const addonsFlag = z
+  .string()
+  .transform((raw) => (raw.trim() === "none" ? [] : raw.split(",").map((item) => item.trim())))
+  .pipe(z.array(z.enum(ADDONS)));
+
+const fieldParsers = {
+  layout: z.enum(LAYOUTS),
+  backend: z.enum(BACKENDS),
+  database: z.enum(DATABASES),
+  auth: z.enum(AUTHS),
+  addons: addonsFlag,
+  lint: z.enum(LINTERS),
+  packageManager: z.enum(PACKAGE_MANAGERS),
+} as const;
+
+const rawKeyByField: Readonly<Record<ConfigField, keyof RawFlags>> = {
+  layout: "layout",
+  backend: "backend",
+  database: "db",
+  auth: "auth",
+  addons: "addons",
+  lint: "lint",
+  packageManager: "pm",
+};
+
+/** Validates each provided flag on its own; cross-field rules run once the config is complete. */
+export function parseFlags(name: string | undefined, flags: RawFlags): Result<PartialConfig> {
+  const errors: string[] = [];
+  const entries: [string, unknown][] = [];
+
+  if (name !== undefined) {
+    const parsed = projectNameSchema.safeParse(name);
+    if (parsed.success) entries.push(["name", parsed.data]);
+    else errors.push(`${FLAG_BY_FIELD.name}: ${parsed.error.issues[0]?.message ?? "invalid"}`);
+  }
+
+  for (const field of Object.keys(fieldParsers) as ConfigField[]) {
+    const raw = flags[rawKeyByField[field]];
+    if (raw === undefined) continue;
+    const parsed = fieldParsers[field].safeParse(raw);
+    if (parsed.success) entries.push([field, parsed.data]);
+    else errors.push(`${FLAG_BY_FIELD[field]}: invalid value "${raw}". ${describeAllowed(field)}`);
+  }
+
+  return errors.length > 0 ? { ok: false, errors } : { ok: true, value: Object.freeze(Object.fromEntries(entries)) as PartialConfig };
+}
+
+function describeAllowed(field: ConfigField): string {
+  const step = STEPS.find((candidate) => candidate.field === field);
+  const values = step?.choices.map((choice) => choice.value).join(", ") ?? "";
+  return field === "addons" ? `Use a comma-separated list of: ${values}, or "none".` : `Expected one of: ${values}.`;
+}
+
+/**
+ * Rules broken by flags alone, reported before any wizard step so the user is
+ * not walked through every question only to fail at the end.
+ */
+export function flagConflicts(config: PartialConfig): string[] {
+  const candidate = {
+    layout: config.layout ?? "turborepo",
+    backend: config.backend ?? "next",
+    database: config.database ?? "postgres-drizzle",
+    auth: config.auth ?? "none",
+  };
+  return compatibilityIssues(candidate)
+    .filter((issue) => issue.involves.every((field) => config[field] !== undefined))
+    .map((issue) => `${FLAG_BY_FIELD[issue.field]}: ${issue.message}`);
+}
+
+export function missingFields(config: PartialConfig): (ConfigField | "name")[] {
+  const fields: (ConfigField | "name")[] = ["name", ...STEPS.map((step) => step.field)];
+  return fields.filter((field) => config[field] === undefined);
+}
+
+/** Fills every missing field with its default, falling back to the first compatible choice. */
+export function withDefaults(config: PartialConfig): PartialConfig {
+  return STEPS.reduce<PartialConfig>((acc, step) => {
+    if (acc[step.field] !== undefined) return acc;
+    if (step.multiple) return { ...acc, [step.field]: [...DEFAULTS.addons] };
+    const allowed = availableChoices(step, acc).map((choice) => choice.value);
+    const preferred = DEFAULTS[step.field] as string;
+    return { ...acc, [step.field]: allowed.includes(preferred) ? preferred : allowed[0] };
+  }, config);
+}
+
+/** Final gate: the full schema, including compatibility rules. */
+export function finalizeConfig(config: PartialConfig): Result<ProjectConfig> {
+  const parsed = projectConfigSchema.safeParse(config);
+  if (parsed.success) return { ok: true, value: parsed.data };
+  return {
+    ok: false,
+    errors: parsed.error.issues.map((issue) => {
+      const field = issue.path[0] as ConfigField | "name" | undefined;
+      return field ? `${FLAG_BY_FIELD[field] ?? field}: ${issue.message}` : issue.message;
+    }),
+  };
+}
+
+/**
+ * After a user edits one field of a complete config, makes every *later* field
+ * valid again (earlier choices win, in wizard order), preferring defaults.
+ * Used by the web builder so a click can never leave the config invalid.
+ */
+export function reconcileConfig(config: ProjectConfig): ProjectConfig {
+  return STEPS.reduce<ProjectConfig>((acc, step, index) => {
+    if (step.multiple) return acc;
+    const earlier = Object.fromEntries(STEPS.slice(0, index).map((s) => [s.field, acc[s.field]])) as PartialConfig;
+    const allowed = availableChoices(step, earlier).map((choice) => choice.value);
+    const current = acc[step.field] as string;
+    if (allowed.includes(current)) return acc;
+    const preferred = DEFAULTS[step.field] as string;
+    return { ...acc, [step.field]: allowed.includes(preferred) ? preferred : allowed[0] };
+  }, config);
+}

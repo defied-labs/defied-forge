@@ -1,0 +1,152 @@
+import { DefiedProvider } from "@defied-forge/cli-ui";
+import { render } from "ink-testing-library";
+import { describe, expect, it, vi } from "vitest";
+import type { PartialConfig, PartialRunOptions, ProjectConfig, Result } from "@defied-forge/stack-config";
+import { type Answers, Wizard } from "../src/wizard/wizard.js";
+
+const ENTER = "\r";
+const DOWN = "\u001B[B";
+const ESC = "\u001B";
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+/** Run options decided up front, so tests about the stack steps don't also walk git/install. */
+const RUN_DECIDED: PartialRunOptions = { git: true, install: false };
+
+function mount(initial: PartialConfig, initialRun: PartialRunOptions = RUN_DECIDED) {
+  const onDone = vi.fn<(result: Result<Answers>) => void>();
+  const onCancel = vi.fn();
+  const app = render(
+    <DefiedProvider theme="dark">
+      <Wizard initial={initial} initialRun={initialRun} onDone={onDone} onCancel={onCancel} />
+    </DefiedProvider>,
+  );
+  const press = async (...keys: string[]) => {
+    for (const key of keys) {
+      app.stdin.write(key);
+      await tick();
+    }
+  };
+  /** Ink renders at most ~30fps: wait until the next screen is on stdout (and its input handler attached). */
+  const waitFor = async (text: string) => {
+    await vi.waitFor(() => expect(app.lastFrame()).toContain(text), { timeout: 2000, interval: 10 });
+    await tick();
+  };
+  return { ...app, onDone, onCancel, press, waitFor };
+}
+
+describe("Wizard", () => {
+  it("walks every step with real keypresses and returns a valid config", async () => {
+    const wizard = mount({ name: "shop" }, {});
+    await wizard.waitFor("1/9 · Layout");
+
+    await wizard.press(DOWN, ENTER); // Turborepo
+    await wizard.waitFor("2/9 · Backend");
+    await wizard.press(DOWN, DOWN, ENTER); // NestJS
+    await wizard.waitFor("3/9 · Database");
+    await wizard.press(DOWN, DOWN, ENTER); // None
+    await wizard.waitFor("4/9 · Authentication");
+    expect(wizard.lastFrame()).not.toContain("Better Auth"); // hidden: no database
+    await wizard.press(ENTER); // None (only option)
+    await wizard.waitFor("5/9 · Addons");
+    await wizard.press(ENTER); // keep all
+    await wizard.waitFor("6/9 · Linter");
+    await wizard.press(DOWN, ENTER); // ESLint + Prettier
+    await wizard.waitFor("7/9 · Package manager");
+    await wizard.press(DOWN, ENTER); // npm
+    await wizard.waitFor("8/9 · Git");
+    await wizard.press("n");
+    await wizard.waitFor("9/9 · Install");
+    await wizard.press("y");
+    await wizard.waitFor("Your project");
+    await wizard.press("y");
+
+    expect(wizard.onDone).toHaveBeenCalledWith({
+      ok: true,
+      value: {
+        config: {
+          name: "shop",
+          layout: "turborepo",
+          backend: "nestjs",
+          database: "none",
+          auth: "none",
+          addons: ["docker", "github-actions", "vitest"],
+          lint: "eslint",
+          packageManager: "npm",
+        },
+        run: { git: false, install: true },
+      },
+    });
+    expect(wizard.onCancel).not.toHaveBeenCalled();
+  });
+
+  it("asks only what flags left open", async () => {
+    const wizard = mount({ name: "shop", layout: "single", backend: "next", auth: "none", addons: [], lint: "biome" });
+    await tick();
+    expect(wizard.lastFrame()).toContain("1/2 · Database");
+    await wizard.press(ENTER);
+    await wizard.waitFor("2/2 · Package manager");
+  });
+
+  it("validates the project name before moving on", async () => {
+    const wizard = mount({ layout: "single", backend: "next", database: "none", auth: "none", addons: [], lint: "biome", packageManager: "pnpm" });
+    await wizard.waitFor("Project name");
+    await wizard.press("Bad Name", ENTER);
+    await wizard.waitFor("Use lowercase letters");
+    expect(wizard.lastFrame()).toContain("Project name");
+    expect(wizard.lastFrame()).not.toContain("Your project");
+  });
+
+  it('answering "n" at the recap cancels instead of creating', async () => {
+    const wizard = mount({ name: "shop", layout: "single", backend: "next", database: "none", auth: "none", addons: [], lint: "biome" });
+    await wizard.waitFor("1/1 · Package manager");
+    await wizard.press(ENTER);
+    await wizard.waitFor("Your project");
+    await wizard.press("n");
+    expect(wizard.onCancel).toHaveBeenCalledTimes(1);
+    expect(wizard.onDone).not.toHaveBeenCalled();
+  });
+
+  it("an empty project name falls back to my-app", async () => {
+    const wizard = mount({ layout: "single", backend: "next", database: "none", auth: "none", addons: [], lint: "biome", packageManager: "pnpm" });
+    await wizard.waitFor("Project name");
+    await wizard.press(ENTER);
+    await wizard.waitFor("Your project");
+    expect(wizard.lastFrame()).toContain("my-app");
+  });
+
+  it("asks git and install after the stack; Enter takes the defaults (git yes, install no)", async () => {
+    const stack: ProjectConfig = { name: "shop", layout: "single", backend: "next", database: "none", auth: "none", addons: [], lint: "none", packageManager: "pnpm" };
+    const wizard = mount(stack, {});
+    await wizard.waitFor("1/2 · Git");
+    expect(wizard.lastFrame()).toContain("Initialize a git repository?");
+    await wizard.press(ENTER);
+    await wizard.waitFor("2/2 · Install");
+    await wizard.press(ENTER);
+    await wizard.waitFor("Your project");
+    expect(wizard.lastFrame()).toMatch(/Git\s+Yes/);
+    expect(wizard.lastFrame()).toMatch(/Install\s+No/);
+    await wizard.press("y");
+    expect(wizard.onDone).toHaveBeenCalledWith({ ok: true, value: { config: stack, run: { git: true, install: false } } });
+  });
+
+  it("asks only the run option no flag decided, and keeps the flag's value", async () => {
+    const stack: ProjectConfig = { name: "shop", layout: "single", backend: "next", database: "none", auth: "none", addons: [], lint: "biome", packageManager: "pnpm" };
+    const wizard = mount(stack, { git: false });
+    await wizard.waitFor("1/1 · Install");
+    expect(wizard.lastFrame()).not.toContain("Git");
+    await wizard.press("y");
+    await wizard.waitFor("Your project");
+    await wizard.press("y");
+    expect(wizard.onDone).toHaveBeenCalledWith({ ok: true, value: { config: stack, run: { git: false, install: true } } });
+  });
+
+  it("cancels on escape without producing a config", async () => {
+    const wizard = mount({ name: "shop" });
+    await tick();
+    await wizard.press(ESC);
+    await tick();
+    expect(wizard.onCancel).toHaveBeenCalled();
+    expect(wizard.onDone).not.toHaveBeenCalled();
+  });
+});

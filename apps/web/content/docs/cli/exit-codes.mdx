@@ -1,0 +1,10 @@
+---
+title: Exit codes
+description: What forge returns, so scripts can react.
+---
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Config written, or printed with `--dry-run`. |
+| `1` | Invalid or conflicting input, missing flags without a terminal, or a filesystem error. Never a stack trace. |
+| `130` | Cancelled in the wizard (<kbd>Esc</kbd>, <kbd>Ctrl</kbd>+<kbd>C</kbd> or answering no). Nothing is written. |

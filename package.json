@@ -11,7 +11,8 @@
     "build": "turbo build",
     "check-types": "turbo check-types",
     "dev:web": "turbo -F web dev",
-    "test": "pnpm --filter web test"
+    "test": "turbo test",
+    "dev:cli": "pnpm --filter @defied/forge-cli build && node apps/cli/dist/index.js create"
   },
   "packageManager": "pnpm@10.13.1",
   "dependencies": {

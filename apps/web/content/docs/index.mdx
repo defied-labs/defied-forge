@@ -1,0 +1,38 @@
+---
+title: Introduction
+description: Pick a production stack once and get a config every tool agrees on.
+---
+
+<Callout type="warn" title="Early access">
+  Forge validates your stack and writes `forge.json` today. Turning that file
+  into a working repository is the next milestone, and `@defied/forge-cli` is
+  not published on npm yet.
+</Callout>
+
+Every team rebuilds the same plumbing before writing a line of product: authentication, a database, an API, tests, CI and logging.
+Defied Forge narrows that to a short menu of options that are known to work together, and lets you pick from the terminal or the
+browser.
+
+## What works today
+
+- **CLI wizard**: `forge create` asks only for what you didn't pass as flags and never offers an incompatible option.
+- **Web builder**: the same rules in the browser, ending in one non-interactive command.
+- **One schema**: names, combinations and flags are checked by `@defied-forge/stack-config`, shared by both.
+
+## What's next
+
+- Project generation from `forge.json`.
+- Template marketplace and plugins, then the Team plan.
+
+<Cards>
+  <Card
+    title="Quickstart"
+    href="/docs/quickstart"
+    description="Create your first config in a minute."
+  />
+  <Card
+    title="forge create"
+    href="/docs/cli/create"
+    description="Every flag, value and rule."
+  />
+</Cards>

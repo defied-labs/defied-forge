@@ -1,0 +1,16 @@
+---
+title: forge.json
+description: The config file Forge writes, and what each field means.
+---
+
+`forge.json` is the single output of `forge create`. Generation will read it; until then it is your validated record of the stack.
+
+| Field                                                     | Meaning                                                                    |
+| --------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `version`                                                 | File format version. Currently `1`.                                        |
+| `generator`                                               | The CLI package and version that wrote the file.                           |
+| `name`                                                    | Project and folder name: lowercase npm-style, never a Windows device name. |
+| `layout`, `backend`, `database`, `auth`, `lint`, `packageManager` | One value each, see [forge create](/docs/cli/create).              |
+| `addons`                                                  | Zero or more of the addon values, in canonical order.                      |
+
+`--git` and `--install` are deliberately absent: they describe one run of `forge create`, not the project.

@@ -1,0 +1,45 @@
+---
+title: forge create
+description: Create a project config. Asks for anything you don't pass as a flag.
+---
+
+
+```bash
+forge create [project-name] [options]
+```
+
+`forge` is the command installed by `@defied/forge-cli`. Without a global install, prefix it with your runner: `npx --yes @defied/forge-cli`, `pnpm dlx @defied/forge-cli` or `bunx @defied/forge-cli`.
+
+## Stack options
+
+<StackOptionsTable />
+
+## Compatibility
+
+Conflicting flags fail before any prompt. With `--yes`, defaults adapt to what you passed instead of conflicting with it.
+
+<CompatibilityRules />
+
+## After creating
+
+What happens once the files are written. These are not stack options: they are never saved in `forge.json`, so regenerating a
+project never re-runs them. The wizard asks, after the stack questions, each one you didn't pass as a flag; with `--yes`, or when every stack flag is passed
+(as in the builder's commands), the defaults below apply without prompting.
+
+<RunOptionsTable />
+
+Passing both forms of a pair (`--git --no-git`) is an error.
+
+## Other options
+
+| Option | Effect |
+| --- | --- |
+| `-y, --yes` | Accept defaults for anything not passed. With no name, the project is called `my-app`. |
+| `--dry-run` | Print `{ "config": …, "run": … }` as JSON (the stack and the run options) and write nothing. |
+| `--theme <dark\|light>` | Terminal colors. Defaults to `DEFIED_THEME`, then `COLORFGBG`, then dark. |
+| `-V, --version` | Print the CLI version. |
+| `-h, --help` | Show help for `forge` or for one command (`forge create --help`). |
+
+A value option given twice (for example `--db`) is an error, not "last one wins".
+
+<Callout type="warn">Project generation, git and install are not implemented yet: today `forge create` writes `forge.json` only.</Callout>

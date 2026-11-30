@@ -1,0 +1,43 @@
+---
+title: Quickstart
+description: Create a validated project config from the terminal.
+---
+
+## Run the wizard
+
+<CommandBox command="npx @defied/forge-cli create my-app" label="Interactive" />
+
+In a terminal, Forge asks for each option you didn't pass. Choices that conflict with earlier answers are hidden. Press <kbd>Esc</kbd> to
+cancel; nothing is written.
+
+## Skip the questions
+
+Pass flags for what you care about and `--yes` for the rest. Defaults adapt to your flags instead of conflicting with them:
+
+<CommandBox
+  command="npx @defied/forge-cli create my-app --yes --db sqlite-drizzle --pm bun"
+  label="Non-interactive"
+/>
+
+Without a terminal (CI, scripts) Forge never waits for input: it fails with exit code `1` and lists the missing flags.
+
+## Check the result
+
+Forge creates `my-app/forge.json` and refuses to touch a folder that already has files in it.
+
+```json title="my-app/forge.json"
+{
+  "version": 1,
+  "generator": "@defied/forge-cli@0.0.0",
+  "name": "my-app",
+  "layout": "single",
+  "backend": "next",
+  "database": "sqlite-drizzle",
+  "auth": "better-auth",
+  "addons": ["docker", "github-actions", "vitest"],
+  "lint": "biome",
+  "packageManager": "bun"
+}
+```
+
+Prefer clicking? The [web builder](/new) produces the same command.

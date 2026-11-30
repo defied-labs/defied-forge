@@ -21,7 +21,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
 
       - name: Install dependencies
@@ -29,6 +29,9 @@ jobs:
 
       - name: Type check
         run: pnpm run check-types
+
+      - name: Test
+        run: pnpm run test
 
       - name: Build
         run: pnpm run build

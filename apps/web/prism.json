@@ -1,0 +1,19 @@
+{
+  "framework": "react",
+  "styling": "tailwind",
+  "componentsPath": "src/components/ui",
+  "components": [
+    "button",
+    "icon-button",
+    "card",
+    "badge",
+    "radio-group",
+    "checkbox",
+    "code",
+    "table",
+    "toast",
+    "input",
+    "label",
+    "field"
+  ]
+}

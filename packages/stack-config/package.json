@@ -1,0 +1,23 @@
+{
+  "name": "@defied-forge/stack-config",
+  "description": "Single source of truth for `forge create` options, compatibility rules and CLI flags. Shared by the CLI and the web builder.",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "check-types": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@defied-forge/config": "workspace:*",
+    "@types/node": "^26.6.11",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.2"
+  }
+}

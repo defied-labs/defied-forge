@@ -1,13 +1,100 @@
-@import 'tailwindcss';
-@import 'tw-animate-css';
+@import "tailwindcss";
+@import "@defied/prism-tokens/tokens.css";
+@import "@defied/prism-tokens/tailwind.css";
+/* Brand overrides, generated from @defied-forge/brand (pnpm --filter web theme). */
+@import "./styles/prism-theme.css";
+/* Fumadocs (/docs). Its colors are remapped to Prism tokens below. */
+@import "fumadocs-ui/css/neutral.css";
+@import "fumadocs-ui/css/preset.css";
 
 @custom-variant dark (&:is(.dark *));
 
-/* Basic Tailwind setup without shadcn-ui theme */
+@theme inline {
+  --font-display: var(--font-lora), ui-serif, Georgia, serif;
+  /* Tailwind's font-sans/font-mono (used by Fumadocs and preflight) follow the Prism fonts. */
+  --font-sans: var(--prism-font-sans);
+  --font-mono: var(--prism-font-mono);
+}
+
+/*
+ * Fumadocs palette -> Prism tokens. Prism's variables already switch with `.dark`,
+ * so one mapping serves both themes. `primary` is Prism's `link` because Fumadocs
+ * also uses it as text color (active sidebar item): raw mint fails AA on white.
+ */
+:root,
+.dark,
+.dark #nd-sidebar {
+  --color-fd-background: var(--prism-color-bg);
+  --color-fd-foreground: var(--prism-color-fg);
+  --color-fd-muted: var(--prism-color-muted);
+  --color-fd-muted-foreground: var(--prism-color-muted-fg);
+  --color-fd-popover: var(--prism-color-bg-subtle);
+  --color-fd-popover-foreground: var(--prism-color-fg);
+  --color-fd-card: var(--prism-color-bg-subtle);
+  --color-fd-card-foreground: var(--prism-color-fg);
+  --color-fd-border: var(--prism-color-border);
+  /* light: link-hover, since `link` drops to 4.16:1 on the active item's 10% tint over bg-subtle */
+  --color-fd-primary: var(--prism-color-link-hover);
+  --color-fd-primary-foreground: #ffffff;
+  --color-fd-secondary: var(--prism-color-secondary);
+  --color-fd-secondary-foreground: var(--prism-color-secondary-fg);
+  --color-fd-accent: var(--prism-color-ghost-hover);
+  --color-fd-accent-foreground: var(--prism-color-fg);
+  --color-fd-ring: var(--prism-color-ring);
+}
+
+.dark,
+.dark #nd-sidebar {
+  /* Dark `link` is the light mint (7:1 on the tint); dark text reads on it. */
+  --color-fd-primary: var(--prism-color-link);
+  --color-fd-primary-foreground: var(--prism-color-primary-fg);
+}
+
+/* Before JS adds a theme class, Prism tokens already follow the OS: keep fd in step. */
+@media (prefers-color-scheme: dark) {
+  :root:not(.light):not(.dark) {
+    --color-fd-primary: var(--prism-color-link);
+    --color-fd-primary-foreground: var(--prism-color-primary-fg);
+  }
+}
+
+:root {
+  --prism-font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --prism-font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
 @layer base {
+  html {
+    color-scheme: light dark;
+  }
+
   body {
-    font-family: 'Inter Variable', system-ui, sans-serif;
+    background: var(--prism-color-bg);
+    color: var(--prism-color-fg);
+    font-family: var(--prism-font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
+
+  ::selection {
+    background: var(--prism-color-primary);
+    color: var(--prism-color-primary-fg);
+  }
+}
+
+
+.font-prism-mono {
+  font-family: var(--prism-font-mono);
+}
+/*
+ * JetBrains Mono's contextual ligatures draw "--flag" as "—flag". In a CLI's docs
+ * that is a wrong character to copy, so ligatures are off for all monospace text.
+ */
+code,
+kbd,
+pre,
+samp,
+.font-prism-mono {
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
 }
