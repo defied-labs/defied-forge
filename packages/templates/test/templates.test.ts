@@ -164,18 +164,21 @@ describe("every combination", () => {
     expect(configs).toHaveLength(25 * 2 ** ADDONS.length * LINTERS.length * PACKAGE_MANAGERS.length);
   });
 
+  // 1800 generations: ~1.3s locally, >5s on CI runners where turbo runs every package's tasks at once.
   it("generates without a GeneratorError, with no leftover markers, and reports pending honestly", () => {
+    const leftover = /forge:slot|__[a-z][a-zA-Z0-9]*__/;
+    // Exact, against a hand-kept list: a module claiming more than it generates fails here.
+    const implemented = new Set(IMPLEMENTED_ALWAYS);
     for (const config of configs) {
+      const label = JSON.stringify(config);
       const { tree, pending } = generateProject(config);
-      for (const [path, content] of tree) {
-        expect(content, path).not.toMatch(/forge:slot|__[a-z][a-zA-Z0-9]*__/);
-      }
-      // Exact, against a hand-kept list: a module claiming more than it generates fails here.
-      const implemented = new Set(IMPLEMENTED_ALWAYS);
-      expect(pending, JSON.stringify(config)).toEqual(requiredSelections(config).filter((selection) => !implemented.has(selection)));
+      // One assertion per config (not per file), listing every offending path.
+      const withMarkers = [...tree].filter(([, content]) => leftover.test(content)).map(([path]) => path);
+      expect(withMarkers, label).toEqual([]);
+      expect(pending, label).toEqual(requiredSelections(config).filter((selection) => !implemented.has(selection)));
       expect(JSON.parse(tree.get("package.json") ?? "").name).toBe(config.name);
     }
-  });
+  }, 60_000);
 
   it("every import resolves (files in the tree, packages in package.json) and every next-step script exists", () => {
     const seen = new Set<string>();
