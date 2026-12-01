@@ -36,7 +36,7 @@ describe("golden: the default stack", () => {
   const { tree, modules, pending, env, nextSteps } = generateProject(DEFAULT_STACK);
 
   it("selects every default module, with nothing pending", () => {
-    expect(modules).toEqual(["base", "pm/pnpm", "db/postgres-drizzle", "auth/better-auth", "lint/biome", "addon/docker", "addon/github-actions", "addon/vitest"]);
+    expect(modules).toEqual(["base", "backend/next", "pm/pnpm", "db/postgres-drizzle", "auth/better-auth", "auth/better-auth-schema-pg", "lint/biome", "addon/docker", "addon/github-actions", "addon/vitest"]);
     expect(pending).toEqual([]);
   });
 
@@ -81,7 +81,7 @@ describe("golden: the default stack", () => {
     expect([...tree.keys()].some((path) => path.split("/").some((segment) => segment.startsWith("dot-")))).toBe(false);
     expect(tree.get(".gitignore")).toMatch(/^\.env\*$/m);
     expect(tree.get(".gitignore")).toMatch(/^!\.env\.example$/m);
-    expect(tree.get(".dockerignore")).toMatch(/^\.env\*$/m);
+    expect(tree.get(".dockerignore")).toMatch(/^\*\*\/\.env\*$/m);
     expect(tree.get("README.md")).toContain("MIT-0");
   });
 });
@@ -90,7 +90,7 @@ describe("golden: minimal stack (no database, auth, addons or linter)", () => {
   const { tree, modules, pending, nextSteps } = generateProject(MINIMAL);
 
   it("selects only base and pnpm, leaves no empty slot behind, and needs no extra steps", () => {
-    expect(modules).toEqual(["base", "pm/pnpm"]);
+    expect(modules).toEqual(["base", "backend/next", "pm/pnpm"]);
     expect(pending).toEqual([]);
     expect(nextSteps).toEqual([]);
     expect(tree.has(".env.example")).toBe(false);
@@ -110,7 +110,7 @@ describe("cross-module slots", () => {
 
   it("README without Docker tells you to point DATABASE_URL at your own Postgres", () => {
     const readme = generateProject({ ...DEFAULT_STACK, addons: [] }).tree.get("README.md") ?? "";
-    expect(readme).toContain("Set `DATABASE_URL` in `.env` to your Postgres.");
+    expect(readme).toContain("Set `DATABASE_URL` in the web app's `.env` to your Postgres.");
     expect(readme).not.toContain("docker compose");
   });
 
@@ -137,17 +137,25 @@ describe("cross-module slots", () => {
  * What the modules really generate today (M1). Update deliberately when a module lands,
  * together with the build test that proves it.
  */
-const IMPLEMENTED_ALWAYS = ["layout:single", "backend:next", "lint:biome", "packageManager:pnpm", "database:postgres-drizzle", "addon:vitest"];
+const IMPLEMENTED_ALWAYS = [
+  "layout:single",
+  "layout:turborepo",
+  "backend:next",
+  "backend:hono",
+  "backend:nestjs",
+  "lint:biome",
+  "lint:eslint",
+  "packageManager:pnpm",
+  "packageManager:npm",
+  "packageManager:bun",
+  "database:postgres-drizzle",
+  "database:sqlite-drizzle",
+  "auth:better-auth",
+  "addon:docker",
+  "addon:github-actions",
+  "addon:vitest",
+];
 
-/** Selections whose module also depends on another choice (pnpm-only addons, Better Auth on Postgres only). */
-function implementedFor(config: ProjectConfig): ReadonlySet<string> {
-  const pnpm = config.packageManager === "pnpm";
-  return new Set([
-    ...IMPLEMENTED_ALWAYS,
-    ...(pnpm ? ["addon:docker", "addon:github-actions"] : []),
-    ...(config.database === "postgres-drizzle" ? ["auth:better-auth"] : []),
-  ]);
-}
 
 describe("every combination", () => {
   const configs = allConfigs();
@@ -163,7 +171,7 @@ describe("every combination", () => {
         expect(content, path).not.toMatch(/forge:slot|__[a-z][a-zA-Z0-9]*__/);
       }
       // Exact, against a hand-kept list: a module claiming more than it generates fails here.
-      const implemented = implementedFor(config);
+      const implemented = new Set(IMPLEMENTED_ALWAYS);
       expect(pending, JSON.stringify(config)).toEqual(requiredSelections(config).filter((selection) => !implemented.has(selection)));
       expect(JSON.parse(tree.get("package.json") ?? "").name).toBe(config.name);
     }
@@ -174,19 +182,22 @@ describe("every combination", () => {
     for (const config of configs) {
       const { tree, nextSteps } = generateProject(config);
       const hash = createHash("sha1");
-      for (const [path, content] of tree) hash.update(path).update(" ").update(content).update(" ");
+      for (const [path, content] of tree) hash.update(path).update("\0").update(content).update("\0");
       const key = hash.digest("hex");
       if (seen.has(key)) continue; // many configs produce identical trees
       seen.add(key);
       const label = JSON.stringify(config);
-      const manifest = JSON.parse(tree.get("package.json") ?? "{}") as Record<string, Record<string, string> | undefined>;
-      const packages = new Set([...Object.keys(manifest.dependencies ?? {}), ...Object.keys(manifest.devDependencies ?? {})]);
+      const manifest = manifestAt(tree, "");
       for (const [path, content] of tree) {
         if (!/\.(ts|tsx|mts|mjs)$/.test(path)) continue;
+        // Each file resolves against its own workspace: its package.json (pnpm is strict) and its "@/" root.
+        const workspace = /^apps\/[^/]+\//.exec(path)?.[0] ?? "";
+        const own = manifestAt(tree, workspace);
+        const packages = new Set([...Object.keys(own.dependencies ?? {}), ...Object.keys(own.devDependencies ?? {})]);
         for (const specifier of importSpecifiers(content)) {
           if (specifier.startsWith("node:")) continue;
           if (specifier.startsWith(".") || specifier.startsWith("@/")) {
-            expect(resolvesInTree(tree, path, specifier), `${label}\n${path} imports ${specifier}`).toBe(true);
+            expect(resolvesInTree(tree, path, specifier, workspace), `${label}\n${path} imports ${specifier}`).toBe(true);
           } else {
             expect(packages, `${label}\n${path} imports ${specifier}`).toContain(packageName(specifier));
           }
@@ -222,10 +233,18 @@ function packageName(specifier: string): string {
   return specifier.startsWith("@") ? parts.slice(0, 2).join("/") : (parts[0] ?? specifier);
 }
 
-/** Resolves like TypeScript's bundler resolution with the `@/* -> src/*` path: exact, extensions, or index. */
-function resolvesInTree(tree: ReadonlyMap<string, string>, from: string, specifier: string): boolean {
-  const base = specifier.startsWith("@/") ? `src/${specifier.slice(2)}` : joinPosix(from.slice(0, from.lastIndexOf("/") + 1), specifier);
-  return ["", ".ts", ".tsx", "/index.ts", "/index.tsx"].some((suffix) => tree.has(`${base}${suffix}`));
+type Manifest = Record<string, Record<string, string> | undefined>;
+
+function manifestAt(tree: ReadonlyMap<string, string>, workspace: string): Manifest {
+  return JSON.parse(tree.get(`${workspace}package.json`) ?? "{}") as Manifest;
+}
+
+/** Resolves like TypeScript's bundler resolution with the workspace's `@/* -> src/*` path: exact, extensions, or index. */
+function resolvesInTree(tree: ReadonlyMap<string, string>, from: string, specifier: string, workspace: string): boolean {
+  const base = specifier.startsWith("@/") ? `${workspace}src/${specifier.slice(2)}` : joinPosix(from.slice(0, from.lastIndexOf("/") + 1), specifier);
+  // NodeNext ESM (apps/api) imports "./x.js" for the source file "./x.ts".
+  const candidates = base.endsWith(".js") ? [base, `${base.slice(0, -3)}.ts`, `${base.slice(0, -3)}.tsx`] : [base];
+  return candidates.some((candidate) => ["", ".ts", ".tsx", "/index.ts", "/index.tsx"].some((suffix) => tree.has(`${candidate}${suffix}`)));
 }
 
 function joinPosix(directory: string, relativePath: string): string {

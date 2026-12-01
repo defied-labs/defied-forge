@@ -5,10 +5,11 @@ import { TEMPLATE_FILES } from "../generated/files";
 export const base: Module = {
   id: "base",
   when: () => true,
-  implements: () => ["layout:single", "backend:next"],
-  files: TEMPLATE_FILES.base,
+  // The API comes from the backend modules (backends.ts).
+  implements: () => ["layout:single"],
+  files: { root: TEMPLATE_FILES["base-root"], web: TEMPLATE_FILES.base },
   packageJson: {
-    root: {
+    web: {
       fields: { type: "module", engines: { node: ">=22" } },
       scripts: {
         dev: "next dev",

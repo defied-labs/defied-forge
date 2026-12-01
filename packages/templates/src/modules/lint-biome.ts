@@ -2,13 +2,29 @@ import type { Module } from "@defied-forge/generator";
 import { TEMPLATE_FILES } from "../generated/files";
 import { README_LINT } from "../readme";
 
+/**
+ * NestJS: parse parameter decorators (@Body, @Param), and keep injected classes as value imports in apps/api.
+ * Biome's `import type` fix would erase them, and Nest's dependency injection reads them at runtime.
+ */
+const NEST_BIOME = `"javascript": { "parser": { "unsafeParameterDecoratorsEnabled": true } },
+"overrides": [
+  {
+    "includes": ["apps/api/**"],
+    "linter": { "rules": { "style": { "useImportType": "off" } } }
+  }
+],`;
+
 /** Biome: lint + format + import sorting. Prism's vendored components are excluded (prism sync rewrites them). */
 export const lintBiome: Module = {
   id: "lint/biome",
   when: (config) => config.lint === "biome",
   implements: () => ["lint:biome"],
-  files: TEMPLATE_FILES["lint-biome"],
-  slots: { "home-included": '"Biome lint and format",', "readme-sections": README_LINT },
+  files: { root: TEMPLATE_FILES["lint-biome"] },
+  slots: (config) => ({
+    "home-included": '"Biome lint and format",',
+    "readme-sections": README_LINT,
+    ...(config.backend === "nestjs" ? { "biome-extra": NEST_BIOME } : {}),
+  }),
   packageJson: {
     root: {
       scripts: { lint: "biome check .", format: "biome check --write ." },

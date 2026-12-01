@@ -1,18 +1,22 @@
 import type { Module } from "@defied-forge/generator";
+import type { ProjectConfig } from "@defied-forge/stack-config";
 import { TEMPLATE_FILES } from "../generated/files";
 import { README_AUTH } from "../readme";
 
+/** Better Auth's Drizzle provider for each database it can run on. */
+const PROVIDER: Partial<Record<ProjectConfig["database"], string>> = { "postgres-drizzle": "pg", "sqlite-drizzle": "sqlite" };
+
 /**
- * Better Auth with email + password on the Drizzle Postgres database: server instance,
+ * Better Auth with email + password on the project's Drizzle database: server instance,
  * /api/auth route, client, sign-in/sign-up pages and the session on the home page.
- * SQLite lands in M3 (different Drizzle provider), so it stays pending until then.
+ * The tables come from the matching schema module below.
  */
 export const authBetterAuth: Module = {
   id: "auth/better-auth",
-  when: (config) => config.auth === "better-auth" && config.database === "postgres-drizzle",
+  when: (config) => config.auth === "better-auth" && PROVIDER[config.database] !== undefined,
   implements: () => ["auth:better-auth"],
-  files: TEMPLATE_FILES["auth-better-auth"],
-  packageJson: { root: { dependencies: ["better-auth"] } },
+  files: { web: TEMPLATE_FILES["auth-better-auth"] },
+  packageJson: { web: { dependencies: ["better-auth"] } },
   env: [
     {
       key: "BETTER_AUTH_SECRET",
@@ -36,11 +40,28 @@ export const authBetterAuth: Module = {
       description: "Comma-separated IPs/CIDRs of proxies that append to x-forwarded-for (e.g. your load balancer). Empty: none.",
     },
   ],
-  slots: {
+  slots: (config) => ({
+    "auth-database": `database: drizzleAdapter(db, { provider: "${PROVIDER[config.database]}", schema }),`,
     "schema-exports": 'export * from "./auth-schema";',
     "home-imports": 'import { AuthStatus } from "@/components/auth/auth-status";',
     "home-actions": "<AuthStatus />",
     "home-included": '"Better Auth: email and password sign-in",',
     "readme-sections": README_AUTH,
-  },
+  }),
+};
+
+/** Better Auth's tables for Postgres (pg-core types). */
+export const authSchemaPg: Module = {
+  id: "auth/better-auth-schema-pg",
+  when: (config) => authBetterAuth.when(config) && config.database === "postgres-drizzle",
+  implements: () => [],
+  files: { web: TEMPLATE_FILES["auth-schema-pg"] },
+};
+
+/** Better Auth's tables for SQLite (sqlite-core: integer-backed booleans and timestamps). */
+export const authSchemaSqlite: Module = {
+  id: "auth/better-auth-schema-sqlite",
+  when: (config) => authBetterAuth.when(config) && config.database === "sqlite-drizzle",
+  implements: () => [],
+  files: { web: TEMPLATE_FILES["auth-schema-sqlite"] },
 };

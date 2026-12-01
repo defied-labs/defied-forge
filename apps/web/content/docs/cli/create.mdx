@@ -43,8 +43,8 @@ Passing both forms of a pair (`--git --no-git`) is an error.
 A value option given twice (for example `--db`) is an error, not "last one wins".
 
 <Callout type="warn">
-  The default stack is generated in full today. Options that aren't generated yet (SQLite, Hono, NestJS, Turborepo, ESLint,
-  npm, bun) are still recorded in `forge.json`, and `forge create` lists them after writing the project.
+  Every option generates working code. If a combination ever had no module behind it, `forge create` would still record it in
+  `forge.json` and list it as not generated yet, instead of silently dropping it.
 </Callout>
 
 ## Secrets and next steps

@@ -5,7 +5,9 @@ exports[`cross-module slots > Postgres + Docker without auth: compose has db, mi
 # (\`docker compose down -v\` wipes it). The credentials below are for local development only.
 services:
   app:
-    build: .
+    build:
+      context: .
+      target: runner
     ports:
       - "3000:3000"
     env_file:
@@ -59,6 +61,7 @@ const INCLUDED = [
   "Next.js App Router with TypeScript",
   "Tailwind CSS v4",
   "Defied Prism components in src/components/ui",
+  "API: Next.js route handlers (src/app/api)",
 ];
 
 export default function Home() {
@@ -90,12 +93,16 @@ export default function Home() {
 
 exports[`golden: the default stack > every generated file's contents (except Prism's vendored components, covered by the snapshot test) 1`] = `
 {
-  ".dockerignore": "node_modules
-.next
+  ".dockerignore": "**/node_modules
+**/.next
+**/.turbo
+**/dist
+# Local databases hold real accounts and sessions.
+**/local.db*
 .git
 # Secrets never go into the image (Next copies .env* into .next/standalone): pass them at runtime.
-.env*
-!.env.example
+**/.env*
+!**/.env.example
 npm-debug.log*
 pnpm-debug.log*
 ",
@@ -143,20 +150,21 @@ jobs:
       - name: Install
         run: if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else pnpm install --no-frozen-lockfile; fi
       - name: Lint
-        run: pnpm run --if-present lint
+        run: pnpm lint
       - name: Type check
         run: pnpm check-types
       - name: Test
-        run: pnpm run --if-present test
+        run: pnpm test
       - name: Build
         run: pnpm build
 ",
   ".gitignore": "# dependencies
 node_modules/
 
-# Next.js
+# Next.js and compiled servers
 .next/
 out/
+dist/
 next-env.d.ts
 *.tsbuildinfo
 
@@ -178,9 +186,9 @@ RUN corepack enable
 WORKDIR /app
 
 FROM base AS deps
+# Installs from the lockfile once it's committed; before that, dependencies resolve fresh.
 COPY package.json pnpm-lock.yaml* ./
-# Once pnpm-lock.yaml is committed, installs are reproducible; before that, pnpm resolves fresh.
-RUN if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else pnpm install; fi
+RUN if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else pnpm install --no-frozen-lockfile; fi
 
 FROM base AS build
 COPY --from=deps /app/node_modules ./node_modules
@@ -223,7 +231,7 @@ Import them from \`@/components/ui\`.
 
 PostgreSQL through Drizzle ORM. Tables live in \`src/db\`: export new ones from \`src/db/schema.ts\`.
 
-Start a local Postgres with \`docker compose up -d db\` (it matches \`DATABASE_URL\` in \`.env\`).
+Start a local Postgres with \`docker compose up -d db\` (it matches \`DATABASE_URL\` in the web app's \`.env\`).
 
 - \`db:push\` syncs the schema to the database in \`DATABASE_URL\`. Development only: it can drop columns.
 - \`db:generate\` writes SQL migrations to \`drizzle/\`; commit them.
@@ -273,7 +281,16 @@ The generated code belongs to you, with no restrictions (MIT-0). Defied Forge cl
   "biome.json": "{
   "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
   "files": {
-    "includes": ["**", "!.next", "!next-env.d.ts", "!prism.json", "!forge.json", "!src/components/ui"]
+    "includes": [
+      "**",
+      "!**/.next",
+      "!**/.turbo",
+      "!**/dist",
+      "!**/next-env.d.ts",
+      "!**/prism.json",
+      "!forge.json",
+      "!**/src/components/ui"
+    ]
   },
   "formatter": { "enabled": true, "indentStyle": "space", "lineWidth": 120 },
   "linter": { "enabled": true },
@@ -284,7 +301,9 @@ The generated code belongs to you, with no restrictions (MIT-0). Defied Forge cl
 # (\`docker compose down -v\` wipes it). The credentials below are for local development only.
 services:
   app:
-    build: .
+    build:
+      context: .
+      target: runner
     ports:
       - "3000:3000"
     env_file:
@@ -406,6 +425,7 @@ export default nextConfig;
     "drizzle-kit": "0.31.11",
     "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
+    "vite": "8.4.0",
     "vitest": "5.1.2"
   }
 }
@@ -472,6 +492,11 @@ export function POST(request: Request) {
   return toNextJsHandler(getAuth()).POST(request);
 }
 ",
+  "src/app/api/health/route.ts": "// Route handlers are the API: one route.ts per endpoint under src/app/api.
+export function GET() {
+  return Response.json({ ok: true });
+}
+",
   "src/app/globals.css": "@import "tailwindcss";
 @import "@defied/prism-tokens/tokens.css";
 @import "@defied/prism-tokens/tailwind.css";
@@ -509,6 +534,7 @@ const INCLUDED = [
   "Next.js App Router with TypeScript",
   "Tailwind CSS v4",
   "Defied Prism components in src/components/ui",
+  "API: Next.js route handlers (src/app/api)",
   "Drizzle ORM on PostgreSQL (src/db)",
   "Better Auth: email and password sign-in",
   "Biome lint and format",
@@ -903,7 +929,7 @@ describe("SITE_NAME", () => {
 ",
   "src/lib/site.ts": "import packageJson from "../../package.json";
 
-/** The project name lives in package.json only: rename the app there. */
+/** The project name lives in the repository's package.json only: rename the app there. */
 export const SITE_NAME = packageJson.name;
 ",
   "tsconfig.json": "{
@@ -985,11 +1011,11 @@ jobs:
       - name: Install
         run: if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else pnpm install --no-frozen-lockfile; fi
       - name: Lint
-        run: pnpm run --if-present lint
+        run: pnpm lint
       - name: Type check
         run: pnpm check-types
       - name: Test
-        run: pnpm run --if-present test
+        run: pnpm test
       - name: Build
         run: pnpm build
 "
@@ -1000,7 +1026,9 @@ exports[`golden: the default stack > key files > compose.yaml 1`] = `
 # (\`docker compose down -v\` wipes it). The credentials below are for local development only.
 services:
   app:
-    build: .
+    build:
+      context: .
+      target: runner
     ports:
       - "3000:3000"
     env_file:
@@ -1109,6 +1137,7 @@ exports[`golden: the default stack > key files > package.json 1`] = `
     "drizzle-kit": "0.31.11",
     "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
+    "vite": "8.4.0",
     "vitest": "5.1.2"
   }
 }
@@ -1125,6 +1154,7 @@ const INCLUDED = [
   "Next.js App Router with TypeScript",
   "Tailwind CSS v4",
   "Defied Prism components in src/components/ui",
+  "API: Next.js route handlers (src/app/api)",
   "Drizzle ORM on PostgreSQL (src/db)",
   "Better Auth: email and password sign-in",
   "Biome lint and format",
@@ -1188,6 +1218,7 @@ exports[`golden: the default stack > produces exactly this file list 1`] = `
   "src/app/(auth)/sign-in/page.tsx",
   "src/app/(auth)/sign-up/page.tsx",
   "src/app/api/auth/[...all]/route.ts",
+  "src/app/api/health/route.ts",
   "src/app/globals.css",
   "src/app/layout.tsx",
   "src/app/page.tsx",

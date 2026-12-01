@@ -24,14 +24,28 @@ import {
   type ProjectConfig,
   type RunOptions,
   CLI_PACKAGE,
+  FLAG_BY_FIELD,
+  RUN_STEPS,
+  STEPS,
   buildCreateCommand,
   createArgs,
   projectConfigSchema,
 } from "@defied-forge/stack-config";
+import { NPM_VERSION } from "@defied-forge/templates";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 
 // Exercises the built bundle (the `test` script runs tsup first): what `npx @defied/forge-cli` actually runs.
 const BIN = fileURLToPath(new URL("../dist/index.js", import.meta.url));
+const MANIFEST = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8")) as {
+  name: string;
+  version: string;
+  private?: boolean;
+  license: string;
+  files: string[];
+  bin: Record<string, string>;
+  repository: { url: string; directory: string };
+  publishConfig: { access: string; provenance: boolean };
+};
 
 let cwd: string;
 beforeEach(() => {
@@ -102,7 +116,7 @@ describe("forge create (built CLI, no TTY)", () => {
     );
     expect(written).toEqual({
       version: 1,
-      generator: "@defied/forge-cli@0.0.0",
+      generator: `@defied/forge-cli@${MANIFEST.version}`,
       name: "shop",
       layout: "single",
       backend: "next",
@@ -321,7 +335,7 @@ describe("forge create (built CLI, no TTY)", () => {
   });
 
   it("prints its version", () => {
-    expect(defied("--version").stdout.trim()).toBe("0.0.0");
+    expect(defied("--version").stdout.trim()).toBe(MANIFEST.version);
   });
 });
 
@@ -355,12 +369,33 @@ describe("project generation (built CLI)", () => {
     expect(steps).toEqual(["Next steps:", "cd shop", "pnpm install", "docker compose up -d db  (start Postgres)", "pnpm db:push  (create the tables)", "pnpm dev"]);
   });
 
-  it("still reports what isn't generated yet for other package managers", () => {
-    const run = defied("create", "shop", "--yes", "--pm", "npm", "--no-git");
+  it.each([
+    ["npm", "npm run db:push", `npm@${NPM_VERSION} ci`, `npm@${NPM_VERSION} ci`],
+    ["bun", "bun run db:push", "bun install --frozen-lockfile", "bun install --frozen-lockfile"],
+  ])("a %s project uses %s in next steps, CI and Dockerfile", (pm, step, ciInstall, dockerInstall) => {
+    const run = defied("create", "shop", "--yes", "--pm", pm, "--no-git");
     expect(run.code).toBe(0);
-    expect(run.stdout.replace(/\s+/g, " ")).toContain("Not generated yet (coming in a later Forge release, recorded in forge.json): npm, Docker, GitHub Actions.");
-    expect(run.stdout).toContain("npm run db:push");
-    expect(run.stdout).toContain("Point DATABASE_URL in .env at your Postgres"); // no compose file without the Docker module
+    expect(run.stdout).not.toContain("Not generated yet");
+    expect(run.stdout).toContain(step);
+    expect(run.stdout).toContain("docker compose up -d db");
+    expect(readFileSync(join(cwd, "shop", ".github/workflows/ci.yml"), "utf8")).toContain(ciInstall);
+    expect(readFileSync(join(cwd, "shop", "Dockerfile"), "utf8")).toContain(dockerInstall);
+  });
+
+  it("a Turborepo puts the app in apps/web (with its .env), the API in apps/api, and runs tasks through turbo", () => {
+    const run = defied("create", "shop", "--yes", "--layout", "turborepo", "--backend", "nestjs", "--no-git");
+    expect(run.code).toBe(0);
+    expect(run.stdout).not.toContain("Not generated yet");
+    const files = listFiles(join(cwd, "shop"));
+    expect(files).toEqual(expect.arrayContaining(["turbo.json", "pnpm-workspace.yaml", "apps/web/package.json", "apps/web/.env", "apps/api/src/main.ts"]));
+    expect(files).not.toContain(".env");
+    expect(JSON.parse(readFileSync(join(cwd, "shop", "package.json"), "utf8")).scripts.build).toBe("turbo run build");
+  });
+
+  it("without the Docker addon, the next step says where DATABASE_URL goes", () => {
+    const run = defied("create", "shop", "--yes", "--addons", "vitest", "--no-git");
+    expect(run.code).toBe(0);
+    expect(run.stdout).toContain("Point DATABASE_URL in .env at your Postgres");
   });
 
   it("writes a local .env with a fresh random secret per project, never committed, never printed", () => {
@@ -569,6 +604,22 @@ function allValidConfigs(): ProjectConfig[] {
 }
 
 describe("published package shape", () => {
+  it("is publishable: public, MIT, provenance, repository for provenance, dist only, README and LICENSE", () => {
+    expect(MANIFEST.private).toBeUndefined();
+    expect(MANIFEST.license).toBe("MIT");
+    expect(MANIFEST.publishConfig).toEqual({ access: "public", provenance: true });
+    expect(MANIFEST.repository).toEqual({ type: "git", url: "git+https://github.com/defied-labs/defied-forge.git", directory: "apps/cli" });
+    expect(MANIFEST.files).toEqual(["dist"]);
+    for (const file of ["README.md", "LICENSE"]) expect(existsSync(fileURLToPath(new URL(`../${file}`, import.meta.url))), file).toBe(true);
+  });
+
+  it("the npm README documents every flag the CLI accepts", () => {
+    const readme = readFileSync(fileURLToPath(new URL("../README.md", import.meta.url)), "utf8");
+    const flags = [...Object.entries(FLAG_BY_FIELD).filter(([field]) => field !== "name").map(([, flag]) => flag), ...RUN_STEPS.flatMap((step) => [step.flag, step.negatedFlag])];
+    for (const flag of flags) expect(readme, flag).toContain(`\`${flag}\``);
+    for (const step of STEPS) for (const choice of step.choices) expect(readme, `${step.field}: ${choice.value}`).toContain(`\`${choice.value}\``);
+  });
+
   it("the web builder's package name is this package, with exactly one bin (npx/pnpm dlx/bunx pick the only bin)", () => {
     const manifest = JSON.parse(
       readFileSync(

@@ -1,8 +1,12 @@
-node_modules
-.next
+**/node_modules
+**/.next
+**/.turbo
+**/dist
+# Local databases hold real accounts and sessions.
+**/local.db*
 .git
 # Secrets never go into the image (Next copies .env* into .next/standalone): pass them at runtime.
-.env*
-!.env.example
+**/.env*
+!**/.env.example
 npm-debug.log*
 pnpm-debug.log*

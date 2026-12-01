@@ -3,18 +3,17 @@
 
 FROM node:22-alpine AS base
 ENV NEXT_TELEMETRY_DISABLED=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-RUN corepack enable
+# forge:slot docker-setup
 WORKDIR /app
 
 FROM base AS deps
-COPY package.json pnpm-lock.yaml* ./
-# Once pnpm-lock.yaml is committed, installs are reproducible; before that, pnpm resolves fresh.
-RUN if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else pnpm install; fi
+# Installs from the lockfile once it's committed; before that, dependencies resolve fresh.
+# forge:slot docker-install
 
 FROM base AS build
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-RUN pnpm build
+# forge:slot docker-build
 
 FROM node:22-alpine AS runner
 WORKDIR /app
@@ -23,6 +22,7 @@ RUN addgroup -S -g 1001 nodejs && adduser -S -u 1001 -G nodejs nextjs
 COPY --from=build --chown=nextjs:nodejs /app/public ./public
 COPY --from=build --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=build --chown=nextjs:nodejs /app/.next/static ./.next/static
+# forge:slot docker-runner
 USER nextjs
 EXPOSE 3000
 CMD ["node", "server.js"]

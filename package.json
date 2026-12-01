@@ -12,17 +12,20 @@
     "check-types": "turbo check-types",
     "dev:web": "turbo -F web dev",
     "test": "turbo test",
-    "dev:cli": "pnpm --filter @defied/forge-cli build && node apps/cli/dist/index.js create"
+    "dev:cli": "pnpm --filter @defied/forge-cli build && node apps/cli/dist/index.js create",
+    "changeset": "changeset",
+    "release": "node scripts/publish-cli.mjs"
   },
   "packageManager": "pnpm@10.13.1",
   "dependencies": {
+    "@defied-forge/env": "workspace:*",
     "dotenv": "catalog:",
-    "zod": "catalog:",
-    "@defied-forge/env": "workspace:*"
+    "zod": "catalog:"
   },
   "devDependencies": {
-    "typescript": "^6.0.3",
+    "@changesets/cli": "2.31.0",
     "@defied-forge/config": "workspace:*",
-    "turbo": "2.10.11"
+    "turbo": "2.10.11",
+    "typescript": "^6.0.3"
   }
 }

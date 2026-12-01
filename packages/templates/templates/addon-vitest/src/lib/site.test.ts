@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import packageJson from "../../package.json";
+import packageJson from "__rootPackageJson__";
 import { SITE_NAME } from "./site";
 
 // An example to copy: tests live next to the code they test, as *.test.ts(x).

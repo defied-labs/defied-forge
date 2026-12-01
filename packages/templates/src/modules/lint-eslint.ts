@@ -1,0 +1,43 @@
+import type { Module, PackageFragment, PerWorkspace } from "@defied-forge/generator";
+import type { ProjectConfig } from "@defied-forge/stack-config";
+import { TEMPLATE_FILES } from "../generated/files";
+import { README_ESLINT } from "../readme";
+
+const ESLINT_PACKAGES = ["eslint", "eslint-config-next", "eslint-config-prettier"];
+
+/** apps/api runs on Node, not Next: typescript-eslint's recommended rules instead of Next's. */
+const hasApiApp = (config: ProjectConfig) => config.layout === "turborepo" && config.backend !== "next";
+
+/**
+ * Single layout: one package runs both. Turborepo: ESLint runs in the Next app (its config needs Next's
+ * plugins), while the root `lint` runs it through turbo and checks formatting across the whole repository.
+ */
+function packageJson(config: ProjectConfig): PerWorkspace<PackageFragment> {
+  if (config.layout === "turborepo") {
+    return {
+      root: { scripts: { lint: "turbo run lint && prettier --check .", format: "prettier --write ." }, devDependencies: ["prettier"] },
+      web: { scripts: { lint: "eslint ." }, devDependencies: ESLINT_PACKAGES },
+      ...(hasApiApp(config) ? { api: { scripts: { lint: "eslint ." }, devDependencies: ["eslint", "typescript-eslint", "eslint-config-prettier"] } } : {}),
+    };
+  }
+  return {
+    web: {
+      scripts: { lint: "eslint . && prettier --check .", format: "prettier --write . && eslint --fix ." },
+      devDependencies: [...ESLINT_PACKAGES, "prettier"],
+    },
+  };
+}
+
+/** ESLint (eslint-config-next: Core Web Vitals + TypeScript) for code, Prettier for formatting. */
+export const lintEslint: Module = {
+  id: "lint/eslint",
+  when: (config) => config.lint === "eslint",
+  implements: () => ["lint:eslint"],
+  files: (config) => ({
+    root: TEMPLATE_FILES["lint-eslint-root"],
+    web: TEMPLATE_FILES["lint-eslint"],
+    ...(hasApiApp(config) ? { api: TEMPLATE_FILES["lint-eslint-api"] } : {}),
+  }),
+  packageJson,
+  slots: { "home-included": '"ESLint (Next.js rules) and Prettier",', "readme-sections": README_ESLINT },
+};

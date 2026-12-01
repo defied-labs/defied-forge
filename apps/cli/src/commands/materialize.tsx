@@ -2,7 +2,7 @@ import { basename } from "node:path";
 import { GeneratorError, type NextStep, describeSelection } from "@defied-forge/generator";
 import { StatusMessage, ThemedText } from "@defied-forge/cli-ui";
 import type { PackageManager, ProjectConfig, RunOptions } from "@defied-forge/stack-config";
-import { generateProject } from "@defied-forge/templates";
+import { PACKAGE_MANAGERS, generateProject } from "@defied-forge/templates";
 import { Box } from "ink";
 import type { ReactNode } from "react";
 import { CONFIG_FILE, forgeJson } from "../forge-json.js";
@@ -33,7 +33,7 @@ export async function materialize(config: ProjectConfig, run: RunOptions, target
   }
 
   const env = localEnvFile(generated.env);
-  const tree = new Map([...generated.tree, [CONFIG_FILE, forgeJson(config)], ...(env === undefined ? [] : [[LOCAL_ENV_FILE, env] as const])]);
+  const tree = new Map([...generated.tree, [CONFIG_FILE, forgeJson(config)], ...(env === undefined ? [] : [[`${generated.envDir}${LOCAL_ENV_FILE}`, env] as const])]);
   const written = await writeProject(target, tree);
   if (!written.ok) {
     print.err(<ErrorList errors={written.errors} />);
@@ -61,9 +61,6 @@ export async function materialize(config: ProjectConfig, run: RunOptions, target
   return install?.status === "failed" ? EXIT.error : EXIT.ok;
 }
 
-/** How each package manager runs a package.json script. */
-const RUN: Readonly<Record<PackageManager, string>> = { pnpm: "pnpm", npm: "npm run", bun: "bun run" };
-
 type Line = Readonly<{ text: string; note?: string; command: boolean }>;
 
 function NextSteps({
@@ -79,10 +76,10 @@ function NextSteps({
     ...(installed ? [] : [{ text: `${packageManager} install`, command: true }]),
     ...moduleSteps.map((step): Line => {
       if ("text" in step) return { text: step.text, command: false };
-      if ("script" in step) return { text: `${RUN[packageManager]} ${step.script}`, note: step.note, command: true };
+      if ("script" in step) return { text: `${PACKAGE_MANAGERS[packageManager].run} ${step.script}`, note: step.note, command: true };
       return { text: step.command, note: step.note, command: true };
     }),
-    { text: `${RUN[packageManager]} dev`, command: true },
+    { text: `${PACKAGE_MANAGERS[packageManager].run} dev`, command: true },
   ];
   return (
     <Box flexDirection="column" marginTop={1}>

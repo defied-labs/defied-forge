@@ -23,14 +23,42 @@ export const VERSIONS = {
   "drizzle-orm": "0.45.4",
   "drizzle-kit": "0.31.11",
   pg: "8.23.1",
+  "@libsql/client": "0.18.0",
+  hono: "4.13.23",
+  turbo: "2.11.13",
+  "@hono/node-server": "2.1.11",
+  tsx: "4.23.15",
+  "@nestjs/common": "12.6.3",
+  "@nestjs/core": "12.6.3",
+  "@nestjs/platform-express": "12.6.3",
+  "@nestjs/cli": "12.0.15",
+  "reflect-metadata": "0.2.2",
+  rxjs: "7.8.2",
   "@types/pg": "8.23.1",
   vitest: "5.1.2",
+  // Vitest 5's required peer: listed explicitly so npm (which may skip it) and every lockfile agree.
+  vite: "8.4.0",
+  // ESLint 10 is out, but eslint-config-next's plugins (react, import, jsx-a11y) only support 9.
+  eslint: "9.39.5",
+  "eslint-config-next": "16.4.6",
+  "eslint-config-prettier": "10.1.9",
+  prettier: "3.10.1",
+  "typescript-eslint": "8.74.0",
 } as const satisfies Record<string, string>;
 
 export type Dependency = keyof typeof VERSIONS;
 
 /** The pnpm generated projects pin in "packageManager" (Corepack, CI and the Dockerfile read it). */
 export const PNPM_VERSION = "10.34.9";
+
+/**
+ * npm that installs npm projects in CI and Docker. Node 22 ships npm 10, which rejects lockfiles written by
+ * npm 11; npm 11 accepts both. Runs through npx, so nobody's global npm changes.
+ */
+export const NPM_VERSION = "11.13.0";
+
+/** Bun used by CI (oven-sh/setup-bun) and the Dockerfile for bun projects: the version the build tests run locally. */
+export const BUN_VERSION = "1.3.14";
 
 /** Prism CLI that produced the committed component snapshot in templates/base (see scripts/sync-prism.mts). */
 export const PRISM_CLI_VERSION = "0.2.1";

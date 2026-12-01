@@ -1,17 +1,53 @@
 ---
 title: forge.json
-description: The config file Forge writes, and what each field means.
+description: The format of the file every Forge project carries (version 1), and what Forge promises about it.
 ---
 
-`forge.json` sits at the root of every generated project and records the stack it was generated from. `forge generate` reads
-it back to produce the same project again, byte for byte.
+`forge.json` sits at the root of every generated project and records the stack it was generated from.
+`forge generate` reads it back and produces the same project again, byte for byte (only the random secret in the
+local `.env` differs).
 
-| Field                                                     | Meaning                                                                    |
-| --------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `version`                                                 | File format version. Currently `1`.                                        |
-| `generator`                                               | The CLI package and version that wrote the file.                           |
-| `name`                                                    | Project and folder name: lowercase npm-style, never a Windows device name. |
-| `layout`, `backend`, `database`, `auth`, `lint`, `packageManager` | One value each, see [forge create](/docs/cli/create).              |
-| `addons`                                                  | Zero or more of the addon values, in canonical order.                      |
+```json title="forge.json"
+{
+  "version": 1,
+  "generator": "@defied/forge-cli@0.1.0",
+  "name": "shop",
+  "layout": "single",
+  "backend": "next",
+  "database": "postgres-drizzle",
+  "auth": "better-auth",
+  "addons": ["docker", "github-actions", "vitest"],
+  "lint": "biome",
+  "packageManager": "pnpm"
+}
+```
+
+## Fields
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `version` | `1` | File format version. Required. |
+| `generator` | string, optional | The CLI package and version that wrote the file. Informational: Forge never reads it back. |
+| `name` | string | Project name: 1–214 characters, lowercase letters, digits, `.`, `_`, `-`, starting with a letter or digit, never a Windows device name. Used as the package name. |
+| `layout`, `backend`, `database`, `auth`, `lint`, `packageManager` | string | One of the values listed in [forge create](/docs/cli/create#stack-options). |
+| `addons` | string array | Zero or more addon values, each at most once. |
+
+Unknown keys are an error, not ignored: a typo can't silently fall back to a default. The
+[compatibility rules](/docs/cli/create#compatibility) apply too (for example, `nestjs` needs `turborepo`).
 
 `--git` and `--install` are deliberately absent: they describe one run of `forge create`, not the project.
+
+## JSON Schema
+
+The format is published as a JSON Schema (draft 2020-12) at [`/schema/forge-v1.json`](/schema/forge-v1.json), generated from
+the same definition the CLI validates with. Editors use it for completion and validation. The schema covers the fields,
+their values, the name pattern and "no unknown keys"; the cross-field rules are only enforced by the CLI.
+
+## Versioning
+
+`version: 1` is a public contract. Forge will not change what a version-1 file means:
+
+- Adding a value to an existing field (a new database, say) keeps version 1: old files stay valid.
+- Removing a value, renaming a field or changing a field's meaning ships as version 2, with a migration in
+  `forge generate` that reads version 1 files.
+- A CLI never guesses at a version it doesn't know: it stops with an error naming the version it reads.

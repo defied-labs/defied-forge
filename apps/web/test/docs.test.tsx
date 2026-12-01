@@ -26,6 +26,22 @@ describe("schema-generated docs blocks", () => {
     for (const rule of COMPATIBILITY_RULES) expect(screen.getByText(rule.summary)).toBeInTheDocument();
   });
 
+  it("the forge.json page documents every field and links the published JSON Schema", async () => {
+    const mdx = readFileSync(`${process.cwd()}/content/docs/configuration.mdx`, "utf8");
+    expect(mdx).toContain("/schema/forge-v1.json");
+    const { forgeJsonJsonSchema } = await import("@defied-forge/stack-config");
+    const { properties } = forgeJsonJsonSchema() as { properties: Record<string, unknown> };
+    for (const field of Object.keys(properties)) expect(mdx, field).toContain(`\`${field}\``);
+  });
+
+  it("serves the JSON Schema route from the same definition", async () => {
+    const { GET } = await import("@/app/schema/forge-v1.json/route");
+    const response = GET();
+    expect(response.headers.get("content-type")).toBe("application/schema+json");
+    const { forgeJsonJsonSchema } = await import("@defied-forge/stack-config");
+    expect(await response.json()).toEqual(forgeJsonJsonSchema());
+  });
+
   it("the forge create reference page actually renders both blocks", () => {
     const mdx = readFileSync(`${process.cwd()}/content/docs/cli/create.mdx`, "utf8");
     expect(mdx).toContain("<StackOptionsTable />");

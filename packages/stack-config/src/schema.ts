@@ -38,23 +38,26 @@ export const projectNameSchema = z
   .refine((name) => !RESERVED_NAMES.has(name), "That name is reserved.")
   .refine((name) => !WINDOWS_DEVICE_NAME.test(name), "That name is a reserved device name on Windows.");
 
-export const projectConfigSchema = z
-  .object({
-    name: projectNameSchema,
-    layout: z.enum(LAYOUTS),
-    backend: z.enum(BACKENDS),
-    database: z.enum(DATABASES),
-    auth: z.enum(AUTHS),
-    addons: z.array(z.enum(ADDONS)).refine((list) => new Set(list).size === list.length, "Addons must not repeat."),
-    lint: z.enum(LINTERS),
-    packageManager: z.enum(PACKAGE_MANAGERS),
-  })
-  .strict()
-  .superRefine((config, ctx) => {
-    for (const issue of compatibilityIssues(config)) {
-      ctx.addIssue({ code: "custom", path: [issue.field], message: issue.message });
-    }
-  });
+/** The stack's fields, shared by the CLI's config and forge.json (which adds `version` and `generator`). */
+export const projectConfigShape = {
+  name: projectNameSchema,
+  layout: z.enum(LAYOUTS),
+  backend: z.enum(BACKENDS),
+  database: z.enum(DATABASES),
+  auth: z.enum(AUTHS),
+  addons: z.array(z.enum(ADDONS)).refine((list) => new Set(list).size === list.length, "Addons must not repeat."),
+  lint: z.enum(LINTERS),
+  packageManager: z.enum(PACKAGE_MANAGERS),
+};
+
+/** Cross-field rules as a zod refinement, reported on the field the rule names. */
+export function refineCompatibility(config: RuleInput, ctx: z.core.$RefinementCtx): void {
+  for (const issue of compatibilityIssues(config)) {
+    ctx.addIssue({ code: "custom", path: [issue.field], message: issue.message });
+  }
+}
+
+export const projectConfigSchema = z.object(projectConfigShape).strict().superRefine(refineCompatibility);
 
 export type ProjectConfig = z.infer<typeof projectConfigSchema>;
 export type ConfigField = Exclude<keyof ProjectConfig, "name">;

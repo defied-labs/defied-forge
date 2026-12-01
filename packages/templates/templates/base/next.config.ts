@@ -1,3 +1,4 @@
+// forge:slot next-config-imports
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {

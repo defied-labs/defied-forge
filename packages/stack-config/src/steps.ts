@@ -26,7 +26,7 @@ type Labels<T extends string> = Readonly<Record<T, Readonly<{ label: string; hin
 
 const layoutLabels: Labels<(typeof LAYOUTS)[number]> = {
   single: { label: "Single app", hint: "One Next.js app, simplest to deploy" },
-  turborepo: { label: "Turborepo", hint: "apps/* + packages/* monorepo" },
+  turborepo: { label: "Turborepo", hint: "Monorepo: apps/web (+ apps/api)" },
 };
 const backendLabels: Labels<(typeof BACKENDS)[number]> = {
   next: { label: "Next.js route handlers", hint: "API lives inside the Next.js app" },

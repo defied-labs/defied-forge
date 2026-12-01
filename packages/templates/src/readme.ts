@@ -9,11 +9,31 @@ export const README_DATABASE = (withDocker: boolean) => `
 ## Database
 
 PostgreSQL through Drizzle ORM. Tables live in \`src/db\`: export new ones from \`src/db/schema.ts\`.
-${withDocker ? "\nStart a local Postgres with `docker compose up -d db` (it matches `DATABASE_URL` in `.env`).\n" : "\nSet `DATABASE_URL` in `.env` to your Postgres.\n"}
+${withDocker ? "\nStart a local Postgres with `docker compose up -d db` (it matches `DATABASE_URL` in the web app's `.env`).\n" : "\nSet `DATABASE_URL` in the web app's `.env` to your Postgres.\n"}
 - \`db:push\` syncs the schema to the database in \`DATABASE_URL\`. Development only: it can drop columns.
 - \`db:generate\` writes SQL migrations to \`drizzle/\`; commit them.
 - \`db:migrate\` applies those migrations. Run it against production before deploying a schema change.
 - \`db:studio\` opens a data browser.
+`;
+
+export const README_SQLITE = `
+## Database
+
+SQLite through Drizzle ORM and libSQL: the database is the \`local.db\` file (gitignored). Tables live in
+\`src/db\`: export new ones from \`src/db/schema.ts\`. \`DATABASE_URL\` also accepts a hosted libSQL (Turso) URL.
+
+- \`db:push\` syncs the schema to the database in \`DATABASE_URL\`. Development only: it can drop columns.
+- \`db:generate\` writes SQL migrations to \`drizzle/\`; commit them.
+- \`db:migrate\` applies those migrations. Run it against production before deploying a schema change.
+- \`db:studio\` opens a data browser.
+`;
+
+export const README_TURBOREPO = `
+## Monorepo
+
+Turborepo: the Next.js app is \`apps/web\` (and the API server \`apps/api\` when it runs on its own). Root scripts run
+each task in every app that has it (\`turbo run build\`), cached in \`.turbo\`. Add shared code as \`packages/*\` and
+list it in the workspace configuration.
 `;
 
 export const README_AUTH = `
@@ -43,17 +63,24 @@ baked in: pass the variables listed in \`.env.example\` at runtime. Don't deploy
 machine: Next copies your \`.env\` into it.
 `;
 
-export const README_CI = `
+export const README_CI = (lockfile: string) => `
 ## CI
 
 \`.github/workflows/ci.yml\` runs lint, type check, tests and build on every push to \`main\` and every pull request.
-Commit \`pnpm-lock.yaml\` so CI installs exactly what you tested.
+Commit \`${lockfile}\` so CI installs exactly what you tested.
 `;
 
 export const README_TESTS = `
 ## Tests
 
 Vitest: \`test\` runs the suite once, \`test:watch\` reruns on change. Tests live next to the code as \`*.test.ts\`.
+`;
+
+export const README_ESLINT = `
+## Lint and format
+
+ESLint with Next.js's rules (Core Web Vitals, TypeScript) and Prettier: \`lint\` checks both, \`format\` fixes both.
+Prism's components in \`src/components/ui\` are excluded (\`prism sync\` rewrites them).
 `;
 
 export const README_LINT = `

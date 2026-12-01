@@ -1,0 +1,58 @@
+# @defied/forge-cli
+
+Generate a production-ready Next.js application from a short menu of options that are proven to work together:
+every combination is generated, installed, linted, type-checked, tested, built, served and run in Docker by a CI
+build matrix.
+
+```bash
+npx @defied/forge-cli create my-app
+# or: pnpm dlx @defied/forge-cli create my-app   /   bunx @defied/forge-cli create my-app
+```
+
+The wizard asks only for what you don't pass as flags and never offers an incompatible combination.
+Requires Node.js 22 or later.
+
+## What you get
+
+- Next.js App Router, TypeScript, Tailwind CSS v4 and [Defied Prism](https://www.npmjs.com/package/@defied/prism-cli)
+  components as source in `src/components/ui`
+- A database: Postgres or SQLite through Drizzle ORM
+- Authentication: Better Auth with email and password (sign-up and sign-in pages included)
+- An API: Next.js route handlers, Hono, or NestJS (in a Turborepo)
+- Addons: Docker (`docker compose up --build` runs everything), GitHub Actions CI, Vitest
+- Lint and format: Biome, or ESLint + Prettier
+- A local `.env` with a fresh random secret (never committed), and the next steps printed in order
+
+## Options
+
+| Flag | Values |
+| --- | --- |
+| `--layout` | `single`, `turborepo` |
+| `--backend` | `next`, `hono`, `nestjs` (Turborepo only) |
+| `--db` | `postgres-drizzle`, `sqlite-drizzle`, `none` |
+| `--auth` | `better-auth` (needs a database), `none` |
+| `--addons` | comma-separated: `docker`, `github-actions`, `vitest`, or `none` |
+| `--lint` | `biome`, `eslint`, `none` |
+| `--pm` | `pnpm`, `npm`, `bun` |
+| `--git` / `--no-git` | initialize a repository with one commit (default: on) |
+| `--install` / `--no-install` | install dependencies after generating (default: off) |
+| `-y, --yes` | accept defaults for everything not passed |
+| `--dry-run` | print the resolved stack as JSON and write nothing |
+
+```bash
+npx @defied/forge-cli create shop --yes --db sqlite-drizzle --pm bun
+```
+
+## forge.json
+
+Every project records its stack in `forge.json` (format version 1). `forge generate` rebuilds the same project from
+it into an empty folder:
+
+```bash
+npx @defied/forge-cli generate copy --config shop/forge.json
+```
+
+## License
+
+MIT for the CLI. The code it generates is yours, with no restrictions (MIT-0).
+Source and issues: https://github.com/defied-labs/defied-forge

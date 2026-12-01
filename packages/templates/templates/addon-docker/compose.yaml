@@ -2,11 +2,13 @@
 # (`docker compose down -v` wipes it). The credentials below are for local development only.
 services:
   app:
-    build: .
+    build:
+      context: .
+      target: runner
     ports:
       - "3000:3000"
     env_file:
-      - path: .env
+      - path: __envFile__
         required: false
     # forge:slot compose-app
   # forge:slot compose-services

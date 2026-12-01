@@ -1,0 +1,70 @@
+name: Build matrix
+
+# Generates and builds Forge stacks for real (install, lint, types, tests, CI commands, database +
+# sign-up, Docker), one job per shard. The stack list comes from packages/stack-config.
+#   nightly: 100 stacks (every stack x every package manager with all addons, + every stack bare)
+#   weekly:  all 1800 combinations
+on:
+  schedule:
+    - cron: "0 3 * * 1-6" # nightly, except Sunday (the weekly run covers it)
+    - cron: "0 4 * * 0" # weekly, Sunday
+  workflow_dispatch:
+    inputs:
+      set:
+        description: Which stacks to build
+        type: choice
+        options: [nightly, weekly]
+        default: nightly
+
+permissions:
+  contents: read
+
+# One matrix run at a time: a weekly run (hours) must not overlap the next nightly one.
+concurrency:
+  group: build-matrix
+  cancel-in-progress: false
+
+env:
+  MATRIX_SET: ${{ github.event_name == 'workflow_dispatch' && inputs.set || (github.event.schedule == '0 4 * * 0' && 'weekly' || 'nightly') }}
+
+jobs:
+  plan:
+    name: Plan shards
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.list.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install
+      - run: pnpm --filter @defied/forge-cli build
+      - id: list
+        run: echo "shards=$(node apps/cli/dist-matrix/matrix.js list --set "$MATRIX_SET")" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Shard ${{ matrix.shard }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      # bun stacks need bun itself (the version generated projects pin).
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      - run: pnpm install
+      - run: pnpm --filter @defied/forge-cli build
+      - run: node apps/cli/dist-matrix/matrix.js run --set "$MATRIX_SET" --shard ${{ matrix.shard }}

@@ -1,9 +1,19 @@
 {
   "$schema": "https://biomejs.dev/schemas/__biomeVersion__/schema.json",
   "files": {
-    "includes": ["**", "!.next", "!next-env.d.ts", "!prism.json", "!forge.json", "!src/components/ui"]
+    "includes": [
+      "**",
+      "!**/.next",
+      "!**/.turbo",
+      "!**/dist",
+      "!**/next-env.d.ts",
+      "!**/prism.json",
+      "!forge.json",
+      "!**/src/components/ui"
+    ]
   },
   "formatter": { "enabled": true, "indentStyle": "space", "lineWidth": 120 },
   "linter": { "enabled": true },
+  // forge:slot biome-extra
   "assist": { "actions": { "source": { "organizeImports": "on" } } }
 }

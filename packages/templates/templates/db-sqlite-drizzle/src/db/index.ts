@@ -1,0 +1,26 @@
+import { createClient } from "@libsql/client";
+import { drizzle } from "drizzle-orm/libsql";
+import * as schema from "./schema";
+
+function createDb() {
+  const url = process.env.DATABASE_URL;
+  if (!url) throw new Error("DATABASE_URL is not set: copy .env.example to .env, or export it.");
+  return drizzle({ client: createClient({ url }), schema });
+}
+
+type Db = ReturnType<typeof createDb>;
+
+// One connection per server process, reused across dev hot reloads.
+const globalForDb = globalThis as typeof globalThis & { forgeDb?: Db };
+
+/**
+ * Opens the database on first use, not on import: libSQL creates the file as soon as a client
+ * exists, and `next build` / `docker build` import this module without a database.
+ */
+export const db = new Proxy({} as Db, {
+  get(_target, property) {
+    globalForDb.forgeDb ??= createDb();
+    const value = Reflect.get(globalForDb.forgeDb, property);
+    return typeof value === "function" ? value.bind(globalForDb.forgeDb) : value;
+  },
+});

@@ -1,11 +1,25 @@
 import type { ConfigField, ProjectConfig } from "@defied-forge/stack-config";
-import { buildPackageJson } from "./package-json";
+import { type OwnedFragment, buildPackageJson } from "./package-json";
 import { assertNoCaseCollisions, assertSafePath } from "./paths";
 import { containsMarker, fillSlots, findSlots, interpolate, toLf } from "./text";
-import { type EnvVar, type GenerateResult, GeneratorError, type Module, type Selection, type VersionCatalog } from "./types";
+import {
+  type EnvVar,
+  type GenerateResult,
+  GeneratorError,
+  type Module,
+  type Selection,
+  type VersionCatalog,
+  WORKSPACES,
+  type Workspace,
+} from "./types";
 
-/** Files the generator writes itself from module data; a module shipping them is a bug. */
-const GENERATED_PATHS = new Set(["package.json", ".env.example"]);
+/** Files the generator writes itself from module data (in any folder); a module shipping them is a bug. */
+const GENERATED_NAMES = new Set(["package.json", ".env.example"]);
+
+/** Folder of each workspace, as a path prefix ("" or "apps/web/"). Single layout: everything at the root. */
+export function workspaceDirs(config: ProjectConfig): Readonly<Record<Workspace, string>> {
+  return config.layout === "turborepo" ? { root: "", web: "apps/web/", api: "apps/api/" } : { root: "", web: "", api: "" };
+}
 
 export type GenerateInput = Readonly<{
   config: ProjectConfig;
@@ -24,7 +38,8 @@ export function generate({ config, modules, versions, placeholders = {} }: Gener
   assertUniqueIds(selected);
 
   const values = { ...placeholders, projectName: config.name };
-  const raw = collectFiles(selected, values);
+  const dirs = workspaceDirs(config);
+  const raw = collectFiles(selected, values, dirs, config);
   const fills = collectFills(selected, raw, values, config);
   const env = selected.flatMap((module) => module.env ?? []);
 
@@ -34,10 +49,13 @@ export function generate({ config, modules, versions, placeholders = {} }: Gener
     if (containsMarker(filled)) throw new GeneratorError(`${path}: malformed forge:slot marker (wrong comment syntax for this file type?)`);
     return [path, filled];
   });
-  const packageJson = buildPackageJson(config.name, selected, versions);
-  if (packageJson !== undefined) entries.push(["package.json", packageJson]);
+  for (const [dir, fragments] of packageFragments(selected, config, dirs)) {
+    // Root: the project's name; apps/web/ -> "web", apps/api/ -> "api".
+    const name = dir === "" ? config.name : (dir.split("/").at(-2) ?? dir);
+    entries.push([`${dir}package.json`, buildPackageJson(name, fragments, versions)]);
+  }
   const envExample = buildEnvExample(env);
-  if (envExample !== undefined) entries.push([".env.example", envExample]);
+  if (envExample !== undefined) entries.push([`${dirs.web}.env.example`, envExample]);
 
   for (const [path] of entries) assertSafePath(path);
   assertNoCaseCollisions(entries.map(([path]) => path));
@@ -48,8 +66,22 @@ export function generate({ config, modules, versions, placeholders = {} }: Gener
     modules: selected.map((module) => module.id),
     pending: requiredSelections(config).filter((selection) => !implemented.has(selection)),
     env,
+    envDir: dirs.web,
     nextSteps: selected.flatMap((module) => module.nextSteps?.(config) ?? []),
   };
+}
+
+/** package.json fragments grouped by target folder, in module order (single layout: one folder, one file). */
+function packageFragments(modules: readonly Module[], config: ProjectConfig, dirs: Readonly<Record<Workspace, string>>): Map<string, OwnedFragment[]> {
+  const targets = new Map<string, OwnedFragment[]>();
+  for (const module of modules) {
+    const perWorkspace = typeof module.packageJson === "function" ? module.packageJson(config) : (module.packageJson ?? {});
+    for (const workspace of WORKSPACES) {
+      const fragment = perWorkspace[workspace];
+      if (fragment) targets.set(dirs[workspace], [...(targets.get(dirs[workspace]) ?? []), { id: module.id, fragment }]);
+    }
+  }
+  return targets;
 }
 
 /**
@@ -81,16 +113,27 @@ function assertUniqueIds(modules: readonly Module[]): void {
   }
 }
 
-function collectFiles(modules: readonly Module[], values: Readonly<Record<string, string>>): Map<string, string> {
+function collectFiles(
+  modules: readonly Module[],
+  values: Readonly<Record<string, string>>,
+  dirs: Readonly<Record<Workspace, string>>,
+  config: ProjectConfig,
+): Map<string, string> {
   const owners = new Map<string, string>();
   const files = new Map<string, string>();
   for (const module of modules) {
-    for (const [path, content] of Object.entries(module.files ?? {})) {
-      if (GENERATED_PATHS.has(path)) throw new GeneratorError(`${module.id}: ${path} is generated from module data, not a template file`);
-      const owner = owners.get(path);
-      if (owner !== undefined) throw new GeneratorError(`${path} is written by both ${owner} and ${module.id}`);
-      owners.set(path, module.id);
-      files.set(path, interpolate(path, toLf(content), values));
+    const perWorkspace = typeof module.files === "function" ? module.files(config) : (module.files ?? {});
+    for (const workspace of WORKSPACES) {
+      for (const [relative, content] of Object.entries(perWorkspace[workspace] ?? {})) {
+        const path = `${dirs[workspace]}${relative}`;
+        if (GENERATED_NAMES.has(relative.slice(relative.lastIndexOf("/") + 1))) {
+          throw new GeneratorError(`${module.id}: ${path} is generated from module data, not a template file`);
+        }
+        const owner = owners.get(path);
+        if (owner !== undefined) throw new GeneratorError(`${path} is written by both ${owner} and ${module.id}`);
+        owners.set(path, module.id);
+        files.set(path, interpolate(path, toLf(content), values));
+      }
     }
   }
   return files;

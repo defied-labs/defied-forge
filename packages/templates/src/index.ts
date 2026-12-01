@@ -1,15 +1,20 @@
 import { type GenerateResult, type Module, generate } from "@defied-forge/generator";
 import type { ProjectConfig } from "@defied-forge/stack-config";
 import { addonDocker, addonGithubActions, addonVitest } from "./modules/addons";
-import { authBetterAuth } from "./modules/auth-better-auth";
+import { authBetterAuth, authSchemaPg, authSchemaSqlite } from "./modules/auth-better-auth";
+import { backendHono, backendHonoServer, backendNestjs, backendNext } from "./modules/backends";
 import { base } from "./modules/base";
 import { dbPostgresDrizzle } from "./modules/db-postgres-drizzle";
+import { dbSqliteDrizzle } from "./modules/db-sqlite-drizzle";
 import { lintBiome } from "./modules/lint-biome";
+import { lintEslint } from "./modules/lint-eslint";
+import { layoutTurborepo, layoutTurborepoPnpm } from "./modules/layout-turborepo";
+import { pmBun, pmNpm } from "./modules/pm-npm-bun";
 import { pmPnpm } from "./modules/pm-pnpm";
 import { VERSIONS } from "./versions";
 
 /** Every module, in application order (slot fills follow this order). */
-export const MODULES: readonly Module[] = [base, pmPnpm, dbPostgresDrizzle, authBetterAuth, lintBiome, addonDocker, addonGithubActions, addonVitest];
+export const MODULES: readonly Module[] = [base, layoutTurborepo, layoutTurborepoPnpm, backendNext, backendHono, backendHonoServer, backendNestjs, pmPnpm, pmNpm, pmBun, dbPostgresDrizzle, dbSqliteDrizzle, authBetterAuth, authSchemaPg, authSchemaSqlite, lintBiome, lintEslint, addonDocker, addonGithubActions, addonVitest];
 
 /** The generator wired to this package's modules and versions catalog. Pure: no I/O. */
 export function generateProject(config: ProjectConfig): GenerateResult {
@@ -17,8 +22,15 @@ export function generateProject(config: ProjectConfig): GenerateResult {
     config,
     modules: MODULES,
     versions: VERSIONS,
-    placeholders: { biomeVersion: VERSIONS["@biomejs/biome"] },
+    placeholders: {
+      biomeVersion: VERSIONS["@biomejs/biome"],
+      // From src/lib/ in the web app to the repository's package.json (the project name lives there).
+      rootPackageJson: config.layout === "turborepo" ? "../../../../package.json" : "../../package.json",
+      // The web app's .env, from the repository root (compose.yaml).
+      envFile: config.layout === "turborepo" ? "apps/web/.env" : ".env",
+    },
   });
 }
 
-export { PNPM_VERSION, PRISM_CLI_VERSION, PRISM_COMPONENTS, VERSIONS } from "./versions";
+export { PACKAGE_MANAGERS, type PackageManagerProfile } from "./package-managers";
+export { BUN_VERSION, NPM_VERSION, PNPM_VERSION, PRISM_CLI_VERSION, PRISM_COMPONENTS, VERSIONS } from "./versions";

@@ -66,7 +66,7 @@ export function SiteFooter() {
       <Container className="flex flex-col gap-4 text-prism-sm text-prism-muted-fg sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-col gap-1">
           <Wordmark />
-          <p>Early access. The CLI generates the default stack today; the rest of the menu is next.</p>
+          <p>Early access. Every option generates working code; the CLI isn't on npm yet.</p>
         </div>
         <nav aria-label="Footer" className="flex gap-4">
           {NAV.map((item) => (

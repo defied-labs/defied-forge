@@ -2,7 +2,7 @@
   "name": "@defied/forge-cli",
   "description": "Build production-ready applications in minutes.",
   "version": "0.0.0",
-  "private": true,
+  "license": "MIT",
   "type": "module",
   "bin": {
     "forge": "./dist/index.js"
@@ -13,12 +13,36 @@
   "engines": {
     "node": ">=22"
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/defied-labs/defied-forge.git",
+    "directory": "apps/cli"
+  },
+  "homepage": "https://github.com/defied-labs/defied-forge#readme",
+  "bugs": {
+    "url": "https://github.com/defied-labs/defied-forge/issues"
+  },
+  "keywords": [
+    "create-app",
+    "scaffold",
+    "generator",
+    "nextjs",
+    "better-auth",
+    "drizzle",
+    "turborepo",
+    "cli"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "scripts": {
     "build": "tsup",
     "dev": "tsup --watch",
     "check-types": "tsc --noEmit",
     "test": "tsup && vitest run",
-    "test:build": "tsup && vitest run --config vitest.build.config.ts"
+    "test:build": "tsup && vitest run --config vitest.build.config.ts",
+    "matrix": "node dist-matrix/matrix.js"
   },
   "dependencies": {
     "@defied/prism-tokens": "0.2.0",

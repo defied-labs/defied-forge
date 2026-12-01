@@ -4,9 +4,8 @@ description: Pick a production stack once and get a config every tool agrees on.
 ---
 
 <Callout type="warn" title="Early access">
-  Forge generates the default stack today: Next.js, Tailwind CSS, Defied Prism, Postgres + Drizzle, Better Auth, Biome,
-  Docker, GitHub Actions and Vitest, with pnpm. SQLite, Hono, NestJS, Turborepo, ESLint, npm and bun are recorded in
-  `forge.json` and listed as not generated yet. `@defied/forge-cli` is not published on npm yet.
+  Every option on the menu generates working code today. A build matrix proves the combinations in CI: 100 stacks every
+  night, all 1800 every week. `@defied/forge-cli` is not published on npm yet.
 </Callout>
 
 Every team rebuilds the same plumbing before writing a line of product: authentication, a database, an API, tests, CI and logging.
@@ -18,13 +17,12 @@ browser.
 - **CLI wizard**: `forge create` asks only for what you didn't pass as flags and never offers an incompatible option.
 - **Web builder**: the same rules in the browser, ending in one non-interactive command.
 - **One schema**: names, combinations and flags are checked by `@defied-forge/stack-config`, shared by both.
-- **Generation**: the default stack, proven in CI on every change: installed, linted, type-checked, tested, built without
-  secrets, served, with real sign-up and sign-in against Postgres, and run as a Docker image. `forge generate` rebuilds a
-  project from its `forge.json`.
+- **Generation**: every option, single app or Turborepo monorepo. Each stack in the matrix is installed, linted,
+  type-checked, tested, built without secrets, served (sign-up and sign-in against its database), and run with
+  `docker compose up` when Docker is on. `forge generate` rebuilds a project from its `forge.json`.
 
 ## What's next
 
-- The rest of the menu (SQLite, Hono, NestJS, Turborepo, ESLint, npm, bun), each proven by the build matrix.
 - Template marketplace and plugins, then the Team plan.
 
 <Cards>

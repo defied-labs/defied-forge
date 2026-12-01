@@ -18,7 +18,7 @@ function createAuth() {
     throw new Error("BETTER_AUTH_URL is not set: use the app's public URL (https://...) in production.");
   }
   return betterAuth({
-    database: drizzleAdapter(db, { provider: "pg", schema }),
+    // forge:slot auth-database
     emailAndPassword: { enabled: true },
     advanced: {
       // Rate limiting keys on the client IP. Which header holds it depends on where the app runs:

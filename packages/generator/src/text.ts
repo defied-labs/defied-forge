@@ -38,7 +38,8 @@ const HTML_MARKERS = [new RegExp(`^([ \\t]*)<!--[ \\t]*forge:slot[ \\t]+${NAME}[
 export function markerPatterns(path: string): readonly RegExp[] {
   const file = path.slice(path.lastIndexOf("/") + 1);
   const extension = file.includes(".") ? file.slice(file.lastIndexOf(".") + 1) : "";
-  if (["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts", "jsonc"].includes(extension)) return JS_MARKERS;
+  // biome.json is JSONC (comments allowed), unlike plain .json files.
+  if (["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts", "jsonc"].includes(extension) || file === "biome.json") return JS_MARKERS;
   if (["css", "scss"].includes(extension)) return CSS_MARKERS;
   if (["yml", "yaml", "sh", "toml", "env", "example", "gitignore", "dockerignore"].includes(extension) || file === "Dockerfile" || file.startsWith("Dockerfile.")) {
     return HASH_MARKERS;

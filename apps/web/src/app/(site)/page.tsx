@@ -75,8 +75,8 @@ const STATUS = [
   {
     icon: FileCheck2,
     title: "Generate the project",
-    text: "The default stack ships today: Postgres, Better Auth, Docker, CI and tests, with sign-up proven in CI. The rest of the menu is next.",
-    state: "In progress",
+    text: "Every option, single app or monorepo. A build matrix installs, tests, serves and dockerizes the combinations in CI.",
+    state: "Available",
   },
 ] as const;
 
@@ -99,8 +99,8 @@ export default function Home() {
             <Lead className="max-w-xl">
               Pick a production stack once, from the terminal or the browser.
               Defied Forge checks every combination with a single schema and
-              generates the project. The default stack works today, sign-up
-              included; the rest of the menu is next.
+              generates the project, proven by building every combination in
+              CI.
             </Lead>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
               <CommandBox

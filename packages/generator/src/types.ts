@@ -3,8 +3,20 @@ import type { ProjectConfig } from "@defied-forge/stack-config";
 /** Generated project: POSIX relative path -> file contents. Sorted by path, so output is byte-for-byte deterministic. */
 export type VirtualTree = ReadonlyMap<string, string>;
 
-/** Where a package.json fragment goes. v0 single layout only has the root; turborepo adds apps/packages in M3. */
-export type Workspace = "root";
+/**
+ * Where a module's files and package.json fragment go. `root`: repository-level files (README, .gitignore,
+ * CI, lint config). `web`: the Next.js app. `api`: a separate API server. With `--layout single` all three
+ * are the repository root and share one package.json; with `--layout turborepo` they are the root,
+ * `apps/web/` and `apps/api/`, each with its own package.json.
+ */
+export type Workspace = "root" | "web" | "api";
+
+export const WORKSPACES: readonly Workspace[] = ["root", "web", "api"];
+
+/** Template files: path (relative to the workspace) -> contents. */
+export type Files = Readonly<Record<string, string>>;
+
+export type PerWorkspace<T> = Readonly<Partial<Record<Workspace, T>>>;
 
 /**
  * Dependencies are listed by name only: versions come from the catalog passed to
@@ -48,9 +60,10 @@ export type Module = Readonly<{
   when: (config: ProjectConfig) => boolean;
   /** Selections this module fully implements when it is selected. */
   implements: (config: ProjectConfig) => readonly Selection[];
-  /** Template files: path -> contents, with `__placeholder__` tokens and `forge:slot` markers. */
-  files?: Readonly<Record<string, string>>;
-  packageJson?: Readonly<Partial<Record<Workspace, PackageFragment>>>;
+  /** Template files per workspace, with `__placeholder__` tokens and `forge:slot` markers; a function when they depend on the config. */
+  files?: PerWorkspace<Files> | ((config: ProjectConfig) => PerWorkspace<Files>);
+  /** package.json fragments per workspace; a function when they depend on the config. */
+  packageJson?: PerWorkspace<PackageFragment> | ((config: ProjectConfig) => PerWorkspace<PackageFragment>);
   env?: readonly EnvVar[];
   /**
    * Content injected at `forge:slot <name>` markers in any selected module's files.
@@ -73,6 +86,8 @@ export type GenerateResult = Readonly<{
   pending: readonly Selection[];
   /** Every env var of the selected modules (the writer derives the local .env from these). */
   env: readonly EnvVar[];
+  /** Folder holding .env.example and, once written, .env: the web app's ("" or "apps/web/"). */
+  envDir: string;
   nextSteps: readonly NextStep[];
 }>;
 

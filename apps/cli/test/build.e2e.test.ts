@@ -5,20 +5,24 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { ProjectConfig, RunOptions } from "@defied-forge/stack-config";
+import { PACKAGE_MANAGERS } from "@defied-forge/templates";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 /**
- * Generate & build: `forge create app --yes --install`, then everything the plan's exit
- * criteria ask of the default stack, for real: lint, types, tests, the CI workflow's own
- * commands without secrets, Postgres + sign-up/sign-in, and the Docker image.
- *   pnpm --filter @defied/forge-cli test:build
- * Needs the network and Docker (CI: ubuntu-latest has both). FORGE_SKIP_DOCKER=1 skips
- * only the Docker parts, explicitly.
+ * Generate & build, for one stack: `forge create app --yes --install $FORGE_BUILD_ARGS`, then
+ * every exit criterion that applies to it, for real: lint, types, tests, the CI workflow's own
+ * commands in a fresh clone without secrets, the database + sign-up/sign-in, and the Docker
+ * image via `docker compose up --build`. The matrix workflows run this once per stack.
+ *   pnpm --filter @defied/forge-cli test:build                       # the default stack
+ *   FORGE_BUILD_ARGS="--pm bun --lint none" pnpm ... test:build      # any other stack
+ * Needs the network and Docker. FORGE_SKIP_DOCKER=1 skips only the parts that need Docker.
  */
 
 const BIN = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 const MINUTES = 60_000;
 const SKIP_DOCKER = process.env.FORGE_SKIP_DOCKER === "1";
+const ARGS = (process.env.FORGE_BUILD_ARGS ?? "").split(/\s+/).filter(Boolean);
 const SECRET_VARS = ["BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "DATABASE_URL"];
 /**
  * Vitest mirrors Vite's env into process.env (BASE_URL="/", MODE, DEV, PROD, SSR, NODE_ENV=test).
@@ -28,10 +32,11 @@ const SECRET_VARS = ["BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "DATABASE_URL"];
 const VITEST_VARS = new Set(["BASE_URL", "MODE", "DEV", "PROD", "SSR", "NODE_ENV", "TEST"]);
 const isInjected = (key: string) => SECRET_VARS.includes(key) || VITEST_VARS.has(key) || key.startsWith("VITEST");
 
-let root: string;
-let app: string;
+let root = "";
+let app = "";
 let server: ChildProcess | undefined;
 const compose = `forgebuild${randomBytes(3).toString("hex")}`;
+const postgresContainer = `${compose}-postgres`;
 
 const gitHome = () => join(root, "gitconfig");
 function env(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
@@ -52,11 +57,33 @@ function env(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   };
 }
 
-/** pnpm/docker: .cmd shims on Windows are spawned through a shell there (constant arguments only). */
-function exec(command: string, args: readonly string[], extra: Record<string, string> = {}) {
-  const result = spawnSync(command, args, { cwd: app, encoding: "utf8", env: env(extra), shell: process.platform === "win32" && command === "pnpm", timeout: 10 * MINUTES });
+/** The stack under test, resolved by the CLI itself (same defaults and rules as a user gets). */
+const { config, run } = resolveStack();
+const pm = PACKAGE_MANAGERS[config.packageManager];
+const hasDocker = config.addons.includes("docker");
+const hasAuth = config.auth === "better-auth";
+const needsDockerForDb = config.database === "postgres-drizzle";
+/** The Next.js app's folder: the repository root, or apps/web in a Turborepo. */
+const webDir = config.layout === "turborepo" ? "apps/web" : "";
+/** A separate API server (apps/api) and its built entry point, when the backend runs on its own. */
+const apiEntry = config.layout === "turborepo" ? { hono: "dist/index.js", nestjs: "dist/main.js", next: undefined }[config.backend] : undefined;
+let apiServer: ChildProcess | undefined;
+
+function resolveStack(): { config: ProjectConfig; run: RunOptions } {
+  const result = spawnSync(process.execPath, [BIN, "create", "app", "--yes", ...ARGS, "--dry-run"], { encoding: "utf8" });
+  if (result.status !== 0) throw new Error(`FORGE_BUILD_ARGS rejected by the CLI:\n${result.stderr}`);
+  return JSON.parse(result.stdout) as { config: ProjectConfig; run: RunOptions };
+}
+
+/** Package managers that are .cmd shims on Windows are spawned through a shell there (constant arguments only). */
+function exec(command: string, args: readonly string[], extra: Record<string, string> = {}, cwd = app) {
+  const shell = process.platform === "win32" && (command === "pnpm" || command === "npm");
+  const result = spawnSync(command, args, { cwd, encoding: "utf8", env: env(extra), shell, timeout: 10 * MINUTES });
   return { code: result.status, output: `${result.stdout}\n${result.stderr}${result.error ? `\n${result.error.message}` : ""}` };
 }
+
+/** `pm run <script>`: pnpm, npm and bun all accept the `run` form. */
+const runScript = (script: string) => exec(config.packageManager, ["run", script]);
 
 function dockerAvailable(): boolean {
   return spawnSync("docker", ["info"], { stdio: "ignore" }).status === 0;
@@ -70,7 +97,7 @@ beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), "forge-build-"));
   writeFileSync(gitHome(), "");
   app = join(root, "app");
-  const created = spawnSync(process.execPath, [BIN, "create", "app", "--yes", "--install"], {
+  const created = spawnSync(process.execPath, [BIN, "create", "app", "--yes", ...ARGS, "--install"], {
     cwd: root,
     encoding: "utf8",
     env: env(),
@@ -82,56 +109,77 @@ beforeAll(() => {
 
 afterAll(async () => {
   await stopServer();
-  if (!SKIP_DOCKER && app && existsSync(join(app, "compose.yaml"))) exec("docker", ["compose", "down", "--volumes", "--rmi", "local"]);
-  rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  await stopProcess(apiServer);
+  if (!SKIP_DOCKER) {
+    if (app && existsSync(join(app, "compose.yaml"))) exec("docker", ["compose", "down", "--volumes", "--rmi", "local"]);
+    spawnSync("docker", ["rm", "--force", "--volumes", postgresContainer], { stdio: "ignore" });
+  }
+  if (root) rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }, 5 * MINUTES);
 
-describe("default stack: repository", () => {
-  it("first commit has the lockfile and .env.example, never .env", () => {
+describe(`${JSON.stringify(config)}: repository`, () => {
+  it.runIf(run.git)("first commit has the lockfile (and .env.example), never a .env or a local database, at any depth", () => {
     const files = spawnSync("git", ["ls-files"], { cwd: app, encoding: "utf8", env: env() }).stdout.split("\n");
-    expect(files).toContain("pnpm-lock.yaml");
-    expect(files).toContain(".env.example");
-    expect(files).not.toContain(".env");
+    expect(files).toContain(pm.lockfile);
+    const example = webDir ? `${webDir}/.env.example` : ".env.example";
+    if (existsSync(join(app, example))) expect(files).toContain(example);
+    expect(files.filter((file) => /(^|\/)\.env$|(^|\/)local\.db/.test(file))).toEqual([]);
   });
 
-  it.each([["lint"], ["check-types"], ["test"]])("pnpm %s passes", (script) => {
-    const result = exec("pnpm", [script]);
+  it.runIf(config.lint !== "none")("lint passes", () => {
+    const result = runScript("lint");
     expect(result.code, result.output).toBe(0);
   }, 10 * MINUTES);
 
-  it("the CI workflow's own commands pass in a fresh clone, without .env or secrets (as on GitHub)", () => {
-    // A clone has exactly what was committed: no node_modules, .next or .env. A .gitignore that dropped a source file fails here.
-    const clone = join(root, "ci-clone");
-    const cloned = spawnSync("git", ["clone", "--quiet", app, clone], { encoding: "utf8", env: env() });
-    expect(cloned.status, cloned.stderr).toBe(0);
-    expect(existsSync(join(clone, ".env"))).toBe(false);
-    const workflow = readFileSync(join(clone, ".github/workflows/ci.yml"), "utf8");
-    const commands = [...workflow.matchAll(/^\s+run: (.+)$/gm)].map((match) => match[1] ?? "");
-    expect(commands).toHaveLength(5); // install, lint, type check, test, build: a block-scalar `run: |` would break this parser
-    for (const command of commands) {
-      const result = spawnSync("bash", ["-c", command], { cwd: clone, encoding: "utf8", env: env({ CI: "true" }), timeout: 10 * MINUTES });
-      expect(result.status, `${command}\n${result.stdout}\n${result.stderr}`).toBe(0);
-      expect(`${result.stdout}${result.stderr}`, command).not.toContain("BetterAuthError");
-    }
-  }, 15 * MINUTES);
+  it("check-types passes", () => {
+    const result = runScript("check-types");
+    expect(result.code, result.output).toBe(0);
+  }, 10 * MINUTES);
+
+  it.runIf(config.addons.includes("vitest"))("tests pass", () => {
+    const result = runScript("test");
+    expect(result.code, result.output).toBe(0);
+  }, 10 * MINUTES);
+
+  it.runIf(config.addons.includes("github-actions") && run.git)(
+    "the CI workflow's own commands pass in a fresh clone, without .env or secrets (as on GitHub)",
+    () => {
+      // A clone has exactly what was committed: no node_modules, .next or .env. A .gitignore that dropped a source file fails here.
+      const clone = join(root, "ci-clone");
+      const cloned = spawnSync("git", ["clone", "--quiet", app, clone], { encoding: "utf8", env: env() });
+      expect(cloned.status, cloned.stderr).toBe(0);
+      expect(existsSync(join(clone, ".env"))).toBe(false);
+      const workflow = readFileSync(join(clone, ".github/workflows/ci.yml"), "utf8");
+      const commands = [...workflow.matchAll(/^\s+run: (.+)$/gm)].map((match) => match[1] ?? "");
+      // install, type check, build + lint and test when present: a block-scalar `run: |` would break this parser.
+      expect(commands).toHaveLength(3 + (config.lint === "none" ? 0 : 1) + (config.addons.includes("vitest") ? 1 : 0));
+      for (const command of commands) {
+        const result = spawnSync("bash", ["-c", command], { cwd: clone, encoding: "utf8", env: env({ CI: "true" }), timeout: 10 * MINUTES });
+        expect(result.status, `${command}\n${result.stdout}\n${result.stderr}`).toBe(0);
+        expect(`${result.stdout}${result.stderr}`, command).not.toContain("BetterAuthError");
+      }
+    },
+    15 * MINUTES,
+  );
 });
 
-describe.skipIf(SKIP_DOCKER)("default stack: Postgres + Better Auth", () => {
+describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: running app`, () => {
   let base = "";
 
   beforeAll(async () => {
-    const up = exec("docker", ["compose", "up", "--detach", "--wait", "db"]);
-    if (up.code !== 0) throw new Error(`docker compose up db failed:\n${up.output}`);
-    const push = exec("pnpm", ["db:push"]);
-    if (push.code !== 0) throw new Error(`pnpm db:push failed:\n${push.output}`);
+    await startDatabase();
+    if (config.database !== "none") {
+      const push = runScript("db:push");
+      if (push.code !== 0) throw new Error(`db:push failed:\n${push.output}`);
+    }
     // The CI check builds in its own clone, so this folder needs its own production build.
-    const build = exec("pnpm", ["build"]);
-    if (build.code !== 0) throw new Error(`pnpm build failed:\n${build.output}`);
+    const build = runScript("build");
+    if (build.code !== 0) throw new Error(`build failed:\n${build.output}`);
     const port = await freePort();
     base = `http://127.0.0.1:${port}`;
-    // node + next's bin directly (no shell), so kill() stops the server on every OS. The secret comes from .env.
-    server = spawn(process.execPath, [join(app, "node_modules/next/dist/bin/next"), "start", "--port", String(port)], {
-      cwd: app,
+    // node + next's bin directly (no shell), so kill() stops the server on every OS. Secrets come from .env.
+    server = spawn(process.execPath, [nextBin(), "start", "--port", String(port)], {
+      cwd: join(app, webDir),
       env: env({ BETTER_AUTH_URL: base }),
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -147,18 +195,42 @@ describe.skipIf(SKIP_DOCKER)("default stack: Postgres + Better Auth", () => {
     } catch (error) {
       throw new Error(`${(error as Error).message}\nnext start output:\n${log}`);
     }
-  }, 8 * MINUTES);
+  }, 10 * MINUTES);
 
-  it("serves / with the Prism stylesheet and a sign-in link", async () => {
+  it("serves / with the Prism stylesheet", async () => {
     const html = await (await fetch(`${base}/`)).text();
     expect(html).toContain("<title>app</title>");
-    expect(html).toContain('href="/sign-in"');
+    if (hasAuth) expect(html).toContain('href="/sign-in"');
     const stylesheets = [...html.matchAll(/<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"/g)].map((match) => match[1] ?? "");
     const css = (await Promise.all(stylesheets.map(async (href) => (await fetch(new URL(href, base))).text()))).join("\n");
     expect(css).toContain("--prism-color-primary");
   });
 
-  it("signs up, signs in, reads the session and shows it on the home page", async () => {
+  it.runIf(apiEntry === undefined)(`the ${config.backend} API inside the web app answers GET /api/health`, async () => {
+    const response = await fetch(`${base}/api/health`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true });
+  });
+
+  it.runIf(apiEntry !== undefined)(`the ${config.backend} server in apps/api starts and answers GET /health`, async () => {
+    const port = await freePort();
+    apiServer = spawn(process.execPath, [apiEntry ?? ""], { cwd: join(app, "apps/api"), env: env({ PORT: String(port) }), stdio: ["ignore", "pipe", "pipe"] });
+    let log = "";
+    apiServer.stdout?.on("data", (chunk: Buffer) => {
+      log += chunk.toString();
+    });
+    apiServer.stderr?.on("data", (chunk: Buffer) => {
+      log += chunk.toString();
+    });
+    try {
+      const body = await waitForPage(`http://127.0.0.1:${port}/health`, 60_000);
+      expect(JSON.parse(body)).toEqual({ ok: true });
+    } catch (error) {
+      throw new Error(`${(error as Error).message}\napi output:\n${log}`);
+    }
+  }, 2 * MINUTES);
+
+  it.runIf(hasAuth)("signs up, signs in, reads the session and shows it on the home page", async () => {
     const email = `forge-${randomBytes(4).toString("hex")}@example.com`;
     const password = "correct horse battery staple";
     const signUp = await authPost(base, "sign-up/email", { name: "Forge Test", email, password });
@@ -181,28 +253,88 @@ describe.skipIf(SKIP_DOCKER)("default stack: Postgres + Better Auth", () => {
     expect(wrong.status).toBe(401);
   });
 
-  afterAll(stopServer);
+  afterAll(async () => {
+    await stopServer();
+    await stopProcess(apiServer);
+    apiServer = undefined;
+    // Free 5432 for the compose stack below.
+    if (!SKIP_DOCKER) exec("docker", ["compose", "down", "--volumes"]);
+    spawnSync("docker", ["rm", "--force", "--volumes", postgresContainer], { stdio: "ignore" });
+  }, 5 * MINUTES);
 });
 
-describe.skipIf(SKIP_DOCKER)("default stack: Docker", () => {
-  it("`docker compose up --build` from a cold start creates the tables and serves sign-up on :3000, with no secret in the image", async () => {
+describe.runIf(hasDocker && !SKIP_DOCKER)(`${JSON.stringify(config)}: Docker`, () => {
+  it("`docker compose up --build` from a cold start serves the app on :3000, with no secret in the image", async () => {
     // Exactly what the README says to run, with the template's own 3000:3000 mapping and a wiped database.
     expect(await portIsFree(3000), "port 3000 is taken: stop whatever uses it to run this test").toBe(true);
+    if (apiEntry !== undefined) expect(await portIsFree(4000), "port 4000 is taken: stop whatever uses it to run this test").toBe(true);
     exec("docker", ["compose", "down", "--volumes"]);
     const up = exec("docker", ["compose", "up", "--detach", "--build"]);
     expect(up.code, up.output).toBe(0);
     expect(up.output).not.toContain("BetterAuthError");
     const base = "http://localhost:3000"; // matches BETTER_AUTH_URL in the generated .env
-    await waitForPage(`${base}/`, 3 * MINUTES);
-    const signUp = await authPost(base, "sign-up/email", { name: "Docker Test", email: `docker-${randomBytes(4).toString("hex")}@example.com`, password: "correct horse battery staple" });
-    expect(signUp.status, await signUp.clone().text()).toBe(200);
-
-    const image = exec("docker", ["compose", "images", "app", "--quiet"]).output.trim().split("\n")[0] ?? "";
-    const leaked = exec("docker", ["run", "--rm", "--entrypoint", "sh", image, "-c", "ls -a /app; cat /app/.env 2>/dev/null || true"]);
-    expect(leaked.output).not.toMatch(/BETTER_AUTH_SECRET=\S/);
-    expect(leaked.output).not.toMatch(/^\.env$/m);
+    try {
+      await waitForPage(`${base}/`, 3 * MINUTES);
+    } catch (error) {
+      throw new Error(`${(error as Error).message}
+compose logs:
+${exec("docker", ["compose", "logs", "--no-color", "--tail", "60"]).output}`);
+    }
+    if (hasAuth) {
+      const signUp = await authPost(base, "sign-up/email", { name: "Docker Test", email: `docker-${randomBytes(4).toString("hex")}@example.com`, password: "correct horse battery staple" });
+      expect(signUp.status, await signUp.clone().text()).toBe(200);
+    }
+    if (apiEntry !== undefined) {
+      expect(JSON.parse(await waitForPage("http://localhost:4000/health", 2 * MINUTES))).toEqual({ ok: true });
+    }
+    // No .env (secrets) and no local database (accounts, sessions) anywhere under /app, in the web or API image.
+    for (const service of apiEntry === undefined ? ["app"] : ["app", "api"]) {
+      const image = exec("docker", ["compose", "images", service, "--quiet"]).output.trim().split("\n")[0] ?? "";
+      expect(image, `no image for ${service}`).not.toBe("");
+      const found = exec("docker", ["run", "--rm", "--entrypoint", "sh", image, "-c", "find /app -name '.env' -o -name 'local.db*' -o -name '.env.local' | grep -v node_modules || true"]);
+      expect(found.output.trim(), `${service} image`).toBe("");
+    }
   }, 15 * MINUTES);
 });
+
+/** next's CLI: in the app's node_modules, or hoisted to the root by npm/bun workspaces. */
+function nextBin(): string {
+  const candidates = [join(app, webDir, "node_modules/next/dist/bin/next"), join(app, "node_modules/next/dist/bin/next")];
+  const found = candidates.find((candidate) => existsSync(candidate));
+  if (!found) throw new Error(`next is not installed in ${candidates.join(" or ")}`);
+  return found;
+}
+
+/** Postgres from the project's own compose file when it has one, otherwise a plain container matching .env. */
+async function startDatabase(): Promise<void> {
+  if (config.database !== "postgres-drizzle") return;
+  if (hasDocker) {
+    const up = exec("docker", ["compose", "up", "--detach", "--wait", "db"]);
+    if (up.code !== 0) throw new Error(`docker compose up db failed:\n${up.output}`);
+    return;
+  }
+  const started = exec("docker", [
+    "run",
+    "--detach",
+    "--name",
+    postgresContainer,
+    "--publish",
+    "127.0.0.1:5432:5432",
+    "--env",
+    "POSTGRES_USER=postgres",
+    "--env",
+    "POSTGRES_PASSWORD=postgres",
+    "--env",
+    "POSTGRES_DB=app",
+    "postgres:17-alpine",
+  ]);
+  if (started.code !== 0) throw new Error(`docker run postgres failed:\n${started.output}`);
+  const deadline = Date.now() + 60_000;
+  while (exec("docker", ["exec", postgresContainer, "pg_isready", "-U", "postgres", "-d", "app"]).code !== 0) {
+    if (Date.now() > deadline) throw new Error("Postgres did not become ready");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+}
 
 function authPost(base: string, path: string, body: Record<string, string>) {
   return fetch(`${base}/api/auth/${path}`, { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify(body) });
@@ -218,6 +350,10 @@ function sessionCookie(response: Response): string {
 async function stopServer(): Promise<void> {
   const running = server;
   server = undefined;
+  await stopProcess(running);
+}
+
+async function stopProcess(running: ChildProcess | undefined): Promise<void> {
   // A process killed by a signal keeps exitCode null and sets signalCode: check both, or this waits forever.
   if (!running || running.exitCode !== null || running.signalCode !== null) return;
   // Windows keeps the folder locked until the server process has fully exited.
@@ -237,10 +373,11 @@ function portIsFree(port: number): Promise<boolean> {
 /** Containers, volumes and images left by an earlier run that was killed before afterAll (they hold ports 3000/5432). */
 function removeLeftovers(): void {
   const listed = spawnSync("docker", ["compose", "ls", "--all", "--format", "json"], { encoding: "utf8" });
-  if (listed.status !== 0) return;
-  for (const project of JSON.parse(listed.stdout || "[]") as { Name: string }[]) {
+  for (const project of JSON.parse(listed.status === 0 ? listed.stdout || "[]" : "[]") as { Name: string }[]) {
     if (project.Name.startsWith("forgebuild")) spawnSync("docker", ["compose", "-p", project.Name, "down", "--volumes", "--rmi", "local"], { stdio: "ignore" });
   }
+  const containers = spawnSync("docker", ["ps", "--all", "--quiet", "--filter", "name=forgebuild"], { encoding: "utf8" }).stdout.split("\n").filter(Boolean);
+  if (containers.length > 0) spawnSync("docker", ["rm", "--force", "--volumes", ...containers], { stdio: "ignore" });
 }
 
 function freePort(): Promise<number> {

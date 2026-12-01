@@ -1,4 +1,6 @@
-import { GeneratorError, type Module, type PackageFragment, type VersionCatalog } from "./types";
+import { GeneratorError, type PackageFragment, type VersionCatalog } from "./types";
+
+export type OwnedFragment = Readonly<{ id: string; fragment: PackageFragment }>;
 
 type Merged = {
   dependencies: Map<string, string>;
@@ -7,20 +9,15 @@ type Merged = {
   fields: Map<string, { value: unknown; from: string }>;
 };
 
-/**
- * Root package.json from every selected module's fragment. Versions come only from
- * the catalog; a script or field defined twice with different values is a conflict.
- */
-export function buildPackageJson(name: string, modules: readonly Module[], catalog: VersionCatalog): string | undefined {
-  const fragments = modules.flatMap((module) => (module.packageJson?.root ? [{ id: module.id, fragment: module.packageJson.root }] : []));
-  if (fragments.length === 0) return undefined;
+const MANAGED_FIELDS = ["name", "version", "private", "scripts", "dependencies", "devDependencies"];
 
-  const merged = fragments.reduce<Merged>((acc, { id, fragment }) => mergeFragment(acc, id, fragment, catalog), {
-    dependencies: new Map(),
-    devDependencies: new Map(),
-    scripts: new Map(),
-    fields: new Map(),
-  });
+/**
+ * One package.json from the fragments that target it. Versions come only from the catalog;
+ * a script or field defined twice with different values is a conflict.
+ */
+export function buildPackageJson(name: string, fragments: readonly OwnedFragment[], catalog: VersionCatalog): string {
+  const merged: Merged = { dependencies: new Map(), devDependencies: new Map(), scripts: new Map(), fields: new Map() };
+  for (const { id, fragment } of fragments) mergeFragment(merged, id, fragment, catalog);
 
   for (const dependency of merged.dependencies.keys()) {
     if (merged.devDependencies.has(dependency)) throw new GeneratorError(`"${dependency}" is both a dependency and a devDependency`);
@@ -42,7 +39,7 @@ export function buildPackageJson(name: string, modules: readonly Module[], catal
   return `${JSON.stringify(manifest, null, 2)}\n`;
 }
 
-function mergeFragment(acc: Merged, id: string, fragment: PackageFragment, catalog: VersionCatalog): Merged {
+function mergeFragment(acc: Merged, id: string, fragment: PackageFragment, catalog: VersionCatalog): void {
   const pin = (dependency: string) => {
     const version = catalog[dependency];
     if (version === undefined) throw new GeneratorError(`${id}: "${dependency}" is not in the versions catalog`);
@@ -56,9 +53,7 @@ function mergeFragment(acc: Merged, id: string, fragment: PackageFragment, catal
     acc.scripts.set(key, { command, from: id });
   }
   for (const [key, value] of Object.entries(fragment.fields ?? {})) {
-    if (["name", "version", "private", "scripts", "dependencies", "devDependencies"].includes(key)) {
-      throw new GeneratorError(`${id}: package.json field "${key}" is managed by the generator`);
-    }
+    if (MANAGED_FIELDS.includes(key)) throw new GeneratorError(`${id}: package.json field "${key}" is managed by the generator`);
     // JSON objects put integer-like keys first, which would move them above "name".
     if (/^\d+$/.test(key)) throw new GeneratorError(`${id}: package.json field "${key}" is not a valid field name`);
     const existing = acc.fields.get(key);
@@ -67,7 +62,6 @@ function mergeFragment(acc: Merged, id: string, fragment: PackageFragment, catal
     }
     acc.fields.set(key, { value, from: id });
   }
-  return acc;
 }
 
 const byKey = ([a]: [string, unknown], [b]: [string, unknown]) => (a < b ? -1 : a > b ? 1 : 0);

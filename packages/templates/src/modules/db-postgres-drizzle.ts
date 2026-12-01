@@ -1,6 +1,7 @@
 import type { Module, NextStep } from "@defied-forge/generator";
 import type { ProjectConfig } from "@defied-forge/stack-config";
 import { TEMPLATE_FILES } from "../generated/files";
+import { PACKAGE_MANAGERS } from "../package-managers";
 import { README_DATABASE } from "../readme";
 import { addonDocker } from "./addons";
 import { authBetterAuth } from "./auth-better-auth";
@@ -8,7 +9,7 @@ import { authBetterAuth } from "./auth-better-auth";
 /** Local development database (compose service below). Credentials are for local use only. */
 const LOCAL_URL = "postgres://postgres:postgres@localhost:5432/app";
 
-const COMPOSE_SERVICE = `db:
+const composeService = (migrateCommand: string, workingDir: string) => `db:
   image: postgres:17-alpine
   environment:
     POSTGRES_USER: postgres
@@ -29,7 +30,7 @@ migrate:
   build:
     context: .
     target: build
-  command: ["pnpm", "db:push", "--force"]
+${workingDir}  command: ${migrateCommand}
   environment:
     DATABASE_URL: postgres://postgres:postgres@db:5432/app
   depends_on:
@@ -44,6 +45,9 @@ depends_on:
   migrate:
     condition: service_completed_successfully`;
 
+/** In the monorepo the schema push runs inside apps/web, where drizzle.config.ts lives. */
+export const migrateWorkingDir = (config: ProjectConfig) => (config.layout === "turborepo" ? "  working_dir: /app/apps/web\n" : "");
+
 /** Slot fills that depend on which other modules are selected (filling an undeclared slot is an error). */
 function slots(config: ProjectConfig): Record<string, string> {
   const fills: Record<string, string> = {
@@ -53,7 +57,7 @@ function slots(config: ProjectConfig): Record<string, string> {
   // schema.ts must export something: Better Auth's tables, or an empty module until you add yours.
   if (!authBetterAuth.when(config)) fills["schema-exports"] = "export {};";
   if (addonDocker.when(config)) {
-    fills["compose-services"] = COMPOSE_SERVICE;
+    fills["compose-services"] = composeService(PACKAGE_MANAGERS[config.packageManager].composeRun("db:push", "--force"), migrateWorkingDir(config));
     fills["compose-app"] = COMPOSE_APP;
     fills["compose-volumes"] = "volumes:\n  pgdata:";
   }
@@ -72,9 +76,9 @@ export const dbPostgresDrizzle: Module = {
   id: "db/postgres-drizzle",
   when: (config) => config.database === "postgres-drizzle",
   implements: () => ["database:postgres-drizzle"],
-  files: TEMPLATE_FILES["db-postgres-drizzle"],
+  files: { web: TEMPLATE_FILES["db-postgres-drizzle"] },
   packageJson: {
-    root: {
+    web: {
       scripts: {
         "db:push": "drizzle-kit push",
         "db:generate": "drizzle-kit generate",
