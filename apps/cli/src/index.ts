@@ -14,11 +14,13 @@ import { Command, InvalidArgumentError, Option } from "commander";
 import { type CreateOptions, EXIT, type Io, runCreate } from "./commands/create.js";
 import { type GenerateOptions, runGenerate } from "./commands/generate.js";
 import { TAGLINE, VERSION } from "./meta.js";
-import { abortActiveWrites } from "./writer/write-project.js";
+import { abortActiveWrites, hasWritten } from "./writer/write-project.js";
 
 // Ctrl+C outside the wizard (Ink handles it there): never leave a staging folder or an empty target behind.
+// It also lands here when it arrives before the wizard has taken the keyboard, so it says the same thing.
 process.once("SIGINT", () => {
   abortActiveWrites();
+  if (!hasWritten()) process.stderr.write("Cancelled. Nothing was written.\n");
   process.exit(EXIT.cancelled);
 });
 // A closed pipe (`forge create ... | head`) must not crash generation halfway: keep going, the output is just lost.

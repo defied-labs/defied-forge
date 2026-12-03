@@ -43,6 +43,7 @@ export async function writeProject(target: string, tree: VirtualTree): Promise<R
     }
     await rmdir(target);
     await renameWithRetry(staging, target);
+    written = true;
     return { ok: true, value: undefined };
   } catch (error) {
     await rm(staging, { recursive: true, force: true }).catch(() => undefined);
@@ -54,6 +55,10 @@ export async function writeProject(target: string, tree: VirtualTree): Promise<R
     ACTIVE.delete(active);
   }
 }
+
+let written = false;
+/** Whether this process has put a project in place: after that, a cancel no longer means "nothing was written". */
+export const hasWritten = () => written;
 
 type ActiveWrite = Readonly<{ staging: string; target: string; createdByUs: boolean }>;
 const ACTIVE = new Set<ActiveWrite>();
