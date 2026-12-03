@@ -63,7 +63,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install
 
-      - name: Prism snapshot matches the pinned prism-cli
+      - name: Prism and shadcn/ui snapshots match the pinned CLIs
         run: pnpm --filter @defied-forge/templates test
         env:
           FORGE_NETWORK_TESTS: "1"

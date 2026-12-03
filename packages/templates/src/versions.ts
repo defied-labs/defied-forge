@@ -18,6 +18,16 @@ export const VERSIONS = {
   "@defied/prism-core": "0.2.1",
   "@defied/prism-react": "0.2.0",
   "@defied/prism-tokens": "0.2.0",
+  // shadcn/ui: what the pinned shadcn CLI adds (see scripts/sync-shadcn.mts). `shadcn` itself is a dev dependency:
+  // its tailwind.css is imported by globals.css, and it keeps `npx shadcn add` on the same version.
+  shadcn: "4.24.0",
+  "class-variance-authority": "0.7.1",
+  cn: "0.5.2",
+  "lucide-react": "1.87.0",
+  "next-themes": "0.4.6",
+  "radix-ui": "1.8.1",
+  sonner: "2.0.8",
+  "tw-animate-css": "1.4.0",
   "@biomejs/biome": "2.6.9",
   "better-auth": "1.7.29",
   "drizzle-orm": "0.45.4",
@@ -66,3 +76,9 @@ export const PRISM_CLI_VERSION = "0.2.1";
 
 /** Components shipped in base: what the landing page and (M2) auth pages need. */
 export const PRISM_COMPONENTS = ["button", "input", "field", "card", "toast"] as const;
+
+/** shadcn CLI that produced the committed snapshot in templates/ui-shadcn (see scripts/sync-shadcn.mts). */
+export const SHADCN_CLI_VERSION = VERSIONS.shadcn;
+
+/** Components shipped with --ui shadcn: the shadcn counterparts of PRISM_COMPONENTS (sonner is the toast). */
+export const SHADCN_COMPONENTS = ["button", "card", "input", "label", "sonner"] as const;

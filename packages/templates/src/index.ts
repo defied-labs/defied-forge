@@ -62,4 +62,13 @@ export function generateProject(config: ProjectConfig): GenerateResult {
 }
 
 export { PACKAGE_MANAGERS, type PackageManagerProfile } from "./package-managers";
-export { BUN_VERSION, NPM_VERSION, PNPM_VERSION, PRISM_CLI_VERSION, PRISM_COMPONENTS, VERSIONS } from "./versions";
+export {
+  BUN_VERSION,
+  NPM_VERSION,
+  PNPM_VERSION,
+  PRISM_CLI_VERSION,
+  PRISM_COMPONENTS,
+  SHADCN_CLI_VERSION,
+  SHADCN_COMPONENTS,
+  VERSIONS,
+} from "./versions";
