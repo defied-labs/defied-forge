@@ -69,7 +69,10 @@ function apiFiles(config: ProjectConfig, server: Files): PerWorkspace<Files> {
   return { api: { ...server, ...TEMPLATE_FILES["api-env"], ...health }, web: TEMPLATE_FILES["web-api-client"] };
 }
 
-function apiPackage(config: ProjectConfig, fragment: Required<Pick<PackageFragment, "scripts" | "dependencies" | "devDependencies">>): PerWorkspace<PackageFragment> {
+function apiPackage(
+  config: ProjectConfig,
+  fragment: Required<Pick<PackageFragment, "scripts" | "dependencies" | "devDependencies">>,
+): PerWorkspace<PackageFragment> {
   return {
     api: {
       fields: { type: "module", engines: { node: ">=22" } },
@@ -80,7 +83,12 @@ function apiPackage(config: ProjectConfig, fragment: Required<Pick<PackageFragme
   };
 }
 
-const apiScripts = (dev: string, build: string, entry: string) => ({ dev, build, start: `node ${entry}`, "check-types": "tsc --noEmit" });
+const apiScripts = (dev: string, build: string, entry: string) => ({
+  dev,
+  build,
+  start: `node ${entry}`,
+  "check-types": "tsc --noEmit",
+});
 
 /** The web app's view of the API: its URL in .env, and its status on the home page. */
 function apiSlots(config: ProjectConfig, label: string, entry: string): Record<string, string> {
@@ -92,7 +100,9 @@ function apiSlots(config: ProjectConfig, label: string, entry: string): Record<s
   };
 }
 
-const API_ENV = [{ key: "API_URL", example: API_URL, description: "Where the web app reaches the API server (apps/api)." }];
+const API_ENV = [
+  { key: "API_URL", example: API_URL, description: "Where the web app reaches the API server (apps/api)." },
+];
 
 /** Hono as its own Node server in apps/api (Turborepo), next to the Next.js app. */
 export const backendHonoServer: Module = {

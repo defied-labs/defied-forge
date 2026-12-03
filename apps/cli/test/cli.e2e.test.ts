@@ -3,8 +3,8 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   readdirSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -13,23 +13,23 @@ import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  AUTHS,
-  BACKENDS,
   ADDONS,
   type Addon,
+  AUTHS,
+  BACKENDS,
+  buildCreateCommand,
+  CLI_PACKAGE,
+  createArgs,
   DATABASES,
+  FLAG_BY_FIELD,
   LAYOUTS,
   LINTERS,
   PACKAGE_MANAGERS,
   type ProjectConfig,
-  type RunOptions,
-  CLI_PACKAGE,
-  FLAG_BY_FIELD,
-  RUN_STEPS,
-  STEPS,
-  buildCreateCommand,
-  createArgs,
   projectConfigSchema,
+  RUN_STEPS,
+  type RunOptions,
+  STEPS,
 } from "@defied-forge/stack-config";
 import { NPM_VERSION } from "@defied-forge/templates";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -111,9 +111,7 @@ describe("forge create (built CLI, no TTY)", () => {
     expect(run.stderr).toBe("");
     expect(run.code).toBe(0);
     expect(run.stdout).toContain("Your project");
-    const written = JSON.parse(
-      readFileSync(join(cwd, "shop", "forge.json"), "utf8"),
-    );
+    const written = JSON.parse(readFileSync(join(cwd, "shop", "forge.json"), "utf8"));
     expect(written).toEqual({
       version: 1,
       generator: `@defied/forge-cli@${MANIFEST.version}`,
@@ -180,15 +178,7 @@ describe("forge create (built CLI, no TTY)", () => {
   });
 
   it("refuses incompatible flags with exit code 1", () => {
-    const run = defied(
-      "create",
-      "shop",
-      "--yes",
-      "--layout",
-      "single",
-      "--backend",
-      "nestjs",
-    );
+    const run = defied("create", "shop", "--yes", "--layout", "single", "--backend", "nestjs");
     expect(run.code).toBe(1);
     expect(run.stderr).toContain("--backend: NestJS runs as a separate app");
   });
@@ -196,13 +186,9 @@ describe("forge create (built CLI, no TTY)", () => {
   it("does not hang waiting for input when there is no terminal", () => {
     const run = defied("create", "shop", "--db", "none");
     expect(run.code).toBe(1);
-    expect(run.stderr).toContain(
-      "Missing --layout, --backend, --auth, --addons, --lint, --pm.",
-    );
+    expect(run.stderr).toContain("Missing --layout, --backend, --auth, --addons, --lint, --pm.");
     // Output wraps at 80 columns; compare words, not line breaks.
-    expect(run.stderr.replace(/\s+/g, " ")).toContain(
-      "use --yes to accept defaults",
-    );
+    expect(run.stderr.replace(/\s+/g, " ")).toContain("use --yes to accept defaults");
     expect(readdirSync(cwd)).toEqual([]);
   });
 
@@ -222,28 +208,14 @@ describe("forge create (built CLI, no TTY)", () => {
   });
 
   it("reports a flag conflict immediately, before asking for anything else", () => {
-    const run = defied(
-      "create",
-      "shop",
-      "--layout",
-      "single",
-      "--backend",
-      "nestjs",
-    );
+    const run = defied("create", "shop", "--layout", "single", "--backend", "nestjs");
     expect(run.code).toBe(1);
     expect(run.stderr).toContain("--backend: NestJS runs as a separate app");
     expect(run.stderr).not.toContain("Missing");
   });
 
   it("prints every invalid flag, not just the first", () => {
-    const run = defied(
-      "create",
-      "Shop",
-      "--db",
-      "mongo",
-      "--addons",
-      "docker,k8s",
-    );
+    const run = defied("create", "Shop", "--db", "mongo", "--addons", "docker,k8s");
     expect(run.code).toBe(1);
     expect(run.stderr).toContain("<project-name>:");
     expect(run.stderr).toContain('--db: invalid value "mongo"');
@@ -251,38 +223,14 @@ describe("forge create (built CLI, no TTY)", () => {
   });
 
   it("refuses a flag given twice instead of keeping the last one", () => {
-    const run = defied(
-      "create",
-      "shop",
-      "--yes",
-      "--layout",
-      "single",
-      "--layout",
-      "turborepo",
-    );
+    const run = defied("create", "shop", "--yes", "--layout", "single", "--layout", "turborepo");
     expect(run.code).toBe(1);
     expect(run.stderr).toContain("specified more than once");
   });
 
   it("rejects repeated addons and accepts --addons none", () => {
-    expect(
-      defied(
-        "create",
-        "shop",
-        "--yes",
-        "--addons",
-        "docker,docker",
-        "--dry-run",
-      ).code,
-    ).toBe(1);
-    const none = defied(
-      "create",
-      "shop",
-      "--yes",
-      "--addons",
-      "none",
-      "--dry-run",
-    );
+    expect(defied("create", "shop", "--yes", "--addons", "docker,docker", "--dry-run").code).toBe(1);
+    const none = defied("create", "shop", "--yes", "--addons", "none", "--dry-run");
     expect(none.code).toBe(0);
     expect(JSON.parse(none.stdout).config.addons).toEqual([]);
   });
@@ -304,9 +252,7 @@ describe("forge create (built CLI, no TTY)", () => {
     writeFileSync(join(cwd, "shop"), "not a dir");
     const run = defied("create", "shop", "--yes");
     expect(run.code).toBe(1);
-    expect(run.stderr).toContain(
-      '"shop" already exists and is not a directory',
-    );
+    expect(run.stderr).toContain('"shop" already exists and is not a directory');
     expect(run.stderr).not.toMatch(/\bat \w|node:internal|ENOTDIR/);
   });
 
@@ -324,12 +270,7 @@ describe("forge create (built CLI, no TTY)", () => {
   });
 
   it("rejects an invalid DEFIED_THEME instead of silently ignoring it", () => {
-    const run = defiedWithEnv(
-      { DEFIED_THEME: "Light" },
-      "create",
-      "shop",
-      "--yes",
-    );
+    const run = defiedWithEnv({ DEFIED_THEME: "Light" }, "create", "shop", "--yes");
     expect(run.code).toBe(1);
     expect(run.stderr).toContain('Unknown theme "Light" in DEFIED_THEME');
   });
@@ -365,8 +306,19 @@ describe("project generation (built CLI)", () => {
     expect(JSON.parse(readFileSync(join(cwd, "shop", "package.json"), "utf8")).name).toBe("shop");
     expect(run.stdout).toContain(`Created shop/ (${files.length} files)`);
     expect(run.stdout).not.toContain("Not generated yet");
-    const steps = run.stdout.slice(run.stdout.indexOf("Next steps:")).split("\n").map((line) => line.trim()).filter(Boolean);
-    expect(steps).toEqual(["Next steps:", "cd shop", "pnpm install", "docker compose up -d db  (start Postgres)", "pnpm db:migrate  (create the tables)", "pnpm dev"]);
+    const steps = run.stdout
+      .slice(run.stdout.indexOf("Next steps:"))
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+    expect(steps).toEqual([
+      "Next steps:",
+      "cd shop",
+      "pnpm install",
+      "docker compose up -d db  (start Postgres)",
+      "pnpm db:migrate  (create the tables)",
+      "pnpm dev",
+    ]);
   });
 
   it.each([
@@ -388,7 +340,16 @@ describe("project generation (built CLI)", () => {
     expect(run.stdout).not.toContain("Not generated yet");
     const files = listFiles(join(cwd, "shop"));
     // One .env at the root for every app; the database is the shared packages/db.
-    expect(files).toEqual(expect.arrayContaining(["turbo.json", "pnpm-workspace.yaml", "apps/web/package.json", ".env", "apps/api/src/main.ts", "packages/db/src/index.ts"]));
+    expect(files).toEqual(
+      expect.arrayContaining([
+        "turbo.json",
+        "pnpm-workspace.yaml",
+        "apps/web/package.json",
+        ".env",
+        "apps/api/src/main.ts",
+        "packages/db/src/index.ts",
+      ]),
+    );
     expect(files).not.toContain("apps/web/.env");
     expect(JSON.parse(readFileSync(join(cwd, "shop", "package.json"), "utf8")).scripts.build).toBe("turbo run build");
   });
@@ -403,10 +364,13 @@ describe("project generation (built CLI)", () => {
     const first = defied("create", "one", "--yes");
     expect(first.code).toBe(0);
     expect(defied("create", "two", "--yes", "--no-git").code).toBe(0);
-    const secret = (name: string) => /^BETTER_AUTH_SECRET=(.*)$/m.exec(readFileSync(join(cwd, name, ".env"), "utf8"))?.[1] ?? "";
+    const secret = (name: string) =>
+      /^BETTER_AUTH_SECRET=(.*)$/m.exec(readFileSync(join(cwd, name, ".env"), "utf8"))?.[1] ?? "";
     expect(secret("one")).toMatch(/^[A-Za-z0-9+/]{43}=$/); // 32 random bytes, base64
     expect(first.stdout + first.stderr).not.toContain(secret("one"));
-    expect(readFileSync(join(cwd, "one", ".env"), "utf8")).toMatch(/^DATABASE_URL=postgres:\/\/postgres:postgres@localhost:5432\/app$/m);
+    expect(readFileSync(join(cwd, "one", ".env"), "utf8")).toMatch(
+      /^DATABASE_URL=postgres:\/\/postgres:postgres@localhost:5432\/app$/m,
+    );
     expect(secret("one")).not.toBe(secret("two"));
     expect(readFileSync(join(cwd, "one", ".env.example"), "utf8")).toMatch(/^BETTER_AUTH_SECRET=$/m);
     const committed = git(join(cwd, "one"), "ls-files").stdout.split("\n");
@@ -451,7 +415,10 @@ describe("project generation (built CLI)", () => {
 describe("forge generate (built CLI)", () => {
   it("regenerates a byte-identical project from forge.json (no auth here, so even .env has no random secret)", () => {
     // Several fields away from the defaults, so a reader that ignored forge.json would produce a different tree.
-    expect(defied("create", "shop", "--yes", "--lint", "none", "--auth", "none", "--addons", "docker,vitest", "--no-git").code).toBe(0);
+    expect(
+      defied("create", "shop", "--yes", "--lint", "none", "--auth", "none", "--addons", "docker,vitest", "--no-git")
+        .code,
+    ).toBe(0);
     const run = defied("generate", "copy", "--config", join("shop", "forge.json"), "--no-git");
     expect(run.stderr).toBe("");
     expect(run.code).toBe(0);
@@ -468,7 +435,20 @@ describe("forge generate (built CLI)", () => {
   });
 
   it("defaults to ./forge.json and the name inside it", () => {
-    writeFileSync(join(cwd, "forge.json"), JSON.stringify({ version: 1, name: "fromfile", layout: "single", backend: "next", database: "none", auth: "none", addons: [], lint: "biome", packageManager: "pnpm" }));
+    writeFileSync(
+      join(cwd, "forge.json"),
+      JSON.stringify({
+        version: 1,
+        name: "fromfile",
+        layout: "single",
+        backend: "next",
+        database: "none",
+        auth: "none",
+        addons: [],
+        lint: "biome",
+        packageManager: "pnpm",
+      }),
+    );
     const run = defied("generate", "--no-git");
     expect(run.code).toBe(0);
     expect(JSON.parse(readFileSync(join(cwd, "fromfile", "package.json"), "utf8")).name).toBe("fromfile");
@@ -477,10 +457,57 @@ describe("forge generate (built CLI)", () => {
   it.each([
     ["no forge.json", null, "No forge.json found"],
     ["invalid JSON", "{nope", "forge.json is not valid JSON"],
-    ["another version", JSON.stringify({ version: 2, name: "x" }), "forge.json has version 2; this CLI reads version 1"],
-    ["an unknown key", JSON.stringify({ version: 1, name: "x", layout: "single", backend: "next", database: "none", auth: "none", addons: [], lint: "biome", packageManager: "pnpm", extra: true }), "Unrecognized key"],
-    ["a broken rule", JSON.stringify({ version: 1, name: "x", layout: "single", backend: "nestjs", database: "none", auth: "none", addons: [], lint: "biome", packageManager: "pnpm" }), "NestJS runs as a separate app"],
-    ["an unsafe name", JSON.stringify({ version: 1, name: "../evil", layout: "single", backend: "next", database: "none", auth: "none", addons: [], lint: "biome", packageManager: "pnpm" }), '"name"'],
+    [
+      "another version",
+      JSON.stringify({ version: 2, name: "x" }),
+      "forge.json has version 2; this CLI reads version 1",
+    ],
+    [
+      "an unknown key",
+      JSON.stringify({
+        version: 1,
+        name: "x",
+        layout: "single",
+        backend: "next",
+        database: "none",
+        auth: "none",
+        addons: [],
+        lint: "biome",
+        packageManager: "pnpm",
+        extra: true,
+      }),
+      "Unrecognized key",
+    ],
+    [
+      "a broken rule",
+      JSON.stringify({
+        version: 1,
+        name: "x",
+        layout: "single",
+        backend: "nestjs",
+        database: "none",
+        auth: "none",
+        addons: [],
+        lint: "biome",
+        packageManager: "pnpm",
+      }),
+      "NestJS runs as a separate app",
+    ],
+    [
+      "an unsafe name",
+      JSON.stringify({
+        version: 1,
+        name: "../evil",
+        layout: "single",
+        backend: "next",
+        database: "none",
+        auth: "none",
+        addons: [],
+        lint: "biome",
+        packageManager: "pnpm",
+      }),
+      '"name"',
+    ],
   ])("refuses %s, writing nothing", (_label, contents, message) => {
     if (contents !== null) writeFileSync(join(cwd, "forge.json"), contents);
     const run = defied("generate", "out", "--no-git");
@@ -491,7 +518,17 @@ describe("forge generate (built CLI)", () => {
 });
 
 describe("robustness (review findings)", () => {
-  const minimal = JSON.stringify({ version: 1, name: "shop", layout: "single", backend: "next", database: "none", auth: "none", addons: [], lint: "biome", packageManager: "pnpm" });
+  const minimal = JSON.stringify({
+    version: 1,
+    name: "shop",
+    layout: "single",
+    backend: "next",
+    database: "none",
+    auth: "none",
+    addons: [],
+    lint: "biome",
+    packageManager: "pnpm",
+  });
 
   it.each([["trail."], ["sp "], ["con"]])("generate refuses target %j that Windows tools can't open", (target) => {
     writeFileSync(join(cwd, "forge.json"), minimal);
@@ -521,7 +558,11 @@ describe("robustness (review findings)", () => {
   });
 
   it("finishes the project, without a stack trace, when stdout is closed early (| head)", async () => {
-    const child = spawn(process.execPath, [BIN, "create", "shop", "--yes", "--no-git"], { cwd, env: cliEnv(), stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, [BIN, "create", "shop", "--yes", "--no-git"], {
+      cwd,
+      env: cliEnv(),
+      stdio: ["ignore", "pipe", "pipe"],
+    });
     child.stdout.destroy();
     let stderr = "";
     child.stderr.on("data", (chunk: Buffer) => {
@@ -585,7 +626,16 @@ function allValidConfigs(): ProjectConfig[] {
     for (const backend of BACKENDS)
       for (const database of DATABASES)
         for (const auth of AUTHS) {
-          const probe = { name: "shop", layout, backend, database, auth, addons: [], lint: "biome", packageManager: "pnpm" };
+          const probe = {
+            name: "shop",
+            layout,
+            backend,
+            database,
+            auth,
+            addons: [],
+            lint: "biome",
+            packageManager: "pnpm",
+          };
           if (!projectConfigSchema.safeParse(probe).success) continue;
           PACKAGE_MANAGERS.forEach((packageManager, pm) => {
             configs.push({
@@ -609,25 +659,32 @@ describe("published package shape", () => {
     expect(MANIFEST.private).toBeUndefined();
     expect(MANIFEST.license).toBe("MIT");
     expect(MANIFEST.publishConfig).toEqual({ access: "public", provenance: true });
-    expect(MANIFEST.repository).toEqual({ type: "git", url: "git+https://github.com/defied-labs/defied-forge.git", directory: "apps/cli" });
+    expect(MANIFEST.repository).toEqual({
+      type: "git",
+      url: "git+https://github.com/defied-labs/defied-forge.git",
+      directory: "apps/cli",
+    });
     expect(MANIFEST.files).toEqual(["dist"]);
-    for (const file of ["README.md", "LICENSE"]) expect(existsSync(fileURLToPath(new URL(`../${file}`, import.meta.url))), file).toBe(true);
+    for (const file of ["README.md", "LICENSE"])
+      expect(existsSync(fileURLToPath(new URL(`../${file}`, import.meta.url))), file).toBe(true);
   });
 
   it("the npm README documents every flag the CLI accepts", () => {
     const readme = readFileSync(fileURLToPath(new URL("../README.md", import.meta.url)), "utf8");
-    const flags = [...Object.entries(FLAG_BY_FIELD).filter(([field]) => field !== "name").map(([, flag]) => flag), ...RUN_STEPS.flatMap((step) => [step.flag, step.negatedFlag])];
+    const flags = [
+      ...Object.entries(FLAG_BY_FIELD)
+        .filter(([field]) => field !== "name")
+        .map(([, flag]) => flag),
+      ...RUN_STEPS.flatMap((step) => [step.flag, step.negatedFlag]),
+    ];
     for (const flag of flags) expect(readme, flag).toContain(`\`${flag}\``);
-    for (const step of STEPS) for (const choice of step.choices) expect(readme, `${step.field}: ${choice.value}`).toContain(`\`${choice.value}\``);
+    for (const step of STEPS)
+      for (const choice of step.choices)
+        expect(readme, `${step.field}: ${choice.value}`).toContain(`\`${choice.value}\``);
   });
 
   it("the web builder's package name is this package, with exactly one bin (npx/pnpm dlx/bunx pick the only bin)", () => {
-    const manifest = JSON.parse(
-      readFileSync(
-        fileURLToPath(new URL("../package.json", import.meta.url)),
-        "utf8",
-      ),
-    );
+    const manifest = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8"));
     expect(manifest.name).toBe(CLI_PACKAGE);
     expect(Object.keys(manifest.bin)).toEqual(["forge"]);
     expect(buildCreateCommand(allValidConfigs()[0] as ProjectConfig)).toMatch(
@@ -639,19 +696,18 @@ describe("published package shape", () => {
 /** Async twin of defied(): same env and no TTY, without blocking the event loop. */
 function defiedAsync(...args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    execFile(
-      process.execPath,
-      [BIN, ...args],
-      { cwd, encoding: "utf8", env: cliEnv() },
-      (error, stdout, stderr) => {
-        const code = error ? (typeof error.code === "number" ? error.code : 1) : 0;
-        resolve({ code, stdout, stderr });
-      },
-    );
+    execFile(process.execPath, [BIN, ...args], { cwd, encoding: "utf8", env: cliEnv() }, (error, stdout, stderr) => {
+      const code = error ? (typeof error.code === "number" ? error.code : 1) : 0;
+      resolve({ code, stdout, stderr });
+    });
   });
 }
 
-async function mapConcurrent<T, R>(items: readonly T[], limit: number, task: (item: T, index: number) => Promise<R>): Promise<R[]> {
+async function mapConcurrent<T, R>(
+  items: readonly T[],
+  limit: number,
+  task: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
   const results = new Array<R>(items.length);
   let next = 0;
   const worker = async () => {

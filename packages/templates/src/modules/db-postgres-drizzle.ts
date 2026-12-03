@@ -48,19 +48,25 @@ ${workingDir}  command: ${migrateCommand}
       condition: service_healthy`;
 
 /** In the monorepo the schema push runs inside packages/db, where drizzle.config.ts lives. */
-export const migrateWorkingDir = (config: ProjectConfig) => (usesDbPackage(config) ? "  working_dir: /app/packages/db\n" : "");
+export const migrateWorkingDir = (config: ProjectConfig) =>
+  usesDbPackage(config) ? "  working_dir: /app/packages/db\n" : "";
 
 /** Slot fills that depend on which other modules are selected (filling an undeclared slot is an error). */
 function slots(config: ProjectConfig): Record<string, string> {
   const fills: Record<string, string> = {
-    "home-included": usesDbPackage(config) ? '"Drizzle ORM on PostgreSQL (packages/db)",' : '"Drizzle ORM on PostgreSQL (src/db)",',
+    "home-included": usesDbPackage(config)
+      ? '"Drizzle ORM on PostgreSQL (packages/db)",'
+      : '"Drizzle ORM on PostgreSQL (src/db)",',
     "readme-sections": README_DATABASE(addonDocker.when(config), usesDbPackage(config)),
   };
   // schema.ts must export something: Better Auth's tables, or an empty module until you add yours.
   if (!authBetterAuth.when(config)) fills["schema-exports"] = "export {};";
   const compose = composeDatabase(config);
   if (addonDocker.when(config) && compose) {
-    fills["compose-services"] = composeService(PACKAGE_MANAGERS[config.packageManager].composeRun("db:migrate"), migrateWorkingDir(config));
+    fills["compose-services"] = composeService(
+      PACKAGE_MANAGERS[config.packageManager].composeRun("db:migrate"),
+      migrateWorkingDir(config),
+    );
     fills["compose-app-env"] = compose.environment;
     fills["compose-app"] = compose.rest;
     fills["compose-volumes"] = "volumes:\n  pgdata:";
@@ -82,7 +88,11 @@ export const dbPostgresDrizzle: Module = {
   implements: () => ["database:postgres-drizzle"],
   files: (config) => databaseFiles(config, TEMPLATE_FILES["db-postgres-drizzle"], "pg"),
   packageJson: (config) =>
-    databasePackageJson(config, { scripts: DB_SCRIPTS, dependencies: ["drizzle-orm", "pg"], devDependencies: ["drizzle-kit", "@types/pg"] }),
+    databasePackageJson(config, {
+      scripts: DB_SCRIPTS,
+      dependencies: ["drizzle-orm", "pg"],
+      devDependencies: ["drizzle-kit", "@types/pg"],
+    }),
   env: [{ key: "DATABASE_URL", example: LOCAL_URL, description: "Postgres connection string." }],
   slots,
   nextSteps,

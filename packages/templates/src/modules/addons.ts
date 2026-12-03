@@ -14,7 +14,9 @@ function dockerSlots(config: ProjectConfig): Record<string, string> {
     "home-included": '"Dockerfile and compose.yaml",',
     "readme-sections": README_DOCKER,
     ...(pm.dockerSetup ? { "docker-setup": pm.dockerSetup } : {}),
-    "docker-install": monorepo ? `RUN ${pm.installCommand}` : `COPY package.json ${pm.lockfile}* ./\nRUN ${pm.installCommand}`,
+    "docker-install": monorepo
+      ? `RUN ${pm.installCommand}`
+      : `COPY package.json ${pm.lockfile}* ./\nRUN ${pm.installCommand}`,
     "docker-build": `RUN ${pm.run} build`,
     "next-config": monorepo
       ? `${STANDALONE}\n// Trace from the monorepo root, so packages hoisted there are part of the standalone server.\noutputFileTracingRoot: fileURLToPath(new URL("../..", import.meta.url)),`
@@ -31,7 +33,9 @@ export const addonDocker: Module = {
   files: (config) => ({
     root: {
       ...TEMPLATE_FILES["addon-docker"],
-      ...(config.layout === "turborepo" ? TEMPLATE_FILES["addon-docker-turborepo"] : TEMPLATE_FILES["addon-docker-single"]),
+      ...(config.layout === "turborepo"
+        ? TEMPLATE_FILES["addon-docker-turborepo"]
+        : TEMPLATE_FILES["addon-docker-single"]),
     },
   }),
   slots: dockerSlots,
@@ -71,6 +75,8 @@ export const addonVitest: Module = {
   when: (config) => config.addons.includes("vitest"),
   implements: () => ["addon:vitest"],
   files: { web: TEMPLATE_FILES["addon-vitest"] },
-  packageJson: { web: { scripts: { test: "vitest run", "test:watch": "vitest" }, devDependencies: ["vitest", "vite"] } },
+  packageJson: {
+    web: { scripts: { test: "vitest run", "test:watch": "vitest" }, devDependencies: ["vitest", "vite"] },
+  },
   slots: { "home-included": '"Vitest unit tests",', "readme-sections": README_TESTS },
 };

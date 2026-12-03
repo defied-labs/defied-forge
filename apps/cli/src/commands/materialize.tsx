@@ -1,13 +1,13 @@
 import { basename } from "node:path";
-import { GeneratorError, type NextStep, describeSelection } from "@defied-forge/generator";
 import { StatusMessage, ThemedText } from "@defied-forge/cli-ui";
+import { describeSelection, GeneratorError, type NextStep } from "@defied-forge/generator";
 import type { PackageManager, ProjectConfig, RunOptions } from "@defied-forge/stack-config";
-import { PACKAGE_MANAGERS, generateProject } from "@defied-forge/templates";
+import { generateProject, PACKAGE_MANAGERS } from "@defied-forge/templates";
 import { Box } from "ink";
 import type { ReactNode } from "react";
 import { CONFIG_FILE, forgeJson } from "../forge-json.js";
 import { LOCAL_ENV_FILE, localEnvFile } from "../writer/local-env.js";
-import { type StepOutcome, initGit, installDependencies } from "../writer/post-steps.js";
+import { initGit, installDependencies, type StepOutcome } from "../writer/post-steps.js";
 import { writeProject } from "../writer/write-project.js";
 
 export const EXIT = { ok: 0, error: 1, cancelled: 130 } as const;
@@ -22,18 +22,29 @@ export type Printer = Readonly<{
  * post-steps (install first, so git's first commit includes the lockfile).
  * Returns the exit code: a failed install is an error, a failed git step a warning.
  */
-export async function materialize(config: ProjectConfig, run: RunOptions, target: string, print: Printer): Promise<number> {
+export async function materialize(
+  config: ProjectConfig,
+  run: RunOptions,
+  target: string,
+  print: Printer,
+): Promise<number> {
   let generated: ReturnType<typeof generateProject>;
   try {
     generated = generateProject(config);
   } catch (error) {
     if (!(error instanceof GeneratorError)) throw error;
-    print.err(<StatusMessage variant="error">Forge bug: {error.message}. Nothing was written. Please report it.</StatusMessage>);
+    print.err(
+      <StatusMessage variant="error">Forge bug: {error.message}. Nothing was written. Please report it.</StatusMessage>,
+    );
     return EXIT.error;
   }
 
   const env = localEnvFile(generated.env);
-  const tree = new Map([...generated.tree, [CONFIG_FILE, forgeJson(config)], ...(env === undefined ? [] : [[`${generated.envDir}${LOCAL_ENV_FILE}`, env] as const])]);
+  const tree = new Map([
+    ...generated.tree,
+    [CONFIG_FILE, forgeJson(config)],
+    ...(env === undefined ? [] : [[`${generated.envDir}${LOCAL_ENV_FILE}`, env] as const]),
+  ]);
   const written = await writeProject(target, tree);
   if (!written.ok) {
     print.err(<ErrorList errors={written.errors} />);
@@ -41,11 +52,16 @@ export async function materialize(config: ProjectConfig, run: RunOptions, target
   }
 
   const folder = basename(target);
-  print.out(<StatusMessage variant="success">Created {folder}/ ({tree.size} files)</StatusMessage>);
+  print.out(
+    <StatusMessage variant="success">
+      Created {folder}/ ({tree.size} files)
+    </StatusMessage>,
+  );
   if (generated.pending.length > 0) {
     print.out(
       <StatusMessage variant="warning">
-        Not generated yet (coming in a later Forge release, recorded in forge.json): {generated.pending.map(describeSelection).join(", ")}.
+        Not generated yet (coming in a later Forge release, recorded in forge.json):{" "}
+        {generated.pending.map(describeSelection).join(", ")}.
       </StatusMessage>,
     );
   }
@@ -56,7 +72,12 @@ export async function materialize(config: ProjectConfig, run: RunOptions, target
   if (git) print.out(<Outcome outcome={git} failure="warning" />);
 
   print.out(
-    <NextSteps folder={folder} packageManager={config.packageManager} installed={install?.status === "done"} moduleSteps={generated.nextSteps} />,
+    <NextSteps
+      folder={folder}
+      packageManager={config.packageManager}
+      installed={install?.status === "done"}
+      moduleSteps={generated.nextSteps}
+    />,
   );
   return install?.status === "failed" ? EXIT.error : EXIT.ok;
 }
@@ -76,7 +97,8 @@ function NextSteps({
     ...(installed ? [] : [{ text: `${packageManager} install`, command: true }]),
     ...moduleSteps.map((step): Line => {
       if ("text" in step) return { text: step.text, command: false };
-      if ("script" in step) return { text: `${PACKAGE_MANAGERS[packageManager].run} ${step.script}`, note: step.note, command: true };
+      if ("script" in step)
+        return { text: `${PACKAGE_MANAGERS[packageManager].run} ${step.script}`, note: step.note, command: true };
       return { text: step.command, note: step.note, command: true };
     }),
     { text: `${PACKAGE_MANAGERS[packageManager].run} dev`, command: true },

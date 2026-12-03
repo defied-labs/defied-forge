@@ -27,11 +27,18 @@ const OAUTH_ENV = [
     example: "",
     description: `${name} sign-in (optional, with ${prefix}_CLIENT_SECRET). Create an OAuth app at ${url}; callback URL: http://localhost:3000/api/auth/callback/${id}.`,
   },
-  { key: `${prefix}_CLIENT_SECRET`, example: "", description: `${name} OAuth client secret. Never commit the real value.` },
+  {
+    key: `${prefix}_CLIENT_SECRET`,
+    example: "",
+    description: `${name} OAuth client secret. Never commit the real value.`,
+  },
 ]);
 
 /** Better Auth's Drizzle provider for each database it can run on. */
-const PROVIDER: Partial<Record<ProjectConfig["database"], string>> = { "postgres-drizzle": "pg", "sqlite-drizzle": "sqlite" };
+const PROVIDER: Partial<Record<ProjectConfig["database"], string>> = {
+  "postgres-drizzle": "pg",
+  "sqlite-drizzle": "sqlite",
+};
 
 /**
  * Better Auth with email + password (and GitHub/Google when their credentials are set) on the project's Drizzle database: server instance,
@@ -44,12 +51,15 @@ export const authBetterAuth: Module = {
   implements: () => ["auth:better-auth"],
   files: { web: TEMPLATE_FILES["auth-better-auth"] },
   // drizzle-orm: the adapter's peer, resolved from the web app (in a Turborepo the drivers live in @repo/db).
-  packageJson: (config) => ({ web: { dependencies: ["better-auth", ...(usesDbPackage(config) ? ["drizzle-orm"] : [])] } }),
+  packageJson: (config) => ({
+    web: { dependencies: ["better-auth", ...(usesDbPackage(config) ? ["drizzle-orm"] : [])] },
+  }),
   env: [
     {
       key: "BETTER_AUTH_SECRET",
       example: "",
-      description: "Signs sessions and cookies. Generate one with `openssl rand -base64 32`; never commit the real value.",
+      description:
+        "Signs sessions and cookies. Generate one with `openssl rand -base64 32`; never commit the real value.",
       local: "secret",
     },
     {
@@ -60,12 +70,14 @@ export const authBetterAuth: Module = {
     {
       key: "AUTH_IP_HEADER",
       example: "",
-      description: "Header holding the real client IP for rate limiting, set by your proxy/CDN (e.g. cf-connecting-ip). Empty: x-forwarded-for.",
+      description:
+        "Header holding the real client IP for rate limiting, set by your proxy/CDN (e.g. cf-connecting-ip). Empty: x-forwarded-for.",
     },
     {
       key: "TRUSTED_PROXIES",
       example: "",
-      description: "Comma-separated IPs/CIDRs of proxies that append to x-forwarded-for (e.g. your load balancer). Empty: none.",
+      description:
+        "Comma-separated IPs/CIDRs of proxies that append to x-forwarded-for (e.g. your load balancer). Empty: none.",
     },
     ...OAUTH_ENV,
   ],

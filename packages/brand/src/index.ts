@@ -1,10 +1,10 @@
 import {
+  buildThemeCss,
+  resolveTheme,
   type ThemeColors,
   type ThemeCssResult,
   type ThemeName,
   type ThemeOverrides,
-  buildThemeCss,
-  resolveTheme,
 } from "@defied/prism-tokens";
 
 /**

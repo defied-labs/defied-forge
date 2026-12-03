@@ -82,7 +82,6 @@
   }
 }
 
-
 .font-prism-mono {
   font-family: var(--prism-font-mono);
 }
@@ -96,5 +95,7 @@ pre,
 samp,
 .font-prism-mono {
   font-variant-ligatures: none;
-  font-feature-settings: "liga" 0, "calt" 0;
+  font-feature-settings:
+    "liga" 0,
+    "calt" 0;
 }

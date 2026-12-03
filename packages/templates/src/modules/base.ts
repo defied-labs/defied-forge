@@ -18,7 +18,14 @@ export const base: Module = {
         "check-types": "next typegen && tsc --noEmit",
       },
       dependencies: ["next", "react", "react-dom", "@defied/prism-core", "@defied/prism-react", "@defied/prism-tokens"],
-      devDependencies: ["typescript", "@types/node", "@types/react", "@types/react-dom", "tailwindcss", "@tailwindcss/postcss"],
+      devDependencies: [
+        "typescript",
+        "@types/node",
+        "@types/react",
+        "@types/react-dom",
+        "tailwindcss",
+        "@tailwindcss/postcss",
+      ],
     },
   },
 };

@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { RUN_DEFAULTS, RUN_OPTIONS, RUN_STEPS, missingRunOptions, runFlags, summarizeRun, withRunDefaults } from "../src";
+import {
+  missingRunOptions,
+  RUN_DEFAULTS,
+  RUN_OPTIONS,
+  RUN_STEPS,
+  runFlags,
+  summarizeRun,
+  withRunDefaults,
+} from "../src";
 
 describe("run options", () => {
   it("default to git on, install off", () => {

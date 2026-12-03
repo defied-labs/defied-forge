@@ -9,30 +9,30 @@ import {
   TextInput,
   ThemedText,
 } from "@defied-forge/cli-ui";
-import { Box, useInput } from "ink";
-import { useEffect, useMemo, useState } from "react";
 import {
+  availableChoices,
   type ConfigField,
+  finalizeConfig,
+  missingFields,
+  missingRunOptions,
   type PartialConfig,
   type PartialRunOptions,
   type ProjectConfig,
+  projectNameSchema,
+  type Result,
   RUN_DEFAULTS,
   RUN_STEPS,
-  type Result,
   type RunOption,
   type RunOptions,
   type RunStepDefinition,
   STEPS,
   type StepDefinition,
-  availableChoices,
-  finalizeConfig,
-  missingFields,
-  missingRunOptions,
-  projectNameSchema,
   summarize,
   summarizeRun,
   withRunDefaults,
 } from "@defied-forge/stack-config";
+import { Box, useInput } from "ink";
+import { useEffect, useMemo, useState } from "react";
 
 /** What the wizard settles: the stack (written to forge.json) and what to run afterwards (never written). */
 export type Answers = Readonly<{ config: ProjectConfig; run: RunOptions }>;
@@ -44,18 +44,34 @@ export type WizardProps = Readonly<{
   onCancel: () => void;
 }>;
 
-type Question = Readonly<{ kind: "config"; field: ConfigField | "name" }> | Readonly<{ kind: "run"; option: RunOption }>;
+type Question =
+  | Readonly<{ kind: "config"; field: ConfigField | "name" }>
+  | Readonly<{ kind: "run"; option: RunOption }>;
 
 type Hint = Readonly<{ keys: string; label: string }>;
 
 const BACK: Hint = { keys: "←", label: "back" };
 const CANCEL: Hint = { keys: "esc", label: "cancel" };
-const SELECT_HINTS: readonly Hint[] = [{ keys: "↑↓", label: "move" }, { keys: "enter", label: "select" }];
-const MULTI_HINTS: readonly Hint[] = [{ keys: "↑↓", label: "move" }, { keys: "space", label: "toggle" }, { keys: "enter", label: "confirm" }];
-const RUN_HINTS: readonly Hint[] = [{ keys: "y/n", label: "answer" }, { keys: "enter", label: "default" }];
+const SELECT_HINTS: readonly Hint[] = [
+  { keys: "↑↓", label: "move" },
+  { keys: "enter", label: "select" },
+];
+const MULTI_HINTS: readonly Hint[] = [
+  { keys: "↑↓", label: "move" },
+  { keys: "space", label: "toggle" },
+  { keys: "enter", label: "confirm" },
+];
+const RUN_HINTS: readonly Hint[] = [
+  { keys: "y/n", label: "answer" },
+  { keys: "enter", label: "default" },
+];
 
 /** Key hints for a step: ← only where going back works. */
-const hintsFor = (hints: readonly Hint[], canGoBack: boolean): Hint[] => [...hints, ...(canGoBack ? [BACK] : []), CANCEL];
+const hintsFor = (hints: readonly Hint[], canGoBack: boolean): Hint[] => [
+  ...hints,
+  ...(canGoBack ? [BACK] : []),
+  CANCEL,
+];
 
 /** Without the answers to `questions` (from the one going back to onwards): later steps are asked again. */
 function forget<T extends Record<string, unknown>>(answers: T, keys: readonly string[]): T {
@@ -108,28 +124,60 @@ export function Wizard({ initial, initialRun = {}, onDone, onCancel }: WizardPro
   };
 
   if (question === undefined) {
-    return <Confirm decided={decided} run={withRunDefaults(run)} canGoBack={canGoBack} onDone={onDone} onCancel={onCancel} />;
+    return (
+      <Confirm decided={decided} run={withRunDefaults(run)} canGoBack={canGoBack} onDone={onDone} onCancel={onCancel} />
+    );
   }
 
   const position = { current: index + 1, total: questions.length, canGoBack };
   if (question.kind === "run") {
     const step = RUN_STEPS.find((candidate) => candidate.option === question.option) as RunStepDefinition;
     const last = previous[step.option];
-    return <RunStep key={step.option} {...position} step={step} initial={typeof last === "boolean" ? last : RUN_DEFAULTS[step.option]} onSubmit={(value) => answerRun(step.option, value)} />;
+    return (
+      <RunStep
+        key={step.option}
+        {...position}
+        step={step}
+        initial={typeof last === "boolean" ? last : RUN_DEFAULTS[step.option]}
+        onSubmit={(value) => answerRun(step.option, value)}
+      />
+    );
   }
   const { field } = question;
   if (field === "name") {
-    return <NameStep {...position} initial={typeof previous.name === "string" ? previous.name : undefined} onSubmit={(name) => answer("name", name)} />;
+    return (
+      <NameStep
+        {...position}
+        initial={typeof previous.name === "string" ? previous.name : undefined}
+        onSubmit={(name) => answer("name", name)}
+      />
+    );
   }
 
   const step = STEPS.find((candidate) => candidate.field === field) as StepDefinition;
-  return <ChoiceStep key={field} {...position} step={step} decided={decided} previous={previous[field]} onSubmit={(value) => answer(field, value)} />;
+  return (
+    <ChoiceStep
+      key={field}
+      {...position}
+      step={step}
+      decided={decided}
+      previous={previous[field]}
+      onSubmit={(value) => answer(field, value)}
+    />
+  );
 }
 
 /** Yes/no question; Enter takes the default (RUN_DEFAULTS), shown as the capital letter in Y/n or y/N. */
 type StepPosition = Readonly<{ current: number; total: number; canGoBack: boolean }>;
 
-function RunStep({ current, total, canGoBack, step, initial, onSubmit }: StepPosition & Readonly<{ step: RunStepDefinition; initial: boolean; onSubmit: (value: boolean) => void }>) {
+function RunStep({
+  current,
+  total,
+  canGoBack,
+  step,
+  initial,
+  onSubmit,
+}: StepPosition & Readonly<{ step: RunStepDefinition; initial: boolean; onSubmit: (value: boolean) => void }>) {
   return (
     <Box flexDirection="column" gap={1}>
       <StepHeader current={current} total={total} title={step.title} description={step.description} />
@@ -146,7 +194,12 @@ function RunStep({ current, total, canGoBack, step, initial, onSubmit }: StepPos
   );
 }
 
-function NameStep({ current, total, initial, onSubmit }: StepPosition & Readonly<{ initial?: string; onSubmit: (name: string) => void }>) {
+function NameStep({
+  current,
+  total,
+  initial,
+  onSubmit,
+}: StepPosition & Readonly<{ initial?: string; onSubmit: (name: string) => void }>) {
   const [error, setError] = useState<string | null>(null);
   return (
     <Box flexDirection="column" gap={1}>
@@ -171,12 +224,12 @@ function NameStep({ current, total, initial, onSubmit }: StepPosition & Readonly
 
 type ChoiceStepProps = StepPosition &
   Readonly<{
-  step: StepDefinition;
-  /** The answer given before going back, if any. */
-  previous: unknown;
-  decided: PartialConfig;
-  onSubmit: (value: string | string[]) => void;
-}>;
+    step: StepDefinition;
+    /** The answer given before going back, if any. */
+    previous: unknown;
+    decided: PartialConfig;
+    onSubmit: (value: string | string[]) => void;
+  }>;
 
 function ChoiceStep({ current, total, canGoBack, step, decided, previous, onSubmit }: ChoiceStepProps) {
   // Select's defaultValue would not move the focus and swallows Enter on that same value: the previous single choice
@@ -186,7 +239,9 @@ function ChoiceStep({ current, total, canGoBack, step, decided, previous, onSubm
     label: `${choice.label}  ${choice.hint}${previous === choice.value ? "  (previous)" : ""}`,
   }));
   const values = options.map((option) => option.value);
-  const selected = Array.isArray(previous) ? previous.filter((value): value is string => values.includes(value)) : values;
+  const selected = Array.isArray(previous)
+    ? previous.filter((value): value is string => values.includes(value))
+    : values;
   return (
     <Box flexDirection="column" gap={1}>
       <StepHeader current={current} total={total} title={step.title} description={step.description} />
@@ -200,7 +255,13 @@ function ChoiceStep({ current, total, canGoBack, step, decided, previous, onSubm
   );
 }
 
-type ConfirmProps = Readonly<{ decided: PartialConfig; run: RunOptions; canGoBack: boolean; onDone: WizardProps["onDone"]; onCancel: () => void }>;
+type ConfirmProps = Readonly<{
+  decided: PartialConfig;
+  run: RunOptions;
+  canGoBack: boolean;
+  onDone: WizardProps["onDone"];
+  onCancel: () => void;
+}>;
 
 function Confirm({ decided, run, canGoBack, onDone, onCancel }: ConfirmProps) {
   // Keyed on the answers, not on the run object (rebuilt on every render).

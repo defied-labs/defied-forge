@@ -12,15 +12,15 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
   ADDONS,
-  AUTHS,
   type Addon,
+  AUTHS,
   BACKENDS,
+  createArgs,
   DATABASES,
   LAYOUTS,
   LINTERS,
   PACKAGE_MANAGERS,
   type ProjectConfig,
-  createArgs,
   projectConfigSchema,
 } from "@defied-forge/stack-config";
 
@@ -29,7 +29,9 @@ type MatrixSet = "nightly" | "weekly";
 /** Jobs per set: nightly 100 stacks -> 2 per job; weekly 1800 -> 9 per job (GitHub allows 256 jobs per matrix). */
 export const SHARDS: Readonly<Record<MatrixSet, number>> = { nightly: 50, weekly: 200 };
 
-const ADDON_SETS: readonly Addon[][] = Array.from({ length: 2 ** ADDONS.length }, (_, mask) => ADDONS.filter((_addon, bit) => (mask >> bit) & 1));
+const ADDON_SETS: readonly Addon[][] = Array.from({ length: 2 ** ADDONS.length }, (_, mask) =>
+  ADDONS.filter((_addon, bit) => (mask >> bit) & 1),
+);
 
 /** The 25 valid layout/backend/database/auth stacks, in a fixed order. */
 function stacks(): Pick<ProjectConfig, "layout" | "backend" | "database" | "auth">[] {
@@ -38,7 +40,16 @@ function stacks(): Pick<ProjectConfig, "layout" | "backend" | "database" | "auth
     for (const backend of BACKENDS)
       for (const database of DATABASES)
         for (const auth of AUTHS) {
-          const probe = { name: "app", layout, backend, database, auth, addons: [], lint: "biome" as const, packageManager: "pnpm" as const };
+          const probe = {
+            name: "app",
+            layout,
+            backend,
+            database,
+            auth,
+            addons: [],
+            lint: "biome" as const,
+            packageManager: "pnpm" as const,
+          };
           if (projectConfigSchema.safeParse(probe).success) result.push({ layout, backend, database, auth });
         }
   return result;
@@ -52,7 +63,11 @@ export function matrixConfigs(set: MatrixSet): ProjectConfig[] {
   const all = stacks();
   if (set === "weekly") {
     return all.flatMap((stack) =>
-      ADDON_SETS.flatMap((addons) => LINTERS.flatMap((lint) => PACKAGE_MANAGERS.map((packageManager) => ({ name: "app", ...stack, addons, lint, packageManager })))),
+      ADDON_SETS.flatMap((addons) =>
+        LINTERS.flatMap((lint) =>
+          PACKAGE_MANAGERS.map((packageManager) => ({ name: "app", ...stack, addons, lint, packageManager })),
+        ),
+      ),
     );
   }
   return all.flatMap((stack, index) => [
@@ -63,7 +78,13 @@ export function matrixConfigs(set: MatrixSet): ProjectConfig[] {
       lint: LINTERS[(index + pm) % LINTERS.length] ?? "biome",
       packageManager,
     })),
-    { name: "app", ...stack, addons: [], lint: LINTERS[index % LINTERS.length] ?? "biome", packageManager: "pnpm" as const },
+    {
+      name: "app",
+      ...stack,
+      addons: [],
+      lint: LINTERS[index % LINTERS.length] ?? "biome",
+      packageManager: "pnpm" as const,
+    },
   ]);
 }
 
@@ -113,7 +134,9 @@ function main(argv: readonly string[]): number {
   const [command, ...args] = argv;
   const set = parseSet(option(args, "set"));
   if (command === "list") {
-    const shards = Array.from({ length: SHARDS[set] }, (_, shard) => shard).filter((shard) => shardOf(set, shard).length > 0);
+    const shards = Array.from({ length: SHARDS[set] }, (_, shard) => shard).filter(
+      (shard) => shardOf(set, shard).length > 0,
+    );
     console.log(JSON.stringify(shards));
     return 0;
   }
@@ -123,12 +146,17 @@ function main(argv: readonly string[]): number {
   }
   if (command === "run") {
     const shard = Number(option(args, "shard"));
-    if (!Number.isInteger(shard) || shard < 0 || shard >= SHARDS[set]) throw new Error(`--shard must be 0..${SHARDS[set] - 1}`);
+    if (!Number.isInteger(shard) || shard < 0 || shard >= SHARDS[set])
+      throw new Error(`--shard must be 0..${SHARDS[set] - 1}`);
     const failed = runShard(set, shard);
-    console.log(failed.length === 0 ? `\nAll stacks of ${set} shard ${shard} passed.` : `\nFailed stacks:\n${failed.map((flags) => `  ${flags}`).join("\n")}`);
+    console.log(
+      failed.length === 0
+        ? `\nAll stacks of ${set} shard ${shard} passed.`
+        : `\nFailed stacks:\n${failed.map((flags) => `  ${flags}`).join("\n")}`,
+    );
     return failed.length === 0 ? 0 : 1;
   }
-  throw new Error('Usage: matrix.js <list|stacks|run> --set <nightly|weekly> [--shard N]');
+  throw new Error("Usage: matrix.js <list|stacks|run> --set <nightly|weekly> [--shard N]");
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

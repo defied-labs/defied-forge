@@ -22,7 +22,10 @@ export function toLf(text: string): string {
 }
 
 const NAME = "([a-z][a-z0-9-]*)";
-const JS_MARKERS = [new RegExp(`^([ \\t]*)//[ \\t]*forge:slot[ \\t]+${NAME}[ \\t]*$`), new RegExp(`^([ \\t]*)\\{?/\\*[ \\t]*forge:slot[ \\t]+${NAME}[ \\t]*\\*/\\}?[ \\t]*$`)];
+const JS_MARKERS = [
+  new RegExp(`^([ \\t]*)//[ \\t]*forge:slot[ \\t]+${NAME}[ \\t]*$`),
+  new RegExp(`^([ \\t]*)\\{?/\\*[ \\t]*forge:slot[ \\t]+${NAME}[ \\t]*\\*/\\}?[ \\t]*$`),
+];
 const CSS_MARKERS = [new RegExp(`^([ \\t]*)/\\*[ \\t]*forge:slot[ \\t]+${NAME}[ \\t]*\\*/[ \\t]*$`)];
 const HASH_MARKERS = [new RegExp(`^([ \\t]*)#[ \\t]*forge:slot[ \\t]+${NAME}[ \\t]*$`)];
 const HTML_MARKERS = [new RegExp(`^([ \\t]*)<!--[ \\t]*forge:slot[ \\t]+${NAME}[ \\t]*-->[ \\t]*$`)];
@@ -39,9 +42,14 @@ export function markerPatterns(path: string): readonly RegExp[] {
   const file = path.slice(path.lastIndexOf("/") + 1);
   const extension = file.includes(".") ? file.slice(file.lastIndexOf(".") + 1) : "";
   // biome.json is JSONC (comments allowed), unlike plain .json files.
-  if (["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts", "jsonc"].includes(extension) || file === "biome.json") return JS_MARKERS;
+  if (["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts", "jsonc"].includes(extension) || file === "biome.json")
+    return JS_MARKERS;
   if (["css", "scss"].includes(extension)) return CSS_MARKERS;
-  if (["yml", "yaml", "sh", "toml", "env", "example", "gitignore", "dockerignore"].includes(extension) || file === "Dockerfile" || file.startsWith("Dockerfile.")) {
+  if (
+    ["yml", "yaml", "sh", "toml", "env", "example", "gitignore", "dockerignore"].includes(extension) ||
+    file === "Dockerfile" ||
+    file.startsWith("Dockerfile.")
+  ) {
     return HASH_MARKERS;
   }
   if (["md", "mdx", "html"].includes(extension)) return HTML_MARKERS;

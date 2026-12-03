@@ -4,17 +4,17 @@ import {
   AUTHS,
   BACKENDS,
   type ConfigField,
+  compatibilityIssues,
   DATABASES,
   DEFAULTS,
   LAYOUTS,
   LINTERS,
   PACKAGE_MANAGERS,
   type ProjectConfig,
-  compatibilityIssues,
   projectConfigSchema,
   projectNameSchema,
 } from "./schema";
-import { STEPS, availableChoices, type PartialConfig } from "./steps";
+import { availableChoices, type PartialConfig, STEPS } from "./steps";
 
 /** Raw option values exactly as commander hands them over. */
 export type RawFlags = Readonly<{
@@ -85,7 +85,9 @@ export function parseFlags(name: string | undefined, flags: RawFlags): Result<Pa
     else errors.push(`${FLAG_BY_FIELD[field]}: invalid value "${raw}". ${describeAllowed(field)}`);
   }
 
-  return errors.length > 0 ? { ok: false, errors } : { ok: true, value: Object.freeze(Object.fromEntries(entries)) as PartialConfig };
+  return errors.length > 0
+    ? { ok: false, errors }
+    : { ok: true, value: Object.freeze(Object.fromEntries(entries)) as PartialConfig };
 }
 
 function describeAllowed(field: ConfigField): string {

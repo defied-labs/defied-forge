@@ -9,7 +9,16 @@ export {
   StatusMessage,
   TextInput,
 } from "@inkjs/ui";
-export { Badge, type BadgeProps, Banner, type BannerProps, StepHeader, type StepHeaderProps, Summary, type SummaryItem } from "./components/layout.js";
+export {
+  Badge,
+  type BadgeProps,
+  Banner,
+  type BannerProps,
+  StepHeader,
+  type StepHeaderProps,
+  Summary,
+  type SummaryItem,
+} from "./components/layout.js";
 export { type KeyHint, KeyHints, ThemedText, type ThemedTextProps } from "./components/typography.js";
 export {
   type CliPalette,

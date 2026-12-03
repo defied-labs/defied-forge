@@ -15,9 +15,19 @@ const hasApiApp = (config: ProjectConfig) => config.layout === "turborepo" && co
 function packageJson(config: ProjectConfig): PerWorkspace<PackageFragment> {
   if (config.layout === "turborepo") {
     return {
-      root: { scripts: { lint: "turbo run lint && prettier --check .", format: "prettier --write ." }, devDependencies: ["prettier"] },
+      root: {
+        scripts: { lint: "turbo run lint && prettier --check .", format: "prettier --write ." },
+        devDependencies: ["prettier"],
+      },
       web: { scripts: { lint: "eslint ." }, devDependencies: ESLINT_PACKAGES },
-      ...(hasApiApp(config) ? { api: { scripts: { lint: "eslint ." }, devDependencies: ["eslint", "typescript-eslint", "eslint-config-prettier"] } } : {}),
+      ...(hasApiApp(config)
+        ? {
+            api: {
+              scripts: { lint: "eslint ." },
+              devDependencies: ["eslint", "typescript-eslint", "eslint-config-prettier"],
+            },
+          }
+        : {}),
     };
   }
   return {

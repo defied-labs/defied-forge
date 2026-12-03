@@ -1,28 +1,20 @@
 {
   "name": "defied-forge",
-  "dockerComposeFile": [
-    "../docker-compose.yml",
-    "docker-compose.devcontainer.yml"
-  ],
+  "dockerComposeFile": ["../docker-compose.yml", "docker-compose.devcontainer.yml"],
   "service": "devcontainer",
   "workspaceFolder": "/workspaces/defied-forge",
   "features": {},
-  "runServices": [
-  "devcontainer",
-  "web"
-],
-  "forwardPorts": [
-  3001
-],
+  "runServices": ["devcontainer", "web"],
+  "forwardPorts": [3001],
   "postCreateCommand": "corepack enable && pnpm install",
   "customizations": {
     "vscode": {
       "extensions": [
-  "ms-azuretools.vscode-docker",
-  "dbaeumer.vscode-eslint",
-  "esbenp.prettier-vscode",
-  "bradlc.vscode-tailwindcss"
-]
+        "ms-azuretools.vscode-docker",
+        "dbaeumer.vscode-eslint",
+        "esbenp.prettier-vscode",
+        "bradlc.vscode-tailwindcss"
+      ]
     }
   }
 }

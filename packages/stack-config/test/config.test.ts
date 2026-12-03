@@ -1,7 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { FLAG_BY_FIELD, finalizeConfig, flagConflicts, missingFields, parseFlags, reconcileConfig, withDefaults } from "../src";
-import { COMPATIBILITY_RULES, compatibilityIssues, type ProjectConfig } from "../src";
-import { STEPS, availableChoices, type PartialConfig, summarize } from "../src";
+import {
+  availableChoices,
+  COMPATIBILITY_RULES,
+  compatibilityIssues,
+  FLAG_BY_FIELD,
+  finalizeConfig,
+  flagConflicts,
+  missingFields,
+  type PartialConfig,
+  type ProjectConfig,
+  parseFlags,
+  reconcileConfig,
+  STEPS,
+  summarize,
+  withDefaults,
+} from "../src";
 
 describe("parseFlags", () => {
   it("maps CLI flags onto config fields", () => {
@@ -20,7 +33,7 @@ describe("parseFlags", () => {
     expect(bad.errors).toEqual(['--lint: invalid value "tslint". Expected one of: biome, eslint, none.']);
   });
 
-  it('treats --addons none as an empty list', () => {
+  it("treats --addons none as an empty list", () => {
     expect(parseFlags(undefined, { addons: "none" })).toEqual({ ok: true, value: { addons: [] } });
   });
 
@@ -34,19 +47,28 @@ describe("parseFlags", () => {
     expect(result.errors.join("\n")).toMatch(/--layout: invalid value "nx"/);
   });
 
-  it.each(["../x", "a/b", "A", ".hidden", "_x", "node_modules", "", "x".repeat(215)])("rejects unsafe project name %j", (name) => {
-    expect(parseFlags(name, {}).ok).toBe(false);
-  });
+  it.each(["../x", "a/b", "A", ".hidden", "_x", "node_modules", "", "x".repeat(215)])(
+    "rejects unsafe project name %j",
+    (name) => {
+      expect(parseFlags(name, {}).ok).toBe(false);
+    },
+  );
 });
 
 describe("compatibility rules", () => {
   it("NestJS requires Turborepo", () => {
-    expect(compatibilityIssues({ layout: "single", backend: "nestjs", database: "none", auth: "none" })).toHaveLength(1);
-    expect(compatibilityIssues({ layout: "turborepo", backend: "nestjs", database: "none", auth: "none" })).toHaveLength(0);
+    expect(compatibilityIssues({ layout: "single", backend: "nestjs", database: "none", auth: "none" })).toHaveLength(
+      1,
+    );
+    expect(
+      compatibilityIssues({ layout: "turborepo", backend: "nestjs", database: "none", auth: "none" }),
+    ).toHaveLength(0);
   });
 
   it("Better Auth requires a database", () => {
-    expect(compatibilityIssues({ layout: "single", backend: "next", database: "none", auth: "better-auth" })).toHaveLength(1);
+    expect(
+      compatibilityIssues({ layout: "single", backend: "next", database: "none", auth: "better-auth" }),
+    ).toHaveLength(1);
   });
 
   it("finalizeConfig rejects a conflicting complete config with the flag name", () => {
@@ -70,7 +92,12 @@ describe("withDefaults", () => {
   it("adapts defaults to what was decided instead of producing an invalid config", () => {
     expect(withDefaults({ name: "a", backend: "nestjs" }).layout).toBe("turborepo");
     expect(withDefaults({ name: "a", database: "none" }).auth).toBe("none");
-    expect(withDefaults({ name: "a" })).toMatchObject({ layout: "single", database: "postgres-drizzle", auth: "better-auth", lint: "biome" });
+    expect(withDefaults({ name: "a" })).toMatchObject({
+      layout: "single",
+      database: "postgres-drizzle",
+      auth: "better-auth",
+      lint: "biome",
+    });
   });
 });
 
@@ -107,18 +134,29 @@ describe("wizard choices", () => {
 
   it("hides layouts that conflict with a backend chosen via flag", () => {
     const layoutStep = STEPS.find((step) => step.field === "layout");
-    expect(layoutStep && availableChoices(layoutStep, { backend: "nestjs" }).map((choice) => choice.value)).toEqual(["turborepo"]);
+    expect(layoutStep && availableChoices(layoutStep, { backend: "nestjs" }).map((choice) => choice.value)).toEqual([
+      "turborepo",
+    ]);
   });
 
   it("missingFields lists only what flags did not decide, in wizard order", () => {
-    expect(missingFields({ name: "x", database: "none", addons: [] })).toEqual(["layout", "backend", "auth", "lint", "packageManager"]);
+    expect(missingFields({ name: "x", database: "none", addons: [] })).toEqual([
+      "layout",
+      "backend",
+      "auth",
+      "lint",
+      "packageManager",
+    ]);
   });
 });
 
 describe("hardening", () => {
-  it.each(["con", "nul", "aux.txt", "com1", "lpt9.js", "foo.", "a..", "favicon.ico"])("rejects name %j that breaks on Windows or is reserved", (name) => {
-    expect(parseFlags(name, {}).ok).toBe(false);
-  });
+  it.each(["con", "nul", "aux.txt", "com1", "lpt9.js", "foo.", "a..", "favicon.ico"])(
+    "rejects name %j that breaks on Windows or is reserved",
+    (name) => {
+      expect(parseFlags(name, {}).ok).toBe(false);
+    },
+  );
 
   it.each(["console", "conway", "my.app", "a1"])("still accepts ordinary name %j", (name) => {
     expect(parseFlags(name, {}).ok).toBe(true);
@@ -126,8 +164,12 @@ describe("hardening", () => {
 
   it("flagConflicts reports a rule only when every field it involves came from flags", () => {
     expect(flagConflicts({ backend: "nestjs" })).toEqual([]);
-    expect(flagConflicts({ backend: "nestjs", layout: "single" })).toEqual([expect.stringMatching(/^--backend: NestJS/)]);
-    expect(flagConflicts({ auth: "better-auth", database: "none" })).toEqual([expect.stringMatching(/^--auth: Better Auth/)]);
+    expect(flagConflicts({ backend: "nestjs", layout: "single" })).toEqual([
+      expect.stringMatching(/^--backend: NestJS/),
+    ]);
+    expect(flagConflicts({ auth: "better-auth", database: "none" })).toEqual([
+      expect.stringMatching(/^--auth: Better Auth/),
+    ]);
   });
 
   it("finalizeConfig rejects repeated addons", () => {

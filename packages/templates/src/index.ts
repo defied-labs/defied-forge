@@ -1,4 +1,4 @@
-import { type GenerateResult, type Module, generate } from "@defied-forge/generator";
+import { type GenerateResult, generate, type Module } from "@defied-forge/generator";
 import type { ProjectConfig } from "@defied-forge/stack-config";
 import { addonDocker, addonGithubActions, addonVitest } from "./modules/addons";
 import { authBetterAuth, authSchemaPg, authSchemaSqlite } from "./modules/auth-better-auth";
@@ -6,15 +6,36 @@ import { backendHono, backendHonoServer, backendNestjs, backendNext } from "./mo
 import { base } from "./modules/base";
 import { dbPostgresDrizzle } from "./modules/db-postgres-drizzle";
 import { dbSqliteDrizzle } from "./modules/db-sqlite-drizzle";
+import { layoutTurborepo, layoutTurborepoPnpm } from "./modules/layout-turborepo";
 import { lintBiome } from "./modules/lint-biome";
 import { lintEslint } from "./modules/lint-eslint";
-import { layoutTurborepo, layoutTurborepoPnpm } from "./modules/layout-turborepo";
 import { pmBun, pmNpm } from "./modules/pm-npm-bun";
 import { pmPnpm } from "./modules/pm-pnpm";
 import { VERSIONS } from "./versions";
 
 /** Every module, in application order (slot fills follow this order). */
-export const MODULES: readonly Module[] = [base, layoutTurborepo, layoutTurborepoPnpm, backendNext, backendHono, backendHonoServer, backendNestjs, pmPnpm, pmNpm, pmBun, dbPostgresDrizzle, dbSqliteDrizzle, authBetterAuth, authSchemaPg, authSchemaSqlite, lintBiome, lintEslint, addonDocker, addonGithubActions, addonVitest];
+export const MODULES: readonly Module[] = [
+  base,
+  layoutTurborepo,
+  layoutTurborepoPnpm,
+  backendNext,
+  backendHono,
+  backendHonoServer,
+  backendNestjs,
+  pmPnpm,
+  pmNpm,
+  pmBun,
+  dbPostgresDrizzle,
+  dbSqliteDrizzle,
+  authBetterAuth,
+  authSchemaPg,
+  authSchemaSqlite,
+  lintBiome,
+  lintEslint,
+  addonDocker,
+  addonGithubActions,
+  addonVitest,
+];
 
 /** The generator wired to this package's modules and versions catalog. Pure: no I/O. */
 export function generateProject(config: ProjectConfig): GenerateResult {
@@ -32,7 +53,8 @@ export function generateProject(config: ProjectConfig): GenerateResult {
       rootPackageJson: config.layout === "turborepo" ? "../../../../package.json" : "../../package.json",
       // drizzle.config.ts: the repository's .env and the schema, from the app root or from packages/db.
       dotenvPath: config.layout === "turborepo" && config.database !== "none" ? "../../.env" : ".env",
-      drizzleSchema: config.layout === "turborepo" && config.database !== "none" ? "./src/schema.ts" : "./src/db/schema.ts",
+      drizzleSchema:
+        config.layout === "turborepo" && config.database !== "none" ? "./src/schema.ts" : "./src/db/schema.ts",
     },
   });
 }

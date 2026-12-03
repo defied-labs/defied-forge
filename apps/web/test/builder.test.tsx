@@ -53,7 +53,9 @@ describe("Builder", () => {
     const user = setup();
     await user.click(within(screen.getByRole("radiogroup", { name: /Database/ })).getByLabelText(/^None/));
     const notice = document.querySelector('[aria-live="polite"]');
-    expect(notice?.textContent).toBe("Authentication switched to None: Better Auth stores users and sessions, so it needs a database.");
+    expect(notice?.textContent).toBe(
+      "Authentication switched to None: Better Auth stores users and sessions, so it needs a database.",
+    );
     await user.click(within(screen.getByRole("radiogroup", { name: /Database/ })).getByLabelText(/SQLite/));
     expect(notice?.textContent).toBe("");
   });

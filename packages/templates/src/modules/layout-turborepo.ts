@@ -30,7 +30,12 @@ function rootPackage(config: ProjectConfig): PackageFragment {
       "check-types": "turbo run check-types",
       ...(config.addons.includes("vitest") ? { test: "turbo run test" } : {}),
       ...(database
-        ? { "db:push": "turbo run db:push", "db:generate": "turbo run db:generate", "db:migrate": "turbo run db:migrate", "db:studio": "turbo run db:studio" }
+        ? {
+            "db:push": "turbo run db:push",
+            "db:generate": "turbo run db:generate",
+            "db:migrate": "turbo run db:migrate",
+            "db:studio": "turbo run db:studio",
+          }
         : {}),
     },
     devDependencies: ["turbo"],

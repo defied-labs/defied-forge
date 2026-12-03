@@ -20,7 +20,7 @@ const DB_SCRIPTS_README = `- \`db:migrate\` applies the migrations in \`drizzle/
 - \`db:studio\` opens a data browser.
 `;
 
-export const README_DATABASE =(withDocker: boolean, inPackage: boolean) => {
+export const README_DATABASE = (withDocker: boolean, inPackage: boolean) => {
   const at = dbPlaces(inPackage);
   return `
 ## Database

@@ -1,5 +1,5 @@
 import type { ConfigField, ProjectConfig } from "@defied-forge/stack-config";
-import { type OwnedFragment, buildPackageJson } from "./package-json";
+import { buildPackageJson, type OwnedFragment } from "./package-json";
 import { assertNoCaseCollisions, assertSafePath } from "./paths";
 import { containsMarker, fillSlots, findSlots, interpolate, toLf } from "./text";
 import {
@@ -50,12 +50,15 @@ export function generate({ config, modules, versions, placeholders = {} }: Gener
   const dirs = workspaceDirs(config);
   const raw = collectFiles(selected, values, dirs, config);
   const fills = collectFills(selected, raw, values, config);
-  const env = selected.flatMap((module) => (typeof module.env === "function" ? module.env(config) : (module.env ?? [])));
+  const env = selected.flatMap((module) =>
+    typeof module.env === "function" ? module.env(config) : (module.env ?? []),
+  );
 
   const entries: [string, string][] = [...raw].map(([path, content]) => {
     const filled = fillSlots(path, content, fills);
     // Anything still mentioning forge:slot is a malformed marker or one in the wrong comment syntax for the file.
-    if (containsMarker(filled)) throw new GeneratorError(`${path}: malformed forge:slot marker (wrong comment syntax for this file type?)`);
+    if (containsMarker(filled))
+      throw new GeneratorError(`${path}: malformed forge:slot marker (wrong comment syntax for this file type?)`);
     return [path, filled];
   });
   for (const [dir, fragments] of packageFragments(selected, config, dirs)) {
@@ -79,13 +82,19 @@ export function generate({ config, modules, versions, placeholders = {} }: Gener
 }
 
 /** package.json fragments grouped by target folder, in module order (single layout: one folder, one file). */
-function packageFragments(modules: readonly Module[], config: ProjectConfig, dirs: Readonly<Record<Workspace, string>>): Map<string, OwnedFragment[]> {
+function packageFragments(
+  modules: readonly Module[],
+  config: ProjectConfig,
+  dirs: Readonly<Record<Workspace, string>>,
+): Map<string, OwnedFragment[]> {
   const targets = new Map<string, OwnedFragment[]>();
   for (const module of modules) {
-    const perWorkspace = typeof module.packageJson === "function" ? module.packageJson(config) : (module.packageJson ?? {});
+    const perWorkspace =
+      typeof module.packageJson === "function" ? module.packageJson(config) : (module.packageJson ?? {});
     for (const workspace of WORKSPACES) {
       const fragment = perWorkspace[workspace];
-      if (fragment) targets.set(dirs[workspace], [...(targets.get(dirs[workspace]) ?? []), { id: module.id, fragment }]);
+      if (fragment)
+        targets.set(dirs[workspace], [...(targets.get(dirs[workspace]) ?? []), { id: module.id, fragment }]);
     }
   }
   return targets;
@@ -164,8 +173,10 @@ function collectFills(
   for (const module of modules) {
     const slots = typeof module.slots === "function" ? module.slots(config) : (module.slots ?? {});
     for (const [slot, content] of Object.entries(slots)) {
-      if (!declared.has(slot)) throw new GeneratorError(`${module.id} fills slot "${slot}", which no selected file declares`);
-      if (containsMarker(content)) throw new GeneratorError(`${module.id}: the fill for slot "${slot}" contains a forge:slot marker`);
+      if (!declared.has(slot))
+        throw new GeneratorError(`${module.id} fills slot "${slot}", which no selected file declares`);
+      if (containsMarker(content))
+        throw new GeneratorError(`${module.id}: the fill for slot "${slot}" contains a forge:slot marker`);
       fills.set(slot, [...(fills.get(slot) ?? []), interpolate(`${module.id} slot ${slot}`, content, values)]);
     }
   }

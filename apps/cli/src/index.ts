@@ -1,6 +1,3 @@
-import { Command, InvalidArgumentError, Option } from "commander";
-import { type CreateOptions, EXIT, type Io, runCreate } from "./commands/create.js";
-import { type GenerateOptions, runGenerate } from "./commands/generate.js";
 import {
   ADDONS,
   AUTHS,
@@ -12,6 +9,9 @@ import {
   RUN_DEFAULTS,
   RUN_STEPS,
 } from "@defied-forge/stack-config";
+import { Command, InvalidArgumentError, Option } from "commander";
+import { type CreateOptions, EXIT, type Io, runCreate } from "./commands/create.js";
+import { type GenerateOptions, runGenerate } from "./commands/generate.js";
 import { TAGLINE, VERSION } from "./meta.js";
 import { abortActiveWrites } from "./writer/write-project.js";
 
@@ -51,7 +51,11 @@ function toggle(command: Command, step: (typeof RUN_STEPS)[number]): Command {
     command.option(flag, `${isDefault ? "(default) " : ""}${flag === step.flag ? step.label : "skip"}`);
     command.on(`option:${flag.slice(2)}`, () => {
       if (seen !== undefined)
-        command.error(seen === flag ? `error: option '${flag}' specified more than once.` : `error: options '${seen}' and '${flag}' cannot be used together.`);
+        command.error(
+          seen === flag
+            ? `error: option '${flag}' specified more than once.`
+            : `error: options '${seen}' and '${flag}' cannot be used together.`,
+        );
       seen = flag;
     });
   }
@@ -62,7 +66,9 @@ const program = new Command().name("forge").description(TAGLINE).version(VERSION
 
 const create = program
   .command("create")
-  .description("Create a new application. Asks for anything not passed as a flag; git and install are asked only when the wizard runs.")
+  .description(
+    "Create a new application. Asks for anything not passed as a flag; git and install are asked only when the wizard runs.",
+  )
   .argument("[project-name]", "folder and package name")
   .addOption(single("--layout <layout>", list(LAYOUTS)))
   .addOption(single("--backend <backend>", list(BACKENDS)))

@@ -10,7 +10,14 @@ import { Toaster } from "@/components/ui";
 export default function Providers({ children }: { children: React.ReactNode }) {
   return (
     <RootProvider // hotKey: false: Fumadocs binds a bare "d" to the theme toggle by default (fails WCAG 2.1.4).
-      theme={{ attribute: "class", defaultTheme: "system", enableSystem: true, disableTransitionOnChange: true, hotKey: false }}>
+      theme={{
+        attribute: "class",
+        defaultTheme: "system",
+        enableSystem: true,
+        disableTransitionOnChange: true,
+        hotKey: false,
+      }}
+    >
       {children}
       <Toaster />
     </RootProvider>

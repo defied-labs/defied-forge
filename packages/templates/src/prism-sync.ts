@@ -14,7 +14,11 @@ export function prismSnapshot(): { dir: string; version: string; components: str
   try {
     writeFileSync(
       join(dir, "package.json"),
-      JSON.stringify({ name: "prism-snapshot", private: true, dependencies: { react: VERSIONS.react, tailwindcss: VERSIONS.tailwindcss } }),
+      JSON.stringify({
+        name: "prism-snapshot",
+        private: true,
+        dependencies: { react: VERSIONS.react, tailwindcss: VERSIONS.tailwindcss },
+      }),
     );
     const args = [
       "--yes",
@@ -34,7 +38,9 @@ export function prismSnapshot(): { dir: string; version: string; components: str
     // npx is npx.cmd on Windows, which Node only spawns through a shell. Every argument is a constant.
     const result = spawnSync("npx", args, { cwd: dir, encoding: "utf8", shell: process.platform === "win32" });
     if (result.status !== 0) throw new Error(`prism-cli failed (${result.status}):\n${result.stderr || result.stdout}`);
-    const components = readdirSync(join(dir, "src/components/ui")).filter((file) => file.endsWith(".tsx")).sort();
+    const components = readdirSync(join(dir, "src/components/ui"))
+      .filter((file) => file.endsWith(".tsx"))
+      .sort();
     return { dir, version: PRISM_CLI_VERSION, components };
   } catch (error) {
     rmSync(dir, { recursive: true, force: true });

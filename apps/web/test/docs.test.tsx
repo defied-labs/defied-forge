@@ -9,7 +9,8 @@ describe("schema-generated docs blocks", () => {
     render(<StackOptionsTable />);
     for (const step of STEPS) {
       expect(screen.getByText(FLAG_BY_FIELD[step.field], { selector: "code" })).toBeInTheDocument();
-      for (const choice of step.choices) expect(screen.getAllByText(choice.value, { selector: "code" }).length).toBeGreaterThan(0);
+      for (const choice of step.choices)
+        expect(screen.getAllByText(choice.value, { selector: "code" }).length).toBeGreaterThan(0);
     }
   });
 

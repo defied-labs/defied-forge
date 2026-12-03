@@ -1,4 +1,4 @@
-import { FORGE_JSON_VERSION, type ProjectConfig, type Result, forgeJsonSchema } from "@defied-forge/stack-config";
+import { FORGE_JSON_VERSION, forgeJsonSchema, type ProjectConfig, type Result } from "@defied-forge/stack-config";
 import { VERSION } from "./meta.js";
 
 /**
@@ -28,7 +28,10 @@ export function parseForgeJson(text: string): Result<ProjectConfig> {
   }
   const { version } = data as Record<string, unknown>;
   if (version !== FORGE_JSON_VERSION) {
-    return { ok: false, errors: [`${CONFIG_FILE} has version ${JSON.stringify(version)}; this CLI reads version ${FORGE_JSON_VERSION}.`] };
+    return {
+      ok: false,
+      errors: [`${CONFIG_FILE} has version ${JSON.stringify(version)}; this CLI reads version ${FORGE_JSON_VERSION}.`],
+    };
   }
   const parsed = forgeJsonSchema.safeParse(data);
   if (parsed.success) {

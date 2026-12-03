@@ -13,7 +13,9 @@ describe.runIf(process.env.FORGE_NETWORK_TESTS === "1")("Prism snapshot", () => 
       const read = (path: string) => readFileSync(path, "utf8").replace(/\r\n/g, "\n");
       expect(snapshot.components.length).toBeGreaterThan(0);
       for (const file of snapshot.components) {
-        expect(read(join(base, "src/components/ui", file)), file).toBe(read(join(snapshot.dir, "src/components/ui", file)));
+        expect(read(join(base, "src/components/ui", file)), file).toBe(
+          read(join(snapshot.dir, "src/components/ui", file)),
+        );
       }
       expect(read(join(base, "prism.json"))).toBe(read(join(snapshot.dir, "prism.json")));
     } finally {

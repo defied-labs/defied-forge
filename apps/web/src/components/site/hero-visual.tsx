@@ -2,20 +2,14 @@
 
 import { BRAND_PRIMARY } from "@defied-forge/brand";
 import { DEFAULTS, RUN_DEFAULTS, summarize, summarizeRun } from "@defied-forge/stack-config";
-import { useTheme } from "next-themes";
 import dynamic from "next/dynamic";
+import { useTheme } from "next-themes";
 import { useRef } from "react";
 
 // WebGL is browser-only and heavy: never on the server, loaded after the page is interactive.
-const LaserFlow = dynamic(
-  () =>
-    import("@/components/reactbits/laser-flow").then(
-      (module) => module.LaserFlow,
-    ),
-  {
-    ssr: false,
-  },
-);
+const LaserFlow = dynamic(() => import("@/components/reactbits/laser-flow").then((module) => module.LaserFlow), {
+  ssr: false,
+});
 
 /** The real recap `forge create my-app --yes` prints, not invented copy. */
 const RECAP = [
@@ -66,18 +60,13 @@ export function HeroVisual({ className = "", fileCount, pending }: HeroVisualPro
         ref={surfaceRef}
         className="absolute inset-x-0 bottom-0 overflow-hidden rounded-prism-xl border border-prism-border bg-prism-bg-subtle/90 shadow-prism-lg backdrop-blur-sm"
       >
-        <div
-          className="flex items-center gap-1.5 border-b border-prism-border px-4 py-2.5"
-          aria-hidden="true"
-        >
+        <div className="flex items-center gap-1.5 border-b border-prism-border px-4 py-2.5" aria-hidden="true">
           <span className="size-2.5 rounded-full bg-prism-border-strong/60" />
           <span className="size-2.5 rounded-full bg-prism-border-strong/60" />
           <span className="size-2.5 rounded-full bg-prism-border-strong/60" />
         </div>
         <figure className="px-4 py-4">
-          <figcaption className="sr-only">
-            Output of forge create my-app --yes
-          </figcaption>
+          <figcaption className="sr-only">Output of forge create my-app --yes</figcaption>
           {/* Recap rows fit from 390px up; pre-wrap lets the long final notice wrap instead of overflowing. */}
           <pre className="font-prism-mono text-[10px] leading-relaxed whitespace-pre-wrap text-prism-fg min-[420px]:text-prism-xs">
             <span className="text-prism-muted-fg">$ </span>
@@ -85,9 +74,7 @@ export function HeroVisual({ className = "", fileCount, pending }: HeroVisualPro
             {"\n\n"}
             {RECAP.map((item) => (
               <span key={item.label}>
-                <span className="text-prism-muted-fg">
-                  {item.label.padEnd(LABEL_WIDTH)}
-                </span>
+                <span className="text-prism-muted-fg">{item.label.padEnd(LABEL_WIDTH)}</span>
                 {"  "}
                 {item.value}
                 {"\n"}
@@ -102,8 +89,8 @@ export function HeroVisual({ className = "", fileCount, pending }: HeroVisualPro
                 recorded in forge.json): {pending.join(", ")}.{"\n"}
               </>
             ) : null}
-            <span className="text-prism-link">✔</span> Initialized a git
-            repository with &quot;Initial commit from Defied Forge&quot;.
+            <span className="text-prism-link">✔</span> Initialized a git repository with &quot;Initial commit from
+            Defied Forge&quot;.
           </pre>
         </figure>
       </div>

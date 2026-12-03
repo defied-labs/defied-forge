@@ -20,7 +20,8 @@ export function buildPackageJson(name: string, fragments: readonly OwnedFragment
   for (const { id, fragment } of fragments) mergeFragment(merged, id, fragment, catalog);
 
   for (const dependency of merged.dependencies.keys()) {
-    if (merged.devDependencies.has(dependency)) throw new GeneratorError(`"${dependency}" is both a dependency and a devDependency`);
+    if (merged.devDependencies.has(dependency))
+      throw new GeneratorError(`"${dependency}" is both a dependency and a devDependency`);
   }
 
   // Only the generator-managed maps are omitted when empty; module fields are kept exactly as given.
@@ -49,11 +50,13 @@ function mergeFragment(acc: Merged, id: string, fragment: PackageFragment, catal
   for (const dependency of fragment.devDependencies ?? []) acc.devDependencies.set(dependency, pin(dependency));
   for (const [key, command] of Object.entries(fragment.scripts ?? {})) {
     const existing = acc.scripts.get(key);
-    if (existing && existing.command !== command) throw new GeneratorError(`script "${key}" is defined by both ${existing.from} and ${id}`);
+    if (existing && existing.command !== command)
+      throw new GeneratorError(`script "${key}" is defined by both ${existing.from} and ${id}`);
     acc.scripts.set(key, { command, from: id });
   }
   for (const [key, value] of Object.entries(fragment.fields ?? {})) {
-    if (MANAGED_FIELDS.includes(key)) throw new GeneratorError(`${id}: package.json field "${key}" is managed by the generator`);
+    if (MANAGED_FIELDS.includes(key))
+      throw new GeneratorError(`${id}: package.json field "${key}" is managed by the generator`);
     // JSON objects put integer-like keys first, which would move them above "name".
     if (/^\d+$/.test(key)) throw new GeneratorError(`${id}: package.json field "${key}" is not a valid field name`);
     const existing = acc.fields.get(key);

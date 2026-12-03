@@ -15,7 +15,9 @@ export default function BuilderPage() {
         <Display as="h1">
           Build your <Accent italic>stack</Accent>
         </Display>
-        <Lead>Options that don&apos;t fit your earlier choices disappear, so every command you copy is one the CLI accepts.</Lead>
+        <Lead>
+          Options that don&apos;t fit your earlier choices disappear, so every command you copy is one the CLI accepts.
+        </Lead>
       </header>
       <Builder />
     </Container>

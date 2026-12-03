@@ -1,4 +1,4 @@
-import { type Theme, defaultTheme, extendTheme } from "@inkjs/ui";
+import { defaultTheme, extendTheme, type Theme } from "@inkjs/ui";
 import type { CliPalette, StatusTone } from "./palette.js";
 
 type Variant = "success" | "error" | "warning" | "info";
@@ -54,7 +54,9 @@ export function createInkUiTheme(palette: CliPalette): Theme {
         },
       },
       ConfirmInput: {
-        styles: { input: ({ isFocused }: { isFocused: boolean }) => ({ color: palette.tones.accent, dimColor: !isFocused }) },
+        styles: {
+          input: ({ isFocused }: { isFocused: boolean }) => ({ color: palette.tones.accent, dimColor: !isFocused }),
+        },
       },
       TextInput: { styles: { value: () => ({ color: palette.tones.text }) } },
       ProgressBar: {

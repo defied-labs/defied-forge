@@ -1,6 +1,6 @@
 import { FLAG_BY_FIELD } from "./resolve";
-import { type PackageManager, type ProjectConfig, projectConfigSchema } from "./schema";
 import { RUN_DEFAULTS, type RunOptions, runFlags } from "./run";
+import { type PackageManager, type ProjectConfig, projectConfigSchema } from "./schema";
 import { STEPS } from "./steps";
 
 /** How each package manager runs a package without installing it globally. */

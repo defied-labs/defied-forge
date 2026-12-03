@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { readdirSync, rmSync, rmdirSync } from "node:fs";
+import { readdirSync, rmdirSync, rmSync } from "node:fs";
 import { lstat, mkdir, readdir, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { basename, dirname, join, parse } from "node:path";
 import { assertNoCaseCollisions, assertSafePath, type VirtualTree } from "@defied-forge/generator";
@@ -13,7 +13,8 @@ import type { Result } from "@defied-forge/stack-config";
  */
 export async function writeProject(target: string, tree: VirtualTree): Promise<Result<void>> {
   const name = basename(target);
-  if (parse(target).root === target || name === "") return { ok: false, errors: ["Choose a folder to create the project in, not a drive or filesystem root."] };
+  if (parse(target).root === target || name === "")
+    return { ok: false, errors: ["Choose a folder to create the project in, not a drive or filesystem root."] };
   try {
     // The folder name follows the same rules as every generated path: no trailing dot or space,
     // no device names, nothing Windows tools can't open even though Node can create it.
@@ -96,8 +97,10 @@ async function claimTarget(target: string, name: string): Promise<Result<Claim>>
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
   }
   const stats = await lstat(target);
-  if (stats.isSymbolicLink()) return { ok: false, errors: [`"${name}" is a symbolic link or junction. Choose another name.`] };
-  if (!stats.isDirectory()) return { ok: false, errors: [`"${name}" already exists and is not a directory. Choose another name.`] };
+  if (stats.isSymbolicLink())
+    return { ok: false, errors: [`"${name}" is a symbolic link or junction. Choose another name.`] };
+  if (!stats.isDirectory())
+    return { ok: false, errors: [`"${name}" already exists and is not a directory. Choose another name.`] };
   if ((await readdir(target)).length > 0) {
     return { ok: false, errors: [`Directory "${name}" already exists and is not empty. Choose another name.`] };
   }

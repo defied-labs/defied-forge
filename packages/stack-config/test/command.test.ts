@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RUN_DEFAULTS, buildCreateCommand, createArgs, parseFlags, type ProjectConfig } from "../src";
+import { buildCreateCommand, createArgs, type ProjectConfig, parseFlags, RUN_DEFAULTS } from "../src";
 
 const base: ProjectConfig = {
   name: "shop",
@@ -17,7 +17,9 @@ describe("buildCreateCommand", () => {
     expect(buildCreateCommand(base)).toBe(
       "pnpm dlx @defied/forge-cli create shop --layout turborepo --backend nestjs --db sqlite-drizzle --auth better-auth --addons docker,vitest --lint eslint --pm pnpm",
     );
-    expect(buildCreateCommand({ ...base, packageManager: "npm", addons: [] })).toMatch(/^npx --yes @defied\/forge-cli create shop .* --addons none --lint eslint --pm npm$/);
+    expect(buildCreateCommand({ ...base, packageManager: "npm", addons: [] })).toMatch(
+      /^npx --yes @defied\/forge-cli create shop .* --addons none --lint eslint --pm npm$/,
+    );
     expect(buildCreateCommand({ ...base, packageManager: "bun" })).toMatch(/^bunx @defied\/forge-cli create /);
   });
 

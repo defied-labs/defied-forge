@@ -67,13 +67,18 @@ const needsDockerForDb = config.database === "postgres-drizzle";
 /** The Next.js app's folder: the repository root, or apps/web in a Turborepo. */
 const webDir = config.layout === "turborepo" ? "apps/web" : "";
 /** A separate API server (apps/api) and its built entry point, when the backend runs on its own. */
-const apiEntry = config.layout === "turborepo" ? { hono: "dist/index.js", nestjs: "dist/main.js", next: undefined }[config.backend] : undefined;
+const apiEntry =
+  config.layout === "turborepo"
+    ? { hono: "dist/index.js", nestjs: "dist/main.js", next: undefined }[config.backend]
+    : undefined;
 let apiServer: ChildProcess | undefined;
 /** GET /health on the API server: it reports the shared database when the stack has one. */
 const expectedApiHealth = config.database === "none" ? { ok: true } : { ok: true, database: "up" };
 
 function resolveStack(): { config: ProjectConfig; run: RunOptions } {
-  const result = spawnSync(process.execPath, [BIN, "create", "app", "--yes", ...ARGS, "--dry-run"], { encoding: "utf8" });
+  const result = spawnSync(process.execPath, [BIN, "create", "app", "--yes", ...ARGS, "--dry-run"], {
+    encoding: "utf8",
+  });
   if (result.status !== 0) throw new Error(`FORGE_BUILD_ARGS rejected by the CLI:\n${result.stderr}`);
   return JSON.parse(result.stdout) as { config: ProjectConfig; run: RunOptions };
 }
@@ -82,7 +87,10 @@ function resolveStack(): { config: ProjectConfig; run: RunOptions } {
 function exec(command: string, args: readonly string[], extra: Record<string, string> = {}, cwd = app) {
   const shell = process.platform === "win32" && (command === "pnpm" || command === "npm");
   const result = spawnSync(command, args, { cwd, encoding: "utf8", env: env(extra), shell, timeout: 10 * MINUTES });
-  return { code: result.status, output: `${result.stdout}\n${result.stderr}${result.error ? `\n${result.error.message}` : ""}` };
+  return {
+    code: result.status,
+    output: `${result.stdout}\n${result.stderr}${result.error ? `\n${result.error.message}` : ""}`,
+  };
 }
 
 /** `pm run <script>`: pnpm, npm and bun all accept the `run` form. */
@@ -107,42 +115,59 @@ beforeAll(() => {
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 10 * MINUTES,
   });
-  if (created.status !== 0) throw new Error(`forge create failed (${created.status}):\n${created.stdout}\n${created.stderr}`);
+  if (created.status !== 0)
+    throw new Error(`forge create failed (${created.status}):\n${created.stdout}\n${created.stderr}`);
 }, 12 * MINUTES);
 
 afterAll(async () => {
   await stopServer();
   await stopProcess(apiServer);
   if (!SKIP_DOCKER) {
-    if (app && existsSync(join(app, "compose.yaml"))) exec("docker", ["compose", "down", "--volumes", "--rmi", "local"]);
+    if (app && existsSync(join(app, "compose.yaml")))
+      exec("docker", ["compose", "down", "--volumes", "--rmi", "local"]);
     spawnSync("docker", ["rm", "--force", "--volumes", postgresContainer], { stdio: "ignore" });
   }
   if (root) rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }, 5 * MINUTES);
 
 describe(`${JSON.stringify(config)}: repository`, () => {
-  it.runIf(run.git)("first commit has the lockfile (and .env.example), never a .env or a local database, at any depth", () => {
-    const files = spawnSync("git", ["ls-files"], { cwd: app, encoding: "utf8", env: env() }).stdout.split("\n");
-    expect(files).toContain(pm.lockfile);
-    // One .env.example at the root in every layout: Turborepo apps load the root .env.
-    if (existsSync(join(app, ".env.example"))) expect(files).toContain(".env.example");
-    expect(files.filter((file) => /(^|\/)\.env$|(^|\/)local\.db/.test(file))).toEqual([]);
-  });
+  it.runIf(run.git)(
+    "first commit has the lockfile (and .env.example), never a .env or a local database, at any depth",
+    () => {
+      const files = spawnSync("git", ["ls-files"], { cwd: app, encoding: "utf8", env: env() }).stdout.split("\n");
+      expect(files).toContain(pm.lockfile);
+      // One .env.example at the root in every layout: Turborepo apps load the root .env.
+      if (existsSync(join(app, ".env.example"))) expect(files).toContain(".env.example");
+      expect(files.filter((file) => /(^|\/)\.env$|(^|\/)local\.db/.test(file))).toEqual([]);
+    },
+  );
 
-  it.runIf(config.lint !== "none")("lint passes", () => {
-    const result = runScript("lint");
-    expect(result.code, result.output).toBe(0);
-  }, 10 * MINUTES);
+  it.runIf(config.lint !== "none")(
+    "lint passes",
+    () => {
+      const result = runScript("lint");
+      expect(result.code, result.output).toBe(0);
+    },
+    10 * MINUTES,
+  );
 
-  it("check-types passes", () => {
-    const result = runScript("check-types");
-    expect(result.code, result.output).toBe(0);
-  }, 10 * MINUTES);
+  it(
+    "check-types passes",
+    () => {
+      const result = runScript("check-types");
+      expect(result.code, result.output).toBe(0);
+    },
+    10 * MINUTES,
+  );
 
-  it.runIf(config.addons.includes("vitest"))("tests pass", () => {
-    const result = runScript("test");
-    expect(result.code, result.output).toBe(0);
-  }, 10 * MINUTES);
+  it.runIf(config.addons.includes("vitest"))(
+    "tests pass",
+    () => {
+      const result = runScript("test");
+      expect(result.code, result.output).toBe(0);
+    },
+    10 * MINUTES,
+  );
 
   it.runIf(config.addons.includes("github-actions") && run.git)(
     "the CI workflow's own commands pass in a fresh clone, without .env or secrets (as on GitHub)",
@@ -157,7 +182,12 @@ describe(`${JSON.stringify(config)}: repository`, () => {
       // install, type check, build + lint and test when present: a block-scalar `run: |` would break this parser.
       expect(commands).toHaveLength(3 + (config.lint === "none" ? 0 : 1) + (config.addons.includes("vitest") ? 1 : 0));
       for (const command of commands) {
-        const result = spawnSync("bash", ["-c", command], { cwd: clone, encoding: "utf8", env: env({ CI: "true" }), timeout: 10 * MINUTES });
+        const result = spawnSync("bash", ["-c", command], {
+          cwd: clone,
+          encoding: "utf8",
+          env: env({ CI: "true" }),
+          timeout: 10 * MINUTES,
+        });
         expect(result.status, `${command}\n${result.stdout}\n${result.stderr}`).toBe(0);
         expect(`${result.stdout}${result.stderr}`, command).not.toContain("BetterAuthError");
       }
@@ -207,8 +237,12 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
     const html = await (await fetch(`${base}/`)).text();
     expect(html).toContain("<title>app</title>");
     if (hasAuth) expect(html).toContain('href="/sign-in"');
-    const stylesheets = [...html.matchAll(/<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"/g)].map((match) => match[1] ?? "");
-    const css = (await Promise.all(stylesheets.map(async (href) => (await fetch(new URL(href, base))).text()))).join("\n");
+    const stylesheets = [...html.matchAll(/<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"/g)].map(
+      (match) => match[1] ?? "",
+    );
+    const css = (await Promise.all(stylesheets.map(async (href) => (await fetch(new URL(href, base))).text()))).join(
+      "\n",
+    );
     expect(css).toContain("--prism-color-primary");
   });
 
@@ -218,16 +252,22 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
     expect(await response.json()).toEqual({ ok: true });
   });
 
-  it.runIf(apiEntry !== undefined)(`the ${config.backend} server in apps/api reports itself (and the shared database) healthy`, async () => {
-    const response = await fetch(`${apiBase}/health`);
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual(expectedApiHealth);
-  });
+  it.runIf(apiEntry !== undefined)(
+    `the ${config.backend} server in apps/api reports itself (and the shared database) healthy`,
+    async () => {
+      const response = await fetch(`${apiBase}/health`);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual(expectedApiHealth);
+    },
+  );
 
-  it.runIf(apiEntry !== undefined)("the web app reaches the API server (API_URL) and shows it up on the home page", async () => {
-    const home = await (await fetch(`${base}/`)).text();
-    expect(home).toContain('data-api-status="up"');
-  });
+  it.runIf(apiEntry !== undefined)(
+    "the web app reaches the API server (API_URL) and shows it up on the home page",
+    async () => {
+      const home = await (await fetch(`${base}/`)).text();
+      expect(home).toContain('data-api-status="up"');
+    },
+  );
 
   it.runIf(hasAuth)("signs up, signs in, reads the session and shows it on the home page", async () => {
     const email = `forge-${randomBytes(4).toString("hex")}@example.com`;
@@ -252,36 +292,47 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
     expect(wrong.status).toBe(401);
   });
 
-  it.runIf(hasAuth)("OAuth: a configured provider sends you to its authorize URL, an unconfigured one stays off", async () => {
-    const github = await authPost(base, "sign-in/social", { provider: "github", callbackURL: "/" });
-    expect(github.status, await github.clone().text()).toBe(200);
-    const { url } = (await github.json()) as { url: string };
-    const authorize = new URL(url);
-    expect(`${authorize.origin}${authorize.pathname}`).toBe("https://github.com/login/oauth/authorize");
-    expect(authorize.searchParams.get("client_id")).toBe(FAKE_GITHUB.GITHUB_CLIENT_ID);
-    expect(authorize.searchParams.get("redirect_uri")).toBe(`${base}/api/auth/callback/github`);
+  it.runIf(hasAuth)(
+    "OAuth: a configured provider sends you to its authorize URL, an unconfigured one stays off",
+    async () => {
+      const github = await authPost(base, "sign-in/social", { provider: "github", callbackURL: "/" });
+      expect(github.status, await github.clone().text()).toBe(200);
+      const { url } = (await github.json()) as { url: string };
+      const authorize = new URL(url);
+      expect(`${authorize.origin}${authorize.pathname}`).toBe("https://github.com/login/oauth/authorize");
+      expect(authorize.searchParams.get("client_id")).toBe(FAKE_GITHUB.GITHUB_CLIENT_ID);
+      expect(authorize.searchParams.get("redirect_uri")).toBe(`${base}/api/auth/callback/github`);
 
-    const google = await authPost(base, "sign-in/social", { provider: "google", callbackURL: "/" });
-    expect(google.ok).toBe(false);
+      const google = await authPost(base, "sign-in/social", { provider: "google", callbackURL: "/" });
+      expect(google.ok).toBe(false);
 
-    // React separates the two text nodes with <!-- -->: "Continue with <!-- -->GitHub".
-    const signIn = (await (await fetch(`${base}/sign-in`)).text()).replaceAll("<!-- -->", "");
-    expect(signIn).toContain("Continue with GitHub");
-    expect(signIn).not.toContain("Continue with Google");
-  });
+      // React separates the two text nodes with <!-- -->: "Continue with <!-- -->GitHub".
+      const signIn = (await (await fetch(`${base}/sign-in`)).text()).replaceAll("<!-- -->", "");
+      expect(signIn).toContain("Continue with GitHub");
+      expect(signIn).not.toContain("Continue with Google");
+    },
+  );
 
-  it.runIf(hasAuth)("rate limiting blocks a burst of sign-ins and keeps its counters in the database (rate_limit)", async () => {
-    // A client IP of its own (Better Auth reads x-forwarded-for by default), so earlier tests don't share its counter.
-    const ip = `203.0.113.${1 + (randomBytes(1)[0] ?? 0) % 254}`;
-    const statuses: number[] = [];
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const response = await authPost(base, "sign-in/email", { email: "nobody@example.com", password: "not the password" }, { "x-forwarded-for": ip });
-      statuses.push(response.status);
-    }
-    // Better Auth allows 3 sign-in attempts per 10 seconds per IP.
-    expect(statuses).toContain(429);
-    expect(Number(sqlScalar("select count(*) from rate_limit"))).toBeGreaterThan(0);
-  });
+  it.runIf(hasAuth)(
+    "rate limiting blocks a burst of sign-ins and keeps its counters in the database (rate_limit)",
+    async () => {
+      // A client IP of its own (Better Auth reads x-forwarded-for by default), so earlier tests don't share its counter.
+      const ip = `203.0.113.${1 + ((randomBytes(1)[0] ?? 0) % 254)}`;
+      const statuses: number[] = [];
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const response = await authPost(
+          base,
+          "sign-in/email",
+          { email: "nobody@example.com", password: "not the password" },
+          { "x-forwarded-for": ip },
+        );
+        statuses.push(response.status);
+      }
+      // Better Auth allows 3 sign-in attempts per 10 seconds per IP.
+      expect(statuses).toContain(429);
+      expect(Number(sqlScalar("select count(*) from rate_limit"))).toBeGreaterThan(0);
+    },
+  );
 
   afterAll(async () => {
     await stopServer();
@@ -299,7 +350,11 @@ let apiBase = "";
 async function startApi(): Promise<string> {
   const port = await freePort();
   apiBase = `http://127.0.0.1:${port}`;
-  apiServer = spawn(process.execPath, [apiEntry ?? ""], { cwd: join(app, "apps/api"), env: env({ PORT: String(port) }), stdio: ["ignore", "pipe", "pipe"] });
+  apiServer = spawn(process.execPath, [apiEntry ?? ""], {
+    cwd: join(app, "apps/api"),
+    env: env({ PORT: String(port) }),
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   let log = "";
   apiServer.stdout?.on("data", (chunk: Buffer) => {
     log += chunk.toString();
@@ -316,44 +371,64 @@ async function startApi(): Promise<string> {
 }
 
 describe.runIf(hasDocker && !SKIP_DOCKER)(`${JSON.stringify(config)}: Docker`, () => {
-  it("`docker compose up --build` from a cold start serves the app on :3000, with no secret in the image", async () => {
-    // Exactly what the README says to run, with the template's own 3000:3000 mapping and a wiped database.
-    expect(await portIsFree(3000), "port 3000 is taken: stop whatever uses it to run this test").toBe(true);
-    if (apiEntry !== undefined) expect(await portIsFree(4000), "port 4000 is taken: stop whatever uses it to run this test").toBe(true);
-    exec("docker", ["compose", "down", "--volumes"]);
-    const up = exec("docker", ["compose", "up", "--detach", "--build"]);
-    expect(up.code, up.output).toBe(0);
-    expect(up.output).not.toContain("BetterAuthError");
-    const base = "http://localhost:3000"; // matches BETTER_AUTH_URL in the generated .env
-    try {
-      await waitForPage(`${base}/`, 3 * MINUTES);
-    } catch (error) {
-      throw new Error(`${(error as Error).message}
+  it(
+    "`docker compose up --build` from a cold start serves the app on :3000, with no secret in the image",
+    async () => {
+      // Exactly what the README says to run, with the template's own 3000:3000 mapping and a wiped database.
+      expect(await portIsFree(3000), "port 3000 is taken: stop whatever uses it to run this test").toBe(true);
+      if (apiEntry !== undefined)
+        expect(await portIsFree(4000), "port 4000 is taken: stop whatever uses it to run this test").toBe(true);
+      exec("docker", ["compose", "down", "--volumes"]);
+      const up = exec("docker", ["compose", "up", "--detach", "--build"]);
+      expect(up.code, up.output).toBe(0);
+      expect(up.output).not.toContain("BetterAuthError");
+      const base = "http://localhost:3000"; // matches BETTER_AUTH_URL in the generated .env
+      try {
+        await waitForPage(`${base}/`, 3 * MINUTES);
+      } catch (error) {
+        throw new Error(`${(error as Error).message}
 compose logs:
 ${exec("docker", ["compose", "logs", "--no-color", "--tail", "60"]).output}`);
-    }
-    if (hasAuth) {
-      const signUp = await authPost(base, "sign-up/email", { name: "Docker Test", email: `docker-${randomBytes(4).toString("hex")}@example.com`, password: "correct horse battery staple" });
-      expect(signUp.status, await signUp.clone().text()).toBe(200);
-    }
-    if (apiEntry !== undefined) {
-      // Container to container: the API reaches db by service name, the web app reaches the API as http://api:4000.
-      expect(JSON.parse(await waitForPage("http://localhost:4000/health", 2 * MINUTES))).toEqual(expectedApiHealth);
-      expect(await (await fetch(`${base}/`)).text()).toContain('data-api-status="up"');
-    }
-    // No .env (secrets) and no local database (accounts, sessions) anywhere under /app, in the web or API image.
-    for (const service of apiEntry === undefined ? ["app"] : ["app", "api"]) {
-      const image = exec("docker", ["compose", "images", service, "--quiet"]).output.trim().split("\n")[0] ?? "";
-      expect(image, `no image for ${service}`).not.toBe("");
-      const found = exec("docker", ["run", "--rm", "--entrypoint", "sh", image, "-c", "find /app -name '.env' -o -name 'local.db*' -o -name '.env.local' | grep -v node_modules || true"]);
-      expect(found.output.trim(), `${service} image`).toBe("");
-    }
-  }, 15 * MINUTES);
+      }
+      if (hasAuth) {
+        const signUp = await authPost(base, "sign-up/email", {
+          name: "Docker Test",
+          email: `docker-${randomBytes(4).toString("hex")}@example.com`,
+          password: "correct horse battery staple",
+        });
+        expect(signUp.status, await signUp.clone().text()).toBe(200);
+      }
+      if (apiEntry !== undefined) {
+        // Container to container: the API reaches db by service name, the web app reaches the API as http://api:4000.
+        expect(JSON.parse(await waitForPage("http://localhost:4000/health", 2 * MINUTES))).toEqual(expectedApiHealth);
+        expect(await (await fetch(`${base}/`)).text()).toContain('data-api-status="up"');
+      }
+      // No .env (secrets) and no local database (accounts, sessions) anywhere under /app, in the web or API image.
+      for (const service of apiEntry === undefined ? ["app"] : ["app", "api"]) {
+        const image = exec("docker", ["compose", "images", service, "--quiet"]).output.trim().split("\n")[0] ?? "";
+        expect(image, `no image for ${service}`).not.toBe("");
+        const found = exec("docker", [
+          "run",
+          "--rm",
+          "--entrypoint",
+          "sh",
+          image,
+          "-c",
+          "find /app -name '.env' -o -name 'local.db*' -o -name '.env.local' | grep -v node_modules || true",
+        ]);
+        expect(found.output.trim(), `${service} image`).toBe("");
+      }
+    },
+    15 * MINUTES,
+  );
 });
 
 /** next's CLI: in the app's node_modules, or hoisted to the root by npm/bun workspaces. */
 function nextBin(): string {
-  const candidates = [join(app, webDir, "node_modules/next/dist/bin/next"), join(app, "node_modules/next/dist/bin/next")];
+  const candidates = [
+    join(app, webDir, "node_modules/next/dist/bin/next"),
+    join(app, "node_modules/next/dist/bin/next"),
+  ];
   const found = candidates.find((candidate) => existsSync(candidate));
   if (!found) throw new Error(`next is not installed in ${candidates.join(" or ")}`);
   return found;
@@ -364,7 +439,8 @@ async function startDatabase(): Promise<void> {
   if (config.database !== "postgres-drizzle") return;
   // Another project's Postgres on 5432 would fail the bind deep inside compose: say which one, up front.
   const holders = exec("docker", ["ps", "--filter", "publish=5432", "--format", "{{.Names}}"]).output.trim();
-  if (holders) throw new Error(`Port 5432 is taken by container(s): ${holders}. Stop them (docker stop ${holders}) and re-run.`);
+  if (holders)
+    throw new Error(`Port 5432 is taken by container(s): ${holders}. Stop them (docker stop ${holders}) and re-run.`);
   if (hasDocker) {
     const up = exec("docker", ["compose", "up", "--detach", "--wait", "db"]);
     if (up.code !== 0) throw new Error(`docker compose up db failed:\n${up.output}`);
@@ -394,7 +470,11 @@ async function startDatabase(): Promise<void> {
 }
 
 function authPost(base: string, path: string, body: Record<string, string>, headers: Record<string, string> = {}) {
-  return fetch(`${base}/api/auth/${path}`, { method: "POST", headers: { "content-type": "application/json", origin: base, ...headers }, body: JSON.stringify(body) });
+  return fetch(`${base}/api/auth/${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: base, ...headers },
+    body: JSON.stringify(body),
+  });
 }
 
 function sessionCookie(response: Response): string {
@@ -431,9 +511,14 @@ function portIsFree(port: number): Promise<boolean> {
 function removeLeftovers(): void {
   const listed = spawnSync("docker", ["compose", "ls", "--all", "--format", "json"], { encoding: "utf8" });
   for (const project of JSON.parse(listed.status === 0 ? listed.stdout || "[]" : "[]") as { Name: string }[]) {
-    if (project.Name.startsWith("forgebuild")) spawnSync("docker", ["compose", "-p", project.Name, "down", "--volumes", "--rmi", "local"], { stdio: "ignore" });
+    if (project.Name.startsWith("forgebuild"))
+      spawnSync("docker", ["compose", "-p", project.Name, "down", "--volumes", "--rmi", "local"], { stdio: "ignore" });
   }
-  const containers = spawnSync("docker", ["ps", "--all", "--quiet", "--filter", "name=forgebuild"], { encoding: "utf8" }).stdout.split("\n").filter(Boolean);
+  const containers = spawnSync("docker", ["ps", "--all", "--quiet", "--filter", "name=forgebuild"], {
+    encoding: "utf8",
+  })
+    .stdout.split("\n")
+    .filter(Boolean);
   if (containers.length > 0) spawnSync("docker", ["rm", "--force", "--volumes", ...containers], { stdio: "ignore" });
 }
 
@@ -443,7 +528,9 @@ function freePort(): Promise<number> {
     probe.once("error", reject);
     probe.listen(0, "127.0.0.1", () => {
       const address = probe.address();
-      probe.close(() => (typeof address === "object" && address ? resolve(address.port) : reject(new Error("no port"))));
+      probe.close(() =>
+        typeof address === "object" && address ? resolve(address.port) : reject(new Error("no port")),
+      );
     });
   });
 }
@@ -468,7 +555,9 @@ async function waitForPage(url: string, timeoutMs: number): Promise<string> {
 function sqlScalar(query: string): string {
   if (config.database === "postgres-drizzle") {
     const psql = ["psql", "-U", "postgres", "-d", "app", "-tAc", query];
-    const result = hasDocker ? exec("docker", ["compose", "exec", "-T", "db", ...psql]) : exec("docker", ["exec", postgresContainer, ...psql]);
+    const result = hasDocker
+      ? exec("docker", ["compose", "exec", "-T", "db", ...psql])
+      : exec("docker", ["exec", postgresContainer, ...psql]);
     if (result.code !== 0) throw new Error(`psql failed:\n${result.output}`);
     return result.output.trim();
   }
@@ -478,7 +567,11 @@ function sqlScalar(query: string): string {
 const client = createClient({ url: ${JSON.stringify(pathToFileURL(join(app, "local.db")).href)} });
 const { rows } = await client.execute(${JSON.stringify(query)});
 console.log(Object.values(rows[0] ?? {})[0]);`;
-  const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], { cwd, encoding: "utf8", env: env() });
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+    cwd,
+    encoding: "utf8",
+    env: env(),
+  });
   if (result.status !== 0) throw new Error(`libSQL query failed:\n${result.stderr}`);
   return result.stdout.trim();
 }

@@ -1,4 +1,4 @@
-import { Text, renderToString } from "ink";
+import { renderToString, Text } from "ink";
 import { render } from "ink-testing-library";
 import { describe, expect, it } from "vitest";
 import {
@@ -6,14 +6,14 @@ import {
   Banner,
   DefiedProvider,
   KeyHints,
+  resolvePalette,
   Select,
   Spinner,
   StatusMessage,
   StepHeader,
   Summary,
-  TONES,
   ThemedText,
-  resolvePalette,
+  TONES,
   usePalette,
 } from "../src/index.js";
 import { bg, fg, stripAnsi } from "./ansi.js";
@@ -27,7 +27,9 @@ function renderDark(node: React.ReactNode) {
 
 describe("Banner", () => {
   it("shows title, version and tagline in the accent color", () => {
-    const { lastFrame } = renderDark(<Banner title="defied" version="0.1.0" tagline="Build production-ready applications in minutes." />);
+    const { lastFrame } = renderDark(
+      <Banner title="defied" version="0.1.0" tagline="Build production-ready applications in minutes." />,
+    );
     const frame = lastFrame() ?? "";
     expect(stripAnsi(frame)).toContain("◆ defied v0.1.0");
     expect(stripAnsi(frame)).toContain("Build production-ready applications in minutes.");
@@ -38,7 +40,9 @@ describe("Banner", () => {
 
 describe("StepHeader", () => {
   it("renders progress and title", () => {
-    const { lastFrame } = renderDark(<StepHeader current={2} total={6} title="Database" description="Where your data lives" />);
+    const { lastFrame } = renderDark(
+      <StepHeader current={2} total={6} title="Database" description="Where your data lives" />,
+    );
     const text = stripAnsi(lastFrame() ?? "");
     expect(text).toContain("2/6 · Database");
     expect(text).toContain("Where your data lives");
@@ -121,7 +125,9 @@ describe("theme wiring", () => {
     const focused = lines.find((line) => line.includes("Postgres")) ?? "";
     const other = lines.find((line) => line.includes("SQLite")) ?? "";
     // Both the focus indicator and the focused label are accent; the unfocused label is plain text.
-    expect(focused).toMatch(new RegExp(`${escape(fg(dark.tones.accent))}❯.*${escape(fg(dark.tones.accent))}.*Postgres`));
+    expect(focused).toMatch(
+      new RegExp(`${escape(fg(dark.tones.accent))}❯.*${escape(fg(dark.tones.accent))}.*Postgres`),
+    );
     expect(other).toContain(fg(dark.tones.text));
     expect(other).not.toContain(fg(dark.tones.accent));
   });

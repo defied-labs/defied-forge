@@ -1,33 +1,27 @@
 import { resolve } from "node:path";
 import type { ThemeName } from "@defied/prism-tokens";
-import {
-  Banner,
-  DefiedProvider,
-  Summary,
-  ThemedText,
-  detectThemeName,
-} from "@defied-forge/cli-ui";
-import { Box, type Instance, render, renderToString } from "ink";
-import type { ReactNode } from "react";
+import { Banner, DefiedProvider, detectThemeName, Summary, ThemedText } from "@defied-forge/cli-ui";
 import {
   FLAG_BY_FIELD,
-  type PartialConfig,
-  type PartialRunOptions,
-  type ProjectConfig,
-  type RawFlags,
-  type Result,
   finalizeConfig,
   flagConflicts,
   missingFields,
+  type PartialConfig,
+  type PartialRunOptions,
+  type ProjectConfig,
   parseFlags,
+  type RawFlags,
+  type Result,
   summarize,
   summarizeRun,
   withDefaults,
   withRunDefaults,
 } from "@defied-forge/stack-config";
+import { Box, type Instance, render, renderToString } from "ink";
+import type { ReactNode } from "react";
 import { TAGLINE, VERSION } from "../meta.js";
 import { type Answers, Wizard } from "../wizard/wizard.js";
-import { EXIT, ErrorList, materialize } from "./materialize.js";
+import { ErrorList, EXIT, materialize } from "./materialize.js";
 
 export { EXIT } from "./materialize.js";
 
@@ -47,11 +41,7 @@ export type Io = Readonly<{
 const DEFAULT_NAME = "my-app";
 
 /** `forge create [project-name]`. Returns the process exit code; never throws for user errors. */
-export async function runCreate(
-  name: string | undefined,
-  options: CreateOptions,
-  io: Io,
-): Promise<number> {
+export async function runCreate(name: string | undefined, options: CreateOptions, io: Io): Promise<number> {
   let theme: ThemeName;
   try {
     theme = detectThemeName(io.env, options.theme);
@@ -60,9 +50,7 @@ export async function runCreate(
     return EXIT.error;
   }
   const print = (stream: NodeJS.WriteStream, node: ReactNode) =>
-    stream.write(
-      `${renderToString(<DefiedProvider theme={theme}>{node}</DefiedProvider>)}\n`,
-    );
+    stream.write(`${renderToString(<DefiedProvider theme={theme}>{node}</DefiedProvider>)}\n`);
   const fail = (errors: readonly string[]) => {
     print(io.stderr, <ErrorList errors={errors} />);
     return EXIT.error;
@@ -74,15 +62,11 @@ export async function runCreate(
   if (conflicts.length > 0) return fail(conflicts);
 
   // The wizard ends on its own recap; every other path prints it below.
-  const usesWizard =
-    io.interactive && !options.yes && missingFields(parsed.value).length > 0;
+  const usesWizard = io.interactive && !options.yes && missingFields(parsed.value).length > 0;
   const run: PartialRunOptions = { git: options.git, install: options.install };
   const resolved = await resolveAnswers(parsed.value, run, options, io, theme);
   if (resolved === "cancelled") {
-    print(
-      io.stderr,
-      <ThemedText tone="muted">Cancelled. Nothing was written.</ThemedText>,
-    );
+    print(io.stderr, <ThemedText tone="muted">Cancelled. Nothing was written.</ThemedText>);
     return EXIT.cancelled;
   }
   if (!resolved.ok) return fail(resolved.errors);
@@ -116,8 +100,7 @@ async function resolveAnswers(
   const withRun = (result: Result<ProjectConfig>): Result<Answers> =>
     result.ok ? { ok: true, value: { config: result.value, run: withRunDefaults(run) } } : result;
 
-  if (options.yes)
-    return withRun(finalizeConfig(withDefaults({ name: DEFAULT_NAME, ...partial })));
+  if (options.yes) return withRun(finalizeConfig(withDefaults({ name: DEFAULT_NAME, ...partial })));
 
   const missing = missingFields(partial);
   if (missing.length === 0) return withRun(finalizeConfig(partial));
@@ -154,12 +137,7 @@ function runWizard(
       <DefiedProvider theme={theme}>
         <Box flexDirection="column" gap={1}>
           <Banner title="Defied Forge" version={VERSION} tagline={TAGLINE} />
-          <Wizard
-            initial={initial}
-            initialRun={initialRun}
-            onDone={finish}
-            onCancel={() => finish("cancelled")}
-          />
+          <Wizard initial={initial} initialRun={initialRun} onDone={finish} onCancel={() => finish("cancelled")} />
         </Box>
       </DefiedProvider>,
       {

@@ -3,20 +3,11 @@ import type { Metadata, Route } from "next";
 import Link from "next/link";
 import { Container } from "@/components/site/layout";
 import { Accent, Display, Lead } from "@/components/site/typography";
-import {
-  Badge,
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui";
+import { Badge, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui";
 
 export const metadata: Metadata = {
   title: "Pricing",
-  description:
-    "Free for individuals. A Team plan is planned; nothing is billed today.",
+  description: "Free for individuals. A Team plan is planned; nothing is billed today.",
 };
 
 type Plan = Readonly<{
@@ -49,8 +40,7 @@ const PLANS: readonly Plan[] = [
     price: "TBD",
     cadence: "per seat",
     status: "Planned",
-    description:
-      "For teams that want one blessed stack everywhere. Not available yet.",
+    description: "For teams that want one blessed stack everywhere. Not available yet.",
     features: [
       "Shared stack presets for your organization",
       "Template marketplace and private plugins",
@@ -69,8 +59,7 @@ export default function PricingPage() {
           Free while you <Accent italic>build</Accent>
         </Display>
         <Lead>
-          Freemium with a Team plan later. Nothing is billed today, and nothing
-          below is a promise with a date.
+          Freemium with a Team plan later. Nothing is billed today, and nothing below is a promise with a date.
         </Lead>
       </header>
 
@@ -84,33 +73,19 @@ export default function PricingPage() {
               <CardHeader>
                 <div className="flex items-center justify-between">
                   <CardTitle level={2}>{plan.name}</CardTitle>
-                  <Badge
-                    status={plan.status === "Available" ? "success" : "neutral"}
-                  >
-                    {plan.status}
-                  </Badge>
+                  <Badge status={plan.status === "Available" ? "success" : "neutral"}>{plan.status}</Badge>
                 </div>
                 <p className="flex items-baseline gap-2">
-                  <span className="font-display text-4xl text-prism-fg">
-                    {plan.price}
-                  </span>
-                  <span className="text-prism-sm text-prism-muted-fg">
-                    {plan.cadence}
-                  </span>
+                  <span className="font-display text-4xl text-prism-fg">{plan.price}</span>
+                  <span className="text-prism-sm text-prism-muted-fg">{plan.cadence}</span>
                 </p>
                 <CardDescription>{plan.description}</CardDescription>
               </CardHeader>
               <CardContent className="flex-1">
                 <ul className="flex flex-col gap-2">
                   {plan.features.map((feature) => (
-                    <li
-                      key={feature}
-                      className="flex gap-2 text-prism-sm text-prism-fg"
-                    >
-                      <Check
-                        aria-hidden="true"
-                        className="mt-0.5 size-4 shrink-0 text-prism-link"
-                      />
+                    <li key={feature} className="flex gap-2 text-prism-sm text-prism-fg">
+                      <Check aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-prism-link" />
                       {feature}
                     </li>
                   ))}
@@ -125,9 +100,7 @@ export default function PricingPage() {
                     {plan.cta.label}
                   </Link>
                 ) : (
-                  <p className="w-full text-center text-prism-sm text-prism-muted-fg">
-                    Not available yet
-                  </p>
+                  <p className="w-full text-center text-prism-sm text-prism-muted-fg">Not available yet</p>
                 )}
               </CardFooter>
             </Card>

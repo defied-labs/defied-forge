@@ -22,6 +22,8 @@ export function migrationInputHash(
   versions: Readonly<{ "drizzle-kit": string; "drizzle-orm": string }>,
 ): string {
   return createHash("sha256")
-    .update(`${dialect}\0${versions["drizzle-kit"]}\0${versions["drizzle-orm"]}\0${schemaSource.replaceAll("\r\n", "\n")}`)
+    .update(
+      `${dialect}\0${versions["drizzle-kit"]}\0${versions["drizzle-orm"]}\0${schemaSource.replaceAll("\r\n", "\n")}`,
+    )
     .digest("hex");
 }

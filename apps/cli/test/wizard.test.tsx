@@ -1,7 +1,7 @@
 import { DefiedProvider } from "@defied-forge/cli-ui";
+import type { PartialConfig, PartialRunOptions, ProjectConfig, Result } from "@defied-forge/stack-config";
 import { render } from "ink-testing-library";
 import { describe, expect, it, vi } from "vitest";
-import type { PartialConfig, PartialRunOptions, ProjectConfig, Result } from "@defied-forge/stack-config";
 import { type Answers, Wizard } from "../src/wizard/wizard.js";
 
 const ENTER = "\r";
@@ -90,7 +90,15 @@ describe("Wizard", () => {
   });
 
   it("validates the project name before moving on", async () => {
-    const wizard = mount({ layout: "single", backend: "next", database: "none", auth: "none", addons: [], lint: "biome", packageManager: "pnpm" });
+    const wizard = mount({
+      layout: "single",
+      backend: "next",
+      database: "none",
+      auth: "none",
+      addons: [],
+      lint: "biome",
+      packageManager: "pnpm",
+    });
     await wizard.waitFor("Project name");
     await wizard.press("Bad Name", ENTER);
     await wizard.waitFor("Use lowercase letters");
@@ -99,7 +107,15 @@ describe("Wizard", () => {
   });
 
   it('answering "n" at the recap cancels instead of creating', async () => {
-    const wizard = mount({ name: "shop", layout: "single", backend: "next", database: "none", auth: "none", addons: [], lint: "biome" });
+    const wizard = mount({
+      name: "shop",
+      layout: "single",
+      backend: "next",
+      database: "none",
+      auth: "none",
+      addons: [],
+      lint: "biome",
+    });
     await wizard.waitFor("1/1 · Package manager");
     await wizard.press(ENTER);
     await wizard.waitFor("Your project");
@@ -109,7 +125,15 @@ describe("Wizard", () => {
   });
 
   it("an empty project name falls back to my-app", async () => {
-    const wizard = mount({ layout: "single", backend: "next", database: "none", auth: "none", addons: [], lint: "biome", packageManager: "pnpm" });
+    const wizard = mount({
+      layout: "single",
+      backend: "next",
+      database: "none",
+      auth: "none",
+      addons: [],
+      lint: "biome",
+      packageManager: "pnpm",
+    });
     await wizard.waitFor("Project name");
     await wizard.press(ENTER);
     await wizard.waitFor("Your project");
@@ -117,7 +141,16 @@ describe("Wizard", () => {
   });
 
   it("asks git and install after the stack; Enter takes the defaults (git yes, install no)", async () => {
-    const stack: ProjectConfig = { name: "shop", layout: "single", backend: "next", database: "none", auth: "none", addons: [], lint: "none", packageManager: "pnpm" };
+    const stack: ProjectConfig = {
+      name: "shop",
+      layout: "single",
+      backend: "next",
+      database: "none",
+      auth: "none",
+      addons: [],
+      lint: "none",
+      packageManager: "pnpm",
+    };
     const wizard = mount(stack, {});
     await wizard.waitFor("1/2 · Git");
     expect(wizard.lastFrame()).toContain("Initialize a git repository?");
@@ -128,18 +161,33 @@ describe("Wizard", () => {
     expect(wizard.lastFrame()).toMatch(/Git\s+Yes/);
     expect(wizard.lastFrame()).toMatch(/Install\s+No/);
     await wizard.press("y");
-    expect(wizard.onDone).toHaveBeenCalledWith({ ok: true, value: { config: stack, run: { git: true, install: false } } });
+    expect(wizard.onDone).toHaveBeenCalledWith({
+      ok: true,
+      value: { config: stack, run: { git: true, install: false } },
+    });
   });
 
   it("asks only the run option no flag decided, and keeps the flag's value", async () => {
-    const stack: ProjectConfig = { name: "shop", layout: "single", backend: "next", database: "none", auth: "none", addons: [], lint: "biome", packageManager: "pnpm" };
+    const stack: ProjectConfig = {
+      name: "shop",
+      layout: "single",
+      backend: "next",
+      database: "none",
+      auth: "none",
+      addons: [],
+      lint: "biome",
+      packageManager: "pnpm",
+    };
     const wizard = mount(stack, { git: false });
     await wizard.waitFor("1/1 · Install");
     expect(wizard.lastFrame()).not.toContain("Git");
     await wizard.press("y");
     await wizard.waitFor("Your project");
     await wizard.press("y");
-    expect(wizard.onDone).toHaveBeenCalledWith({ ok: true, value: { config: stack, run: { git: false, install: true } } });
+    expect(wizard.onDone).toHaveBeenCalledWith({
+      ok: true,
+      value: { config: stack, run: { git: false, install: true } },
+    });
   });
 
   it("cancels on escape without producing a config", async () => {
@@ -151,7 +199,14 @@ describe("Wizard", () => {
     expect(wizard.onDone).not.toHaveBeenCalled();
   });
   describe("going back (←)", () => {
-    const open: PartialConfig = { name: "shop", layout: "single", backend: "next", addons: [], lint: "biome", packageManager: "pnpm" };
+    const open: PartialConfig = {
+      name: "shop",
+      layout: "single",
+      backend: "next",
+      addons: [],
+      lint: "biome",
+      packageManager: "pnpm",
+    };
 
     it("re-asks the previous step, forgets later answers and re-applies compatibility", async () => {
       const wizard = mount(open);
@@ -171,7 +226,10 @@ describe("Wizard", () => {
       await wizard.waitFor("Your project");
       await wizard.press("y");
       expect(wizard.onDone).toHaveBeenCalledWith(
-        expect.objectContaining({ ok: true, value: expect.objectContaining({ config: expect.objectContaining({ database: "none", auth: "none" }) }) }),
+        expect.objectContaining({
+          ok: true,
+          value: expect.objectContaining({ config: expect.objectContaining({ database: "none", auth: "none" }) }),
+        }),
       );
     });
 
@@ -198,7 +256,9 @@ describe("Wizard", () => {
       await wizard.press(ENTER);
       await wizard.waitFor("Your project");
       await wizard.press("y");
-      expect(wizard.onDone).toHaveBeenCalledWith(expect.objectContaining({ value: expect.objectContaining({ run: { git: false, install: false } }) }));
+      expect(wizard.onDone).toHaveBeenCalledWith(
+        expect.objectContaining({ value: expect.objectContaining({ run: { git: false, install: false } }) }),
+      );
     });
 
     it("does nothing on the first step, and offers no back hint there", async () => {

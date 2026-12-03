@@ -1,12 +1,12 @@
 import { readFile, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
-import { DefiedProvider, Summary, detectThemeName } from "@defied-forge/cli-ui";
+import { DefiedProvider, detectThemeName, Summary } from "@defied-forge/cli-ui";
 import { type ProjectConfig, summarize, summarizeRun, withRunDefaults } from "@defied-forge/stack-config";
 import { renderToString } from "ink";
 import type { ReactNode } from "react";
 import { CONFIG_FILE, MAX_FORGE_JSON_BYTES, parseForgeJson } from "../forge-json.js";
 import type { Io } from "./create.js";
-import { EXIT, ErrorList, materialize } from "./materialize.js";
+import { ErrorList, EXIT, materialize } from "./materialize.js";
 
 export type GenerateOptions = Readonly<{ config?: string; git?: boolean; install?: boolean; theme?: string }>;
 
@@ -53,12 +53,17 @@ async function loadConfig(path: string): Promise<{ ok: true; value: ProjectConfi
   try {
     const stats = await stat(path);
     if (!stats.isFile()) return { ok: false, errors: [`${CONFIG_FILE} path is not a file.`] };
-    if (stats.size > MAX_FORGE_JSON_BYTES) return { ok: false, errors: [`${CONFIG_FILE} is larger than ${MAX_FORGE_JSON_BYTES / 1024} KB; it is not a Forge config.`] };
+    if (stats.size > MAX_FORGE_JSON_BYTES)
+      return {
+        ok: false,
+        errors: [`${CONFIG_FILE} is larger than ${MAX_FORGE_JSON_BYTES / 1024} KB; it is not a Forge config.`],
+      };
     const parsed = parseForgeJson(await readFile(path, "utf8"));
     return parsed.ok ? parsed : { ok: false, errors: [...parsed.errors] };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") return { ok: false, errors: [`No ${CONFIG_FILE} found. Pass --config <path> or run \`forge create\` first.`] };
+    if (code === "ENOENT")
+      return { ok: false, errors: [`No ${CONFIG_FILE} found. Pass --config <path> or run \`forge create\` first.`] };
     return { ok: false, errors: [`Could not read ${CONFIG_FILE} (${code ?? "unknown error"}).`] };
   }
 }

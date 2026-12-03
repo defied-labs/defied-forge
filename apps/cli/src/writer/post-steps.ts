@@ -24,7 +24,12 @@ type RunOptions = Readonly<{
  * can't spawn in such as an over-long path, broken pipes) becomes a result the
  * caller turns into a message. Settles once.
  */
-function run(command: string, args: readonly string[], cwd: string, { inherit = false, viaShellOnWindows = false }: RunOptions = {}): Promise<Spawned> {
+function run(
+  command: string,
+  args: readonly string[],
+  cwd: string,
+  { inherit = false, viaShellOnWindows = false }: RunOptions = {},
+): Promise<Spawned> {
   return new Promise((resolve) => {
     let settled = false;
     let stdout = "";
@@ -77,12 +82,22 @@ async function isOnPath(command: string, cwd: string): Promise<boolean> {
 /** `<pm> install` in the new project, with its progress shown to the user. */
 export async function installDependencies(dir: string, packageManager: PackageManager): Promise<StepOutcome> {
   if (!(await isOnPath(packageManager, dir))) {
-    return { status: "failed", detail: `${packageManager} was not found. Install it, then run \`${packageManager} install\`.` };
+    return {
+      status: "failed",
+      detail: `${packageManager} was not found. Install it, then run \`${packageManager} install\`.`,
+    };
   }
   const result = await run(packageManager, ["install"], dir, { inherit: true, viaShellOnWindows: true });
   if (result.code === 0) return { status: "done", detail: `Installed dependencies with ${packageManager}.` };
-  if (result.missing) return { status: "failed", detail: `${packageManager} was not found. Install it, then run \`${packageManager} install\`.` };
-  return { status: "failed", detail: `\`${packageManager} install\` failed (exit ${result.code ?? "?"}). Fix the error above and run it again.` };
+  if (result.missing)
+    return {
+      status: "failed",
+      detail: `${packageManager} was not found. Install it, then run \`${packageManager} install\`.`,
+    };
+  return {
+    status: "failed",
+    detail: `\`${packageManager} install\` failed (exit ${result.code ?? "?"}). Fix the error above and run it again.`,
+  };
 }
 
 /**

@@ -8,13 +8,16 @@ import type { NextConfig } from "next";
 
 const appDir = dirname(fileURLToPath(import.meta.url));
 const workspaceRoot = resolve(appDir, "../..");
-const turbopackRoot = existsSync(join(workspaceRoot, "packages"))
-  ? workspaceRoot
-  : appDir;
+const turbopackRoot = existsSync(join(workspaceRoot, "packages")) ? workspaceRoot : appDir;
 
 const nextConfig: NextConfig = {
   // Workspace packages ship TypeScript source.
-  transpilePackages: ["@defied-forge/brand", "@defied-forge/generator", "@defied-forge/stack-config", "@defied-forge/templates"],
+  transpilePackages: [
+    "@defied-forge/brand",
+    "@defied-forge/generator",
+    "@defied-forge/stack-config",
+    "@defied-forge/templates",
+  ],
   typedRoutes: true,
   reactCompiler: true,
   turbopack: {

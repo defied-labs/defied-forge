@@ -1,7 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { ADDONS, BACKENDS, DEFAULTS, FORGE_JSON_VERSION, LINTERS, PACKAGE_MANAGERS, forgeJsonJsonSchema, forgeJsonSchema } from "../src";
+import {
+  ADDONS,
+  BACKENDS,
+  DEFAULTS,
+  FORGE_JSON_VERSION,
+  forgeJsonJsonSchema,
+  forgeJsonSchema,
+  LINTERS,
+  PACKAGE_MANAGERS,
+} from "../src";
 
-const valid = { version: 1, generator: "@defied/forge-cli@0.1.0", name: "shop", ...DEFAULTS, addons: [...DEFAULTS.addons] };
+const valid = {
+  version: 1,
+  generator: "@defied/forge-cli@0.1.0",
+  name: "shop",
+  ...DEFAULTS,
+  addons: [...DEFAULTS.addons],
+};
 
 describe("forge.json v1", () => {
   it("accepts what forge create writes, with or without the generator field", () => {
@@ -29,7 +44,19 @@ describe("forge.json v1", () => {
     };
     expect(schema.title).toBe("forge.json (version 1)");
     expect(schema.additionalProperties).toBe(false);
-    expect(schema.required).toEqual(expect.arrayContaining(["version", "name", "layout", "backend", "database", "auth", "addons", "lint", "packageManager"]));
+    expect(schema.required).toEqual(
+      expect.arrayContaining([
+        "version",
+        "name",
+        "layout",
+        "backend",
+        "database",
+        "auth",
+        "addons",
+        "lint",
+        "packageManager",
+      ]),
+    );
     expect(schema.required).not.toContain("generator");
     expect(schema.properties.version?.const).toBe(FORGE_JSON_VERSION);
     expect(schema.properties.backend?.enum).toEqual([...BACKENDS]);

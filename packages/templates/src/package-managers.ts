@@ -21,7 +21,8 @@ export type PackageManagerProfile = Readonly<{
   shellRun: (script: string, ...args: string[]) => string;
 }>;
 
-const ifLockfile = (lockfile: string, frozen: string, fresh: string) => `if [ -f ${lockfile} ]; then ${frozen}; else ${fresh}; fi`;
+const ifLockfile = (lockfile: string, frozen: string, fresh: string) =>
+  `if [ -f ${lockfile} ]; then ${frozen}; else ${fresh}; fi`;
 
 const SETUP_NODE = `- uses: actions/setup-node@v4
   with:
@@ -44,7 +45,11 @@ ${SETUP_NODE}`,
   npm: {
     lockfile: "package-lock.json",
     // npm 11 reads lockfiles written by npm 10 and 11 alike (Node 22's own npm 10 rejects npm 11's).
-    installCommand: ifLockfile("package-lock.json", `npx --yes npm@${NPM_VERSION} ci`, `npx --yes npm@${NPM_VERSION} install`),
+    installCommand: ifLockfile(
+      "package-lock.json",
+      `npx --yes npm@${NPM_VERSION} ci`,
+      `npx --yes npm@${NPM_VERSION} install`,
+    ),
     run: "npm run",
     dockerSetup: "",
     ciSetup: SETUP_NODE,

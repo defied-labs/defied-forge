@@ -94,7 +94,11 @@ export const COMPATIBILITY_RULES: readonly CompatibilityRule[] = [
 
 /** Rules a (possibly partial-with-defaults) config breaks. Kept separate so UIs can hide options instead of failing late. */
 export function compatibilityIssues(config: RuleInput): CompatibilityIssue[] {
-  return COMPATIBILITY_RULES.filter((rule) => rule.violatedBy(config)).map(({ field, involves, message }) => ({ field, involves, message }));
+  return COMPATIBILITY_RULES.filter((rule) => rule.violatedBy(config)).map(({ field, involves, message }) => ({
+    field,
+    involves,
+    message,
+  }));
 }
 
 export const DEFAULTS: Readonly<Omit<ProjectConfig, "name">> = Object.freeze({

@@ -24,11 +24,13 @@ const stripAnsi = (text: string) => text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b
  */
 function userEnv(): Record<string, string> {
   const injected = /^(VITEST.*|NODE_ENV|MODE|BASE_URL|DEV|PROD|SSR|TEST|CI|CONTINUOUS_INTEGRATION|GITHUB_ACTIONS)$/;
-  const entries = Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined && !injected.test(entry[0]));
+  const entries = Object.entries(process.env).filter(
+    (entry): entry is [string, string] => entry[1] !== undefined && !injected.test(entry[0]),
+  );
   return { ...Object.fromEntries(entries), FORCE_COLOR: "0" };
 }
 
-type Session ={ pty: IPty; output: () => string; exited: Promise<number>; cwd: string };
+type Session = { pty: IPty; output: () => string; exited: Promise<number>; cwd: string };
 
 let session: Session | undefined;
 
@@ -64,7 +66,12 @@ async function atFirstStep(): Promise<Session> {
 }
 
 async function expectCancelled(current: Session): Promise<void> {
-  const code = await Promise.race([current.exited, new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`No exit. Output:\n${current.output()}`)), 15_000))]);
+  const code = await Promise.race([
+    current.exited,
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error(`No exit. Output:\n${current.output()}`)), 15_000),
+    ),
+  ]);
   expect(code, current.output()).toBe(130);
   expect(current.output()).toContain("Nothing was written");
   expect(readdirSync(current.cwd)).toEqual([]);
@@ -112,7 +119,8 @@ describe("forge create in a real terminal", () => {
     current.pty.write(ENTER);
     // The next step renders (the screen changes) before Ctrl+C.
     const deadline = Date.now() + 10_000;
-    while (current.output().length === before && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+    while (current.output().length === before && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 50));
     current.pty.write(CTRL_C);
     await expectCancelled(current);
   }, 30_000);

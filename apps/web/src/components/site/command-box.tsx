@@ -14,12 +14,7 @@ export type CommandBoxProps = Readonly<{
 }>;
 
 /** `$ command` with a copy button. The command is selectable text, so copying works without JS too. */
-export function CommandBox({
-  command,
-  label = "Command",
-  wrap = false,
-  className = "",
-}: CommandBoxProps) {
+export function CommandBox({ command, label = "Command", wrap = false, className = "" }: CommandBoxProps) {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -52,15 +47,10 @@ export function CommandBox({
         // Focusable when it can scroll, so keyboard users can reach the end of long commands.
         tabIndex={wrap ? undefined : 0}
         className={`min-w-0 flex-1 font-prism-mono text-prism-sm text-prism-fg ${
-          wrap
-            ? "py-1.5 leading-prism-normal"
-            : "overflow-x-auto whitespace-nowrap scrollbar-thin"
+          wrap ? "py-1.5 leading-prism-normal" : "overflow-x-auto whitespace-nowrap scrollbar-thin"
         }`}
       >
-        <span
-          aria-hidden="true"
-          className="mr-2 select-none text-prism-muted-fg"
-        >
+        <span aria-hidden="true" className="mr-2 select-none text-prism-muted-fg">
           $
         </span>
         <span data-slot="command">
@@ -82,9 +72,7 @@ export function CommandBox({
         aria-label={copied ? "Copied" : `Copy: ${command}`}
         className="flex items-center"
       >
-        <ButtonIcon className="flex items-center">
-          {copied ? <Check /> : <Copy />}
-        </ButtonIcon>
+        <ButtonIcon className="flex items-center">{copied ? <Check /> : <Copy />}</ButtonIcon>
         {copied ? "Copied" : "Copy"}
       </Button>
       <span role="status" className="sr-only">

@@ -1,4 +1,11 @@
-import { COMPATIBILITY_RULES, DEFAULTS, FLAG_BY_FIELD, RUN_DEFAULTS, RUN_STEPS, STEPS } from "@defied-forge/stack-config";
+import {
+  COMPATIBILITY_RULES,
+  DEFAULTS,
+  FLAG_BY_FIELD,
+  RUN_DEFAULTS,
+  RUN_STEPS,
+  STEPS,
+} from "@defied-forge/stack-config";
 
 /**
  * Docs blocks generated from @defied-forge/stack-config, the schema the CLI runs on.
@@ -32,18 +39,22 @@ export function StackOptionsTable() {
                   <ul className="flex flex-col gap-1">
                     {step.choices.map((choice) => (
                       <li key={choice.value}>
-                        <code className={code}>{choice.value}</code> <span className="text-prism-muted-fg">{choice.hint}</span>
+                        <code className={code}>{choice.value}</code>{" "}
+                        <span className="text-prism-muted-fg">{choice.hint}</span>
                       </li>
                     ))}
                     {step.multiple ? (
                       <li>
-                        <code className={code}>none</code> <span className="text-prism-muted-fg">No addons. Otherwise comma-separate them.</span>
+                        <code className={code}>none</code>{" "}
+                        <span className="text-prism-muted-fg">No addons. Otherwise comma-separate them.</span>
                       </li>
                     ) : null}
                   </ul>
                 </td>
                 <td className="px-4 py-3">
-                  <code className={`${code} whitespace-nowrap`}>{Array.isArray(fallback) ? fallback.join(",") : fallback}</code>
+                  <code className={`${code} whitespace-nowrap`}>
+                    {Array.isArray(fallback) ? fallback.join(",") : fallback}
+                  </code>
                 </td>
               </tr>
             );
@@ -78,7 +89,9 @@ export function RunOptionsTable() {
                 <div className="mt-1 text-prism-xs text-prism-muted-fg">{step.description}</div>
               </td>
               <td className="px-4 py-3">
-                <code className={`${code} whitespace-nowrap`}>{RUN_DEFAULTS[step.option] ? step.flag : step.negatedFlag}</code>
+                <code className={`${code} whitespace-nowrap`}>
+                  {RUN_DEFAULTS[step.option] ? step.flag : step.negatedFlag}
+                </code>
               </td>
             </tr>
           ))}

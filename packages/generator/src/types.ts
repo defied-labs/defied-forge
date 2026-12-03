@@ -47,7 +47,10 @@ export type EnvVar = Readonly<{
  * A step printed after generation: a package.json script (rendered for the chosen package
  * manager), a shell command, or an instruction that isn't a command.
  */
-export type NextStep = Readonly<{ script: string; note?: string }> | Readonly<{ command: string; note?: string }> | Readonly<{ text: string }>;
+export type NextStep =
+  | Readonly<{ script: string; note?: string }>
+  | Readonly<{ command: string; note?: string }>
+  | Readonly<{ text: string }>;
 
 /**
  * What a config value requires, e.g. "database:postgres-drizzle" or "addon:docker".

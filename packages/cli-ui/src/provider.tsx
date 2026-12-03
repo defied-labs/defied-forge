@@ -1,6 +1,6 @@
 import type { ThemeName } from "@defied/prism-tokens";
 import { ThemeProvider } from "@inkjs/ui";
-import { type ReactNode, createContext, useContext, useMemo } from "react";
+import { createContext, type ReactNode, useContext, useMemo } from "react";
 import { type CliPalette, resolvePalette } from "./palette.js";
 import { createInkUiTheme } from "./theme.js";
 

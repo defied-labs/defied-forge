@@ -1,15 +1,15 @@
 import {
   ADDONS,
-  AUTHS,
   type Addon,
+  AUTHS,
   BACKENDS,
   type ConfigField,
+  compatibilityIssues,
   DATABASES,
   LAYOUTS,
   LINTERS,
   PACKAGE_MANAGERS,
   type ProjectConfig,
-  compatibilityIssues,
 } from "./schema";
 
 export type Choice = Readonly<{ value: string; label: string; hint: string }>;
@@ -63,13 +63,55 @@ function choices<T extends string>(values: readonly T[], labels: Labels<T>): Cho
 }
 
 export const STEPS: readonly StepDefinition[] = [
-  { field: "layout", title: "Layout", description: "How the repository is organised", multiple: false, choices: choices(LAYOUTS, layoutLabels) },
-  { field: "backend", title: "Backend", description: "Where your API runs", multiple: false, choices: choices(BACKENDS, backendLabels) },
-  { field: "database", title: "Database", description: "Where your data lives", multiple: false, choices: choices(DATABASES, databaseLabels) },
-  { field: "auth", title: "Authentication", description: "How users sign in", multiple: false, choices: choices(AUTHS, authLabels) },
-  { field: "addons", title: "Addons", description: "Extras wired into the project", multiple: true, choices: choices(ADDONS, addonLabels) },
-  { field: "lint", title: "Linter", description: "Lint and format checks", multiple: false, choices: choices(LINTERS, lintLabels) },
-  { field: "packageManager", title: "Package manager", description: "Used to install and run the project", multiple: false, choices: choices(PACKAGE_MANAGERS, packageManagerLabels) },
+  {
+    field: "layout",
+    title: "Layout",
+    description: "How the repository is organised",
+    multiple: false,
+    choices: choices(LAYOUTS, layoutLabels),
+  },
+  {
+    field: "backend",
+    title: "Backend",
+    description: "Where your API runs",
+    multiple: false,
+    choices: choices(BACKENDS, backendLabels),
+  },
+  {
+    field: "database",
+    title: "Database",
+    description: "Where your data lives",
+    multiple: false,
+    choices: choices(DATABASES, databaseLabels),
+  },
+  {
+    field: "auth",
+    title: "Authentication",
+    description: "How users sign in",
+    multiple: false,
+    choices: choices(AUTHS, authLabels),
+  },
+  {
+    field: "addons",
+    title: "Addons",
+    description: "Extras wired into the project",
+    multiple: true,
+    choices: choices(ADDONS, addonLabels),
+  },
+  {
+    field: "lint",
+    title: "Linter",
+    description: "Lint and format checks",
+    multiple: false,
+    choices: choices(LINTERS, lintLabels),
+  },
+  {
+    field: "packageManager",
+    title: "Package manager",
+    description: "Used to install and run the project",
+    multiple: false,
+    choices: choices(PACKAGE_MANAGERS, packageManagerLabels),
+  },
 ];
 
 export type PartialConfig = Readonly<Partial<ProjectConfig>>;

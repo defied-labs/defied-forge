@@ -27,13 +27,27 @@ function generate(dialect: MigrationDialect): string {
   const schema = readFileSync(join(templates, schemaTemplate, "src/db/auth-schema.ts"), "utf8");
   const dir = mkdtempSync(join(tmpdir(), `forge-migrations-${dialect}-`));
   try {
-    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "forge-migrations", private: true, type: "module" }));
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify({ name: "forge-migrations", private: true, type: "module" }),
+    );
     writeFileSync(join(dir, "schema.ts"), schema);
     writeFileSync(
       join(dir, "drizzle.config.ts"),
       `import { defineConfig } from "drizzle-kit";\nexport default defineConfig({ dialect: "${drizzle}", schema: "./schema.ts", out: "./drizzle" });\n`,
     );
-    run("npm", ["install", "--no-audit", "--no-fund", "--silent", `drizzle-orm@${VERSIONS["drizzle-orm"]}`, `drizzle-kit@${VERSIONS["drizzle-kit"]}`], dir);
+    run(
+      "npm",
+      [
+        "install",
+        "--no-audit",
+        "--no-fund",
+        "--silent",
+        `drizzle-orm@${VERSIONS["drizzle-orm"]}`,
+        `drizzle-kit@${VERSIONS["drizzle-kit"]}`,
+      ],
+      dir,
+    );
     run("npx", ["drizzle-kit", "generate", "--name", "init"], dir);
     const target = join(templates, `migrations-${dialect}`, "drizzle");
     rmSync(target, { recursive: true, force: true });
@@ -44,6 +58,10 @@ function generate(dialect: MigrationDialect): string {
   }
 }
 
-const lock = Object.fromEntries((Object.keys(MIGRATION_DIALECTS) as MigrationDialect[]).map((dialect) => [dialect, generate(dialect)]));
+const lock = Object.fromEntries(
+  (Object.keys(MIGRATION_DIALECTS) as MigrationDialect[]).map((dialect) => [dialect, generate(dialect)]),
+);
 writeFileSync(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
-console.log(`Generated migrations with drizzle-kit@${VERSIONS["drizzle-kit"]}: ${Object.keys(lock).join(", ")}. Now run embed.`);
+console.log(
+  `Generated migrations with drizzle-kit@${VERSIONS["drizzle-kit"]}: ${Object.keys(lock).join(", ")}. Now run embed.`,
+);

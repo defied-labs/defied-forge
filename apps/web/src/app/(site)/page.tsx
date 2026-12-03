@@ -17,14 +17,7 @@ import { CommandBox } from "@/components/site/command-box";
 import { HeroVisual } from "@/components/site/hero-visual";
 import { Container, Section } from "@/components/site/layout";
 import { Accent, Display, Lead } from "@/components/site/typography";
-import {
-  Badge,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui";
+import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui";
 
 const PLUMBING = [
   {
@@ -93,14 +86,11 @@ export default function Home() {
               Early access
             </Badge>
             <Display as="h1">
-              Pick your stack once, <br /> <Accent italic>trust</Accent> it
-              forever
+              Pick your stack once, <br /> <Accent italic>trust</Accent> it forever
             </Display>
             <Lead className="max-w-xl">
-              Pick a production stack once, from the terminal or the browser.
-              Defied Forge checks every combination with a single schema and
-              generates the project, proven by building every combination in
-              CI.
+              Pick a production stack once, from the terminal or the browser. Defied Forge checks every combination with
+              a single schema and generates the project, proven by building every combination in CI.
             </Lead>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
               <CommandBox
@@ -129,8 +119,7 @@ export default function Home() {
         eyebrow="The problem"
         title={
           <>
-            Six things every project needs, <Accent italic>none</Accent> of them
-            your product
+            Six things every project needs, <Accent italic>none</Accent> of them your product
           </>
         }
         description="Teams lose their first weeks wiring the same infrastructure. It is never the part customers pay for."
@@ -165,14 +154,8 @@ export default function Home() {
               <Card variant="raised" className="h-full pb-6">
                 <CardHeader>
                   <div className="flex items-center justify-between">
-                    <span className="font-prism-mono text-prism-sm text-prism-muted-fg">
-                      0{index + 1}
-                    </span>
-                    <Badge
-                      status={state === "Available" ? "success" : "warning"}
-                    >
-                      {state}
-                    </Badge>
+                    <span className="font-prism-mono text-prism-sm text-prism-muted-fg">0{index + 1}</span>
+                    <Badge status={state === "Available" ? "success" : "warning"}>{state}</Badge>
                   </div>
                   <Icon aria-hidden="true" className="size-5 text-prism-link" />
                   <CardTitle>{title}</CardTitle>
@@ -196,10 +179,7 @@ export default function Home() {
       >
         <dl className="grid gap-x-8 gap-y-6 sm:grid-cols-2 lg:grid-cols-3">
           {STEPS.map((step) => (
-            <div
-              key={step.field}
-              className="flex flex-col gap-2 border-t border-prism-border pt-4"
-            >
+            <div key={step.field} className="flex flex-col gap-2 border-t border-prism-border pt-4">
               <dt className="font-prism-medium text-prism-fg">{step.title}</dt>
               <dd className="text-prism-sm text-prism-muted-fg">
                 {step.choices.map((choice) => choice.label).join(" · ")}
@@ -219,8 +199,7 @@ export default function Home() {
               Configure it in the <Accent italic>browser</Accent>
             </Display>
             <p className="text-prism-muted-fg">
-              Same rules as the CLI, down to the last flag. Copy one command for
-              it.
+              Same rules as the CLI, down to the last flag. Copy one command for it.
             </p>
           </CardContent>
           <Link

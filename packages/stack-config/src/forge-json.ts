@@ -10,7 +10,10 @@ export const FORGE_JSON_VERSION = 1;
 export const forgeJsonSchema = z
   .object({
     version: z.literal(FORGE_JSON_VERSION).describe("File format version."),
-    generator: z.string().describe('CLI package and version that wrote the file, e.g. "@defied/forge-cli@0.1.0".').optional(),
+    generator: z
+      .string()
+      .describe('CLI package and version that wrote the file, e.g. "@defied/forge-cli@0.1.0".')
+      .optional(),
     ...projectConfigShape,
   })
   .strict()

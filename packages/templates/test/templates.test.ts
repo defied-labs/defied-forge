@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 import { requiredSelections } from "@defied-forge/generator";
 import {
   ADDONS,
-  AUTHS,
   type Addon,
+  AUTHS,
   BACKENDS,
   DATABASES,
   DEFAULTS,
@@ -16,8 +16,8 @@ import {
   projectConfigSchema,
 } from "@defied-forge/stack-config";
 import { describe, expect, it } from "vitest";
+import { generateProject, MODULES, PNPM_VERSION, VERSIONS } from "../src";
 import { collectTemplateFiles, renderFilesModule } from "../src/embed";
-import { MODULES, PNPM_VERSION, VERSIONS, generateProject } from "../src";
 import { TEMPLATE_FILES } from "../src/generated/files";
 import { MIGRATION_DIALECTS, type MigrationDialect, migrationInputHash } from "../src/migrations";
 import MIGRATIONS_LOCK from "../src/migrations.lock.json";
@@ -30,7 +30,10 @@ const MINIMAL: ProjectConfig = { ...DEFAULT_STACK, database: "none", auth: "none
 describe("embedded templates", () => {
   it("src/generated/files.ts matches templates/** (run `pnpm --filter @defied-forge/templates embed`)", () => {
     const root = fileURLToPath(new URL("../templates", import.meta.url));
-    const committed = readFileSync(fileURLToPath(new URL("../src/generated/files.ts", import.meta.url)), "utf8").replace(/\r\n/g, "\n");
+    const committed = readFileSync(
+      fileURLToPath(new URL("../src/generated/files.ts", import.meta.url)),
+      "utf8",
+    ).replace(/\r\n/g, "\n");
     expect(committed).toBe(renderFilesModule(collectTemplateFiles(root)));
   });
 });
@@ -39,7 +42,18 @@ describe("golden: the default stack", () => {
   const { tree, modules, pending, env, nextSteps } = generateProject(DEFAULT_STACK);
 
   it("selects every default module, with nothing pending", () => {
-    expect(modules).toEqual(["base", "backend/next", "pm/pnpm", "db/postgres-drizzle", "auth/better-auth", "auth/better-auth-schema-pg", "lint/biome", "addon/docker", "addon/github-actions", "addon/vitest"]);
+    expect(modules).toEqual([
+      "base",
+      "backend/next",
+      "pm/pnpm",
+      "db/postgres-drizzle",
+      "auth/better-auth",
+      "auth/better-auth-schema-pg",
+      "lint/biome",
+      "addon/docker",
+      "addon/github-actions",
+      "addon/vitest",
+    ]);
     expect(pending).toEqual([]);
   });
 
@@ -53,7 +67,15 @@ describe("golden: the default stack", () => {
   });
 
   it("key files", () => {
-    for (const path of ["package.json", "src/app/page.tsx", "next.config.ts", "src/db/schema.ts", "compose.yaml", ".github/workflows/ci.yml", ".env.example"]) {
+    for (const path of [
+      "package.json",
+      "src/app/page.tsx",
+      "next.config.ts",
+      "src/db/schema.ts",
+      "compose.yaml",
+      ".github/workflows/ci.yml",
+      ".env.example",
+    ]) {
       expect(tree.get(path), path).toMatchSnapshot(path);
     }
     expect(tree.get("biome.json")).toContain(`schemas/${VERSIONS["@biomejs/biome"]}/schema.json`);
@@ -159,7 +181,6 @@ const IMPLEMENTED_ALWAYS = [
   "addon:vitest",
 ];
 
-
 describe("every combination", () => {
   const configs = allConfigs();
 
@@ -203,14 +224,17 @@ describe("every combination", () => {
         for (const specifier of importSpecifiers(content)) {
           if (specifier.startsWith("node:")) continue;
           if (specifier.startsWith(".") || specifier.startsWith("@/")) {
-            expect(resolvesInTree(tree, path, specifier, workspace), `${label}\n${path} imports ${specifier}`).toBe(true);
+            expect(resolvesInTree(tree, path, specifier, workspace), `${label}\n${path} imports ${specifier}`).toBe(
+              true,
+            );
           } else {
             expect(packages, `${label}\n${path} imports ${specifier}`).toContain(packageName(specifier));
           }
         }
       }
       for (const step of nextSteps) {
-        if ("script" in step) expect(Object.keys(manifest.scripts ?? {}), `${label}: next step ${step.script}`).toContain(step.script);
+        if ("script" in step)
+          expect(Object.keys(manifest.scripts ?? {}), `${label}: next step ${step.script}`).toContain(step.script);
       }
     }
     expect(seen.size).toBeGreaterThan(10);
@@ -221,7 +245,8 @@ describe("every combination", () => {
     for (const module of MODULES) {
       for (const config of configs) {
         if (!module.when(config)) continue;
-        for (const selection of module.implements(config)) expect(valid, `${module.id}: ${selection}`).toContain(selection);
+        for (const selection of module.implements(config))
+          expect(valid, `${module.id}: ${selection}`).toContain(selection);
       }
     }
   });
@@ -229,7 +254,9 @@ describe("every combination", () => {
 
 /** `import ... from "x"` (also multi-line and `import type`), `export ... from "x"`, and bare `import "x"`. */
 function importSpecifiers(content: string): string[] {
-  const fromClauses = [...content.matchAll(/\b(?:import|export)\b[^;]*?\bfrom\s*["']([^"']+)["']/g)].map((match) => match[1] ?? "");
+  const fromClauses = [...content.matchAll(/\b(?:import|export)\b[^;]*?\bfrom\s*["']([^"']+)["']/g)].map(
+    (match) => match[1] ?? "",
+  );
   const sideEffects = [...content.matchAll(/^\s*import\s*["']([^"']+)["']/gm)].map((match) => match[1] ?? "");
   return [...fromClauses, ...sideEffects];
 }
@@ -246,11 +273,20 @@ function manifestAt(tree: ReadonlyMap<string, string>, workspace: string): Manif
 }
 
 /** Resolves like TypeScript's bundler resolution with the workspace's `@/* -> src/*` path: exact, extensions, or index. */
-function resolvesInTree(tree: ReadonlyMap<string, string>, from: string, specifier: string, workspace: string): boolean {
-  const base = specifier.startsWith("@/") ? `${workspace}src/${specifier.slice(2)}` : joinPosix(from.slice(0, from.lastIndexOf("/") + 1), specifier);
+function resolvesInTree(
+  tree: ReadonlyMap<string, string>,
+  from: string,
+  specifier: string,
+  workspace: string,
+): boolean {
+  const base = specifier.startsWith("@/")
+    ? `${workspace}src/${specifier.slice(2)}`
+    : joinPosix(from.slice(0, from.lastIndexOf("/") + 1), specifier);
   // NodeNext ESM (apps/api) imports "./x.js" for the source file "./x.ts".
   const candidates = base.endsWith(".js") ? [base, `${base.slice(0, -3)}.ts`, `${base.slice(0, -3)}.tsx`] : [base];
-  return candidates.some((candidate) => ["", ".ts", ".tsx", "/index.ts", "/index.tsx"].some((suffix) => tree.has(`${candidate}${suffix}`)));
+  return candidates.some((candidate) =>
+    ["", ".ts", ".tsx", "/index.ts", "/index.tsx"].some((suffix) => tree.has(`${candidate}${suffix}`)),
+  );
 }
 
 function joinPosix(directory: string, relativePath: string): string {
@@ -263,7 +299,9 @@ function joinPosix(directory: string, relativePath: string): string {
 }
 
 function allConfigs(): ProjectConfig[] {
-  const addonSets: Addon[][] = Array.from({ length: 2 ** ADDONS.length }, (_, mask) => ADDONS.filter((_a, bit) => (mask >> bit) & 1));
+  const addonSets: Addon[][] = Array.from({ length: 2 ** ADDONS.length }, (_, mask) =>
+    ADDONS.filter((_a, bit) => (mask >> bit) & 1),
+  );
   const configs: ProjectConfig[] = [];
   for (const layout of LAYOUTS)
     for (const backend of BACKENDS)
@@ -282,7 +320,9 @@ describe("production: migrations on deploy, rate limits in the database", () => 
   it("the shipped migrations match the auth schemas (run `pnpm --filter @defied-forge/templates sync:migrations`)", () => {
     for (const dialect of Object.keys(MIGRATION_DIALECTS) as MigrationDialect[]) {
       const files = TEMPLATE_FILES[MIGRATION_DIALECTS[dialect].schemaTemplate] as Record<string, string>;
-      expect(migrationInputHash(dialect, files["src/db/auth-schema.ts"] ?? "", VERSIONS), dialect).toBe(MIGRATIONS_LOCK[dialect]);
+      expect(migrationInputHash(dialect, files["src/db/auth-schema.ts"] ?? "", VERSIONS), dialect).toBe(
+        MIGRATIONS_LOCK[dialect],
+      );
     }
   });
 
@@ -306,20 +346,30 @@ describe("production: migrations on deploy, rate limits in the database", () => 
       const compose = tree.get("compose.yaml") ?? "";
       expect(compose, database).toMatch(/db:migrate/);
       expect(compose, database).not.toContain("db:push");
-      expect(nextSteps.map((step) => ("script" in step ? step.script : "")), database).toContain("db:migrate");
-      expect(nextSteps.map((step) => ("script" in step ? step.script : "")), database).not.toContain("db:push");
+      expect(
+        nextSteps.map((step) => ("script" in step ? step.script : "")),
+        database,
+      ).toContain("db:migrate");
+      expect(
+        nextSteps.map((step) => ("script" in step ? step.script : "")),
+        database,
+      ).not.toContain("db:push");
     }
   });
 
   it("drizzle-kit's generated meta is left alone by Biome and Prettier", () => {
     expect(generateProject(DEFAULT_STACK).tree.get("biome.json")).toContain('"!**/drizzle/meta"');
-    expect(generateProject({ ...DEFAULT_STACK, lint: "eslint" }).tree.get(".prettierignore")).toContain("**/drizzle/meta");
+    expect(generateProject({ ...DEFAULT_STACK, lint: "eslint" }).tree.get(".prettierignore")).toContain(
+      "**/drizzle/meta",
+    );
   });
 
   it("Better Auth keeps its rate-limit counters in the database, with the table in both schemas", () => {
     expect(generateProject(DEFAULT_STACK).tree.get("src/lib/auth.ts")).toContain('rateLimit: { storage: "database" }');
     expect(generateProject(DEFAULT_STACK).tree.get("src/db/auth-schema.ts")).toContain('pgTable("rate_limit"');
-    expect(generateProject({ ...DEFAULT_STACK, database: "sqlite-drizzle" }).tree.get("src/db/auth-schema.ts")).toContain('sqliteTable("rate_limit"');
+    expect(
+      generateProject({ ...DEFAULT_STACK, database: "sqlite-drizzle" }).tree.get("src/db/auth-schema.ts"),
+    ).toContain('sqliteTable("rate_limit"');
   });
 });
 
@@ -361,7 +411,9 @@ describe("OAuth: GitHub and Google wired into Better Auth, off without credentia
   });
 
   it("no OAuth variables without Better Auth", () => {
-    expect(generateProject({ ...DEFAULT_STACK, auth: "none" }).tree.get(".env.example") ?? "").not.toContain("GITHUB_CLIENT_ID");
+    expect(generateProject({ ...DEFAULT_STACK, auth: "none" }).tree.get(".env.example") ?? "").not.toContain(
+      "GITHUB_CLIENT_ID",
+    );
   });
 });
 
@@ -370,7 +422,13 @@ describe("Turborepo: web, API and the shared database", () => {
 
   it("puts the database in packages/db (@repo/db), imported by both apps", () => {
     const { tree, envDir } = generateProject(turbo);
-    for (const path of ["packages/db/src/index.ts", "packages/db/src/schema.ts", "packages/db/src/auth-schema.ts", "packages/db/drizzle.config.ts", "packages/db/tsup.config.ts"]) {
+    for (const path of [
+      "packages/db/src/index.ts",
+      "packages/db/src/schema.ts",
+      "packages/db/src/auth-schema.ts",
+      "packages/db/drizzle.config.ts",
+      "packages/db/tsup.config.ts",
+    ]) {
       expect(tree.has(path), path).toBe(true);
     }
     expect([...tree.keys()].some((path) => path.startsWith("apps/web/src/db/"))).toBe(false);

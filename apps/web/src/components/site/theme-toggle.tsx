@@ -15,7 +15,13 @@ export function ThemeToggle() {
   const label = mounted ? (isDark ? "Switch to light theme" : "Switch to dark theme") : "Toggle theme";
 
   return (
-    <IconButton variant="ghost" size="sm" aria-label={label} onClick={() => setTheme(isDark ? "light" : "dark")} disabled={!mounted}>
+    <IconButton
+      variant="ghost"
+      size="sm"
+      aria-label={label}
+      onClick={() => setTheme(isDark ? "light" : "dark")}
+      disabled={!mounted}
+    >
       {mounted && !isDark ? <Moon /> : <Sun />}
     </IconButton>
   );

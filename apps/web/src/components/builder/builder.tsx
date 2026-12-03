@@ -3,19 +3,19 @@
 import {
   ADDONS,
   type Addon,
+  availableChoices,
+  buildCreateCommand,
   COMPATIBILITY_RULES,
   DEFAULTS,
   labelFor,
   type ProjectConfig,
+  projectNameSchema,
   RUN_DEFAULTS,
   RUN_STEPS,
   type RunOptions,
+  reconcileConfig,
   STEPS,
   type StepDefinition,
-  availableChoices,
-  buildCreateCommand,
-  projectNameSchema,
-  reconcileConfig,
   summarize,
   summarizeRun,
 } from "@defied-forge/stack-config";
@@ -50,9 +50,7 @@ export function Builder() {
   const [nameInput, setNameInput] = useState(INITIAL_CONFIG.name);
 
   const nameResult = projectNameSchema.safeParse(nameInput);
-  const nameError = nameResult.success
-    ? null
-    : (nameResult.error.issues[0]?.message ?? "Invalid name.");
+  const nameError = nameResult.success ? null : (nameResult.error.issues[0]?.message ?? "Invalid name.");
 
   const [notice, setNotice] = useState("");
 
@@ -67,14 +65,10 @@ export function Builder() {
   const onName = (value: string) => {
     setNameInput(value);
     const parsed = projectNameSchema.safeParse(value);
-    if (parsed.success)
-      setConfig((previous) => ({ ...previous, name: parsed.data }));
+    if (parsed.success) setConfig((previous) => ({ ...previous, name: parsed.data }));
   };
 
-  const command = useMemo(
-    () => (nameError ? null : buildCreateCommand(config, run)),
-    [config, run, nameError],
-  );
+  const command = useMemo(() => (nameError ? null : buildCreateCommand(config, run)), [config, run, nameError]);
 
   return (
     // minmax(0, …): grid items default to min-width:auto, which let a long command widen the page on mobile.
@@ -95,9 +89,7 @@ export function Builder() {
           {nameError ? (
             <FieldError>{nameError}</FieldError>
           ) : (
-            <FieldDescription>
-              Also the folder name. Lowercase, digits, . _ -
-            </FieldDescription>
+            <FieldDescription>Also the folder name. Lowercase, digits, . _ -</FieldDescription>
           )}
         </Field>
 
@@ -110,44 +102,29 @@ export function Builder() {
               onChange={(addons) => update("addons", addons)}
             />
           ) : (
-            <ChoiceStep
-              key={step.field}
-              step={step}
-              config={config}
-              onChange={(value) => update(step.field, value)}
-            />
+            <ChoiceStep key={step.field} step={step} config={config} onChange={(value) => update(step.field, value)} />
           ),
         )}
 
         <RunStep value={run} onChange={setRun} />
       </form>
 
-      <aside
-        className="min-w-0 lg:sticky lg:top-24 lg:self-start"
-        aria-label="Result"
-      >
+      <aside className="min-w-0 lg:sticky lg:top-24 lg:self-start" aria-label="Result">
         <Card variant="outlined">
           <CardHeader>
             <CardTitle level={2}>Your command</CardTitle>
             <CardDescription>
-              Runs without prompts and generates the whole project, with
-              forge.json recording the stack.
+              Runs without prompts and generates the whole project, with forge.json recording the stack.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-5">
             {command ? (
               <CommandBox command={command} label="Generated command" wrap />
             ) : (
-              <p className="text-prism-sm text-prism-danger-fg">
-                Fix the project name to get a command.
-              </p>
+              <p className="text-prism-sm text-prism-danger-fg">Fix the project name to get a command.</p>
             )}
             {/* Always rendered so screen readers announce changes (live regions inserted pre-filled often stay silent). */}
-            <p
-              role="status"
-              aria-live="polite"
-              className="text-prism-sm text-prism-warning-fg empty:hidden"
-            >
+            <p role="status" aria-live="polite" className="text-prism-sm text-prism-warning-fg empty:hidden">
               {notice}
             </p>
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-prism-sm">
@@ -181,21 +158,14 @@ function ChoiceStep({
   onChange: (value: string) => void;
 }>) {
   const labelId = useId();
-  const earlier = Object.fromEntries(
-    STEPS.slice(0, STEPS.indexOf(step)).map((s) => [s.field, config[s.field]]),
-  );
-  const allowed = new Set(
-    availableChoices(step, earlier).map((choice) => choice.value),
-  );
+  const earlier = Object.fromEntries(STEPS.slice(0, STEPS.indexOf(step)).map((s) => [s.field, config[s.field]]));
+  const allowed = new Set(availableChoices(step, earlier).map((choice) => choice.value));
   const hidden = step.choices.filter((choice) => !allowed.has(choice.value));
 
   return (
     <fieldset className="flex flex-col gap-3">
       <legend id={labelId} className="mb-1 font-prism-medium text-prism-fg">
-        {step.title}{" "}
-        <span className="font-normal text-prism-muted-fg">
-          · {step.description}
-        </span>
+        {step.title} <span className="font-normal text-prism-muted-fg">· {step.description}</span>
       </legend>
       <RadioGroup
         aria-labelledby={labelId}
@@ -213,17 +183,14 @@ function ChoiceStep({
             >
               <span className="flex flex-col">
                 <span className="text-prism-fg">{choice.label}</span>
-                <span className="text-prism-sm text-prism-muted-fg">
-                  {choice.hint}
-                </span>
+                <span className="text-prism-sm text-prism-muted-fg">{choice.hint}</span>
               </span>
             </Radio>
           ))}
       </RadioGroup>
       {hidden.length > 0 ? (
         <p className="text-prism-xs text-prism-muted-fg">
-          Not available with your earlier choices:{" "}
-          {hidden.map((choice) => choice.label).join(", ")}.
+          Not available with your earlier choices: {hidden.map((choice) => choice.label).join(", ")}.
         </p>
       ) : null}
     </fieldset>
@@ -250,24 +217,19 @@ function AddonsStep({
   return (
     <fieldset className="flex flex-col gap-3">
       <legend className="mb-1 font-prism-medium text-prism-fg">
-        {step.title}{" "}
-        <span className="font-normal text-prism-muted-fg">· pick any</span>
+        {step.title} <span className="font-normal text-prism-muted-fg">· pick any</span>
       </legend>
       <div className="grid gap-2 sm:grid-cols-3">
         {step.choices.map((choice) => (
           <Checkbox
             key={choice.value}
             checked={value.includes(choice.value as Addon)}
-            onCheckedChange={(checked) =>
-              toggle(choice.value as Addon, checked)
-            }
+            onCheckedChange={(checked) => toggle(choice.value as Addon, checked)}
             labelClassName="items-start rounded-prism-lg border border-prism-border p-3 transition-colors hover:border-prism-border-strong has-[:checked]:border-prism-primary has-[:checked]:bg-prism-bg-subtle"
           >
             <span className="flex flex-col">
               <span className="text-prism-fg">{choice.label}</span>
-              <span className="text-prism-sm text-prism-muted-fg">
-                {choice.hint}
-              </span>
+              <span className="text-prism-sm text-prism-muted-fg">{choice.hint}</span>
             </span>
           </Checkbox>
         ))}
@@ -277,33 +239,23 @@ function AddonsStep({
 }
 
 /** Git and install: run options, not stack options. Only non-default choices add a flag. */
-function RunStep({
-  value,
-  onChange,
-}: Readonly<{ value: RunOptions; onChange: (run: RunOptions) => void }>) {
+function RunStep({ value, onChange }: Readonly<{ value: RunOptions; onChange: (run: RunOptions) => void }>) {
   return (
     <fieldset className="flex flex-col gap-3">
       <legend className="mb-1 font-prism-medium text-prism-fg">
-        After creating{" "}
-        <span className="font-normal text-prism-muted-fg">
-          · not saved in forge.json
-        </span>
+        After creating <span className="font-normal text-prism-muted-fg">· not saved in forge.json</span>
       </legend>
       <div className="grid gap-2 sm:grid-cols-2">
         {RUN_STEPS.map((step) => (
           <Checkbox
             key={step.option}
             checked={value[step.option]}
-            onCheckedChange={(checked) =>
-              onChange({ ...value, [step.option]: checked })
-            }
+            onCheckedChange={(checked) => onChange({ ...value, [step.option]: checked })}
             labelClassName="items-start rounded-prism-lg border border-prism-border p-3 transition-colors hover:border-prism-border-strong has-[:checked]:border-prism-primary has-[:checked]:bg-prism-bg-subtle"
           >
             <span className="flex flex-col">
               <span className="text-prism-fg">{step.label}</span>
-              <span className="text-prism-sm text-prism-muted-fg">
-                {step.description}
-              </span>
+              <span className="text-prism-sm text-prism-muted-fg">{step.description}</span>
             </span>
           </Checkbox>
         ))}
@@ -316,17 +268,11 @@ function RunStep({
  * "Backend switched to Next.js route handlers: NestJS runs as a separate app…"
  * for every field reconcileConfig changed besides the one the user picked.
  */
-export function describeAdjustments(
-  requested: ProjectConfig,
-  next: ProjectConfig,
-): string {
-  return STEPS.filter(
-    (step) => !step.multiple && requested[step.field] !== next[step.field],
-  )
+export function describeAdjustments(requested: ProjectConfig, next: ProjectConfig): string {
+  return STEPS.filter((step) => !step.multiple && requested[step.field] !== next[step.field])
     .map((step) => {
       const reason = COMPATIBILITY_RULES.find(
-        (rule) =>
-          rule.involves.includes(step.field) && rule.violatedBy(requested),
+        (rule) => rule.involves.includes(step.field) && rule.violatedBy(requested),
       );
       const label = labelFor(step.field, next[step.field] as string);
       return `${step.title} switched to ${label}${reason ? `: ${reason.message}` : "."}`;

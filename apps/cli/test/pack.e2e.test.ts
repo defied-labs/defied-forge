@@ -12,18 +12,29 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
  */
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
-const MANIFEST = JSON.parse(readFileSync(join(ROOT, "apps/cli/package.json"), "utf8")) as { name: string; version: string };
+const MANIFEST = JSON.parse(readFileSync(join(ROOT, "apps/cli/package.json"), "utf8")) as {
+  name: string;
+  version: string;
+};
 const windows = process.platform === "win32";
 let tarball = "";
 let consumer = "";
 
 beforeAll(() => {
-  const packed = spawnSync(process.execPath, [join(ROOT, "scripts/publish-cli.mjs"), "--pack"], { cwd: ROOT, encoding: "utf8" });
+  const packed = spawnSync(process.execPath, [join(ROOT, "scripts/publish-cli.mjs"), "--pack"], {
+    cwd: ROOT,
+    encoding: "utf8",
+  });
   if (packed.status !== 0) throw new Error(`pack failed:\n${packed.stdout}\n${packed.stderr}`);
   tarball = packed.stdout.trim().split(/\r?\n/).at(-1) ?? "";
   consumer = mkdtempSync(join(tmpdir(), "forge-consumer-"));
   writeFileSync(join(consumer, "package.json"), JSON.stringify({ name: "consumer", private: true }));
-  const installed = spawnSync("npm", ["install", tarball, "--no-audit", "--no-fund"], { cwd: consumer, encoding: "utf8", shell: windows, timeout: 5 * 60_000 });
+  const installed = spawnSync("npm", ["install", tarball, "--no-audit", "--no-fund"], {
+    cwd: consumer,
+    encoding: "utf8",
+    shell: windows,
+    timeout: 5 * 60_000,
+  });
   if (installed.status !== 0) throw new Error(`npm install of the tarball failed:\n${installed.stderr}`);
 }, 8 * 60_000);
 
@@ -47,7 +58,9 @@ describe("the published package", () => {
       .filter(Boolean)
       .sort();
     expect(listed).toEqual(["package/LICENSE", "package/README.md", "package/dist/index.js", "package/package.json"]);
-    const manifest = JSON.parse(readFileSync(join(consumer, "node_modules/@defied/forge-cli/package.json"), "utf8")) as Record<string, unknown>;
+    const manifest = JSON.parse(
+      readFileSync(join(consumer, "node_modules/@defied/forge-cli/package.json"), "utf8"),
+    ) as Record<string, unknown>;
     expect(manifest.devDependencies).toBeUndefined();
     expect(JSON.stringify(manifest)).not.toMatch(/workspace:|catalog:|@defied-forge\//);
   });
@@ -63,6 +76,8 @@ describe("the published package", () => {
     for (const file of ["package.json", "forge.json", "src/app/page.tsx", "src/lib/auth.ts", "Dockerfile", ".env"]) {
       expect(existsSync(join(consumer, "shop", file)), file).toBe(true);
     }
-    expect(JSON.parse(readFileSync(join(consumer, "shop", "forge.json"), "utf8")).generator).toBe(`${MANIFEST.name}@${MANIFEST.version}`);
+    expect(JSON.parse(readFileSync(join(consumer, "shop", "forge.json"), "utf8")).generator).toBe(
+      `${MANIFEST.name}@${MANIFEST.version}`,
+    );
   });
 });

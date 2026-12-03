@@ -12,7 +12,9 @@ export const usesDbPackage = (config: ProjectConfig) => config.layout === "turbo
 
 /** `src/db/<file>` -> `src/<file>` inside packages/db. */
 function toPackagePaths(files: Files): Files {
-  return Object.fromEntries(Object.entries(files).map(([path, content]) => [path.replace(/^src\/db\//, "src/"), content]));
+  return Object.fromEntries(
+    Object.entries(files).map(([path, content]) => [path.replace(/^src\/db\//, "src/"), content]),
+  );
 }
 
 /** Database files (schema, auth tables...): the app's src/db/, or packages/db/src/. */
@@ -25,7 +27,8 @@ export function inDatabase(config: ProjectConfig, files: Files): PerWorkspace<Fi
  * empty journal when there are no tables yet, so `db:migrate` works from the first deploy either way.
  */
 function migrationFiles(config: ProjectConfig, dialect: MigrationDialect): Files {
-  const key: `migrations-${MigrationDialect}${"" | "-empty"}` = config.auth === "better-auth" ? `migrations-${dialect}` : `migrations-${dialect}-empty`;
+  const key: `migrations-${MigrationDialect}${"" | "-empty"}` =
+    config.auth === "better-auth" ? `migrations-${dialect}` : `migrations-${dialect}-empty`;
   return TEMPLATE_FILES[key];
 }
 
@@ -38,7 +41,10 @@ export function databaseFiles(config: ProjectConfig, files: Files, dialect: Migr
 }
 
 /** package.json for the database: scripts and drivers in the app (single) or in @repo/db, which the web app then depends on. */
-export function databasePackageJson(config: ProjectConfig, fragment: Required<Pick<PackageFragment, "scripts" | "dependencies" | "devDependencies">>): PerWorkspace<PackageFragment> {
+export function databasePackageJson(
+  config: ProjectConfig,
+  fragment: Required<Pick<PackageFragment, "scripts" | "dependencies" | "devDependencies">>,
+): PerWorkspace<PackageFragment> {
   if (!usesDbPackage(config)) return { web: fragment };
   return {
     db: {

@@ -1,7 +1,15 @@
-import { BRAND_PRIMARY, brandTheme } from "@defied-forge/brand";
 import { contrast } from "@defied/prism-tokens";
+import { BRAND_PRIMARY, brandTheme } from "@defied-forge/brand";
 import { describe, expect, it } from "vitest";
-import { MIN_TEXT_CONTRAST, MIN_UI_CONTRAST, STATUS_TONES, THEME_NAMES, TONES, detectThemeName, resolvePalette } from "../src/index.js";
+import {
+  detectThemeName,
+  MIN_TEXT_CONTRAST,
+  MIN_UI_CONTRAST,
+  resolvePalette,
+  STATUS_TONES,
+  THEME_NAMES,
+  TONES,
+} from "../src/index.js";
 
 describe("resolvePalette", () => {
   it.each(THEME_NAMES)("every %s tone reaches WCAG AA against the theme background", (theme) => {

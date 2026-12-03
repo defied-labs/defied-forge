@@ -23,6 +23,7 @@
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.9",
     "@changesets/cli": "2.31.0",
     "@defied-forge/config": "workspace:*",
     "turbo": "2.10.11",

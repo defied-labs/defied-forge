@@ -8,7 +8,7 @@
  * @defied-forge/* packages are bundled into dist/, and listing them would show broken links on the npm page.
  */
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -29,7 +29,8 @@ function stagePackage() {
   run("pnpm", ["--filter", manifest.name, "build"], { cwd: root });
   rmSync(stageRoot, { recursive: true, force: true });
   mkdirSync(stage, { recursive: true });
-  for (const entry of [...manifest.files, "README.md", "LICENSE"]) cpSync(join(cliDir, entry), join(stage, entry), { recursive: true });
+  for (const entry of [...manifest.files, "README.md", "LICENSE"])
+    cpSync(join(cliDir, entry), join(stage, entry), { recursive: true });
   const { devDependencies: _dev, scripts: _scripts, ...rest } = manifest;
   const catalog = readCatalog();
   const dependencies = Object.fromEntries(
@@ -39,7 +40,8 @@ function stagePackage() {
         if (!catalog[name]) throw new Error(`${name}@catalog: has no entry in pnpm-workspace.yaml's catalog`);
         return [name, catalog[name]];
       }
-      if (String(range).startsWith("workspace:")) throw new Error(`${name}@${range}: bundle internal packages instead of depending on them`);
+      if (String(range).startsWith("workspace:"))
+        throw new Error(`${name}@${range}: bundle internal packages instead of depending on them`);
       return [name, range];
     }),
   );

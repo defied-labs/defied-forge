@@ -1,5 +1,5 @@
+import { ensureContrast, type ThemeName } from "@defied/prism-tokens";
 import { brandTheme } from "@defied-forge/brand";
-import { type ThemeName, ensureContrast } from "@defied/prism-tokens";
 
 /** WCAG AA for normal text. Every foreground tone must clear this on the theme background. */
 export const MIN_TEXT_CONTRAST = 4.5;
@@ -78,7 +78,8 @@ function parseThemeName(value: string, source: string): ThemeName {
  */
 export function detectThemeName(env: Readonly<Record<string, string | undefined>>, explicit?: string): ThemeName {
   if (explicit !== undefined) return parseThemeName(explicit, "--theme");
-  if (env.DEFIED_THEME !== undefined && env.DEFIED_THEME !== "") return parseThemeName(env.DEFIED_THEME, "DEFIED_THEME");
+  if (env.DEFIED_THEME !== undefined && env.DEFIED_THEME !== "")
+    return parseThemeName(env.DEFIED_THEME, "DEFIED_THEME");
 
   const bg = env.COLORFGBG?.split(";").at(-1);
   if (bg !== undefined && /^\d+$/.test(bg)) {
