@@ -46,17 +46,23 @@ export type WizardProps = Readonly<{
 
 type Question = Readonly<{ kind: "config"; field: ConfigField | "name" }> | Readonly<{ kind: "run"; option: RunOption }>;
 
-const SELECT_HINTS = [
-  { keys: "↑↓", label: "move" },
-  { keys: "enter", label: "select" },
-  { keys: "esc", label: "cancel" },
-] as const;
-const MULTI_HINTS = [
-  { keys: "↑↓", label: "move" },
-  { keys: "space", label: "toggle" },
-  { keys: "enter", label: "confirm" },
-  { keys: "esc", label: "cancel" },
-] as const;
+type Hint = Readonly<{ keys: string; label: string }>;
+
+const BACK: Hint = { keys: "←", label: "back" };
+const CANCEL: Hint = { keys: "esc", label: "cancel" };
+const SELECT_HINTS: readonly Hint[] = [{ keys: "↑↓", label: "move" }, { keys: "enter", label: "select" }];
+const MULTI_HINTS: readonly Hint[] = [{ keys: "↑↓", label: "move" }, { keys: "space", label: "toggle" }, { keys: "enter", label: "confirm" }];
+const RUN_HINTS: readonly Hint[] = [{ keys: "y/n", label: "answer" }, { keys: "enter", label: "default" }];
+
+/** Key hints for a step: ← only where going back works. */
+const hintsFor = (hints: readonly Hint[], canGoBack: boolean): Hint[] => [...hints, ...(canGoBack ? [BACK] : []), CANCEL];
+
+/** Without the answers to `questions` (from the one going back to onwards): later steps are asked again. */
+function forget<T extends Record<string, unknown>>(answers: T, keys: readonly string[]): T {
+  return Object.fromEntries(Object.entries(answers).filter(([key]) => !keys.includes(key))) as T;
+}
+
+const keyOf = (question: Question) => (question.kind === "run" ? question.option : question.field);
 
 /** Asks only for what flags did not already decide (stack first, then run options), then confirms the recap. */
 export function Wizard({ initial, initialRun = {}, onDone, onCancel }: WizardProps) {
@@ -67,58 +73,80 @@ export function Wizard({ initial, initialRun = {}, onDone, onCancel }: WizardPro
   const [decided, setDecided] = useState<PartialConfig>(initial);
   const [run, setRun] = useState<PartialRunOptions>(initialRun);
   const [index, setIndex] = useState(0);
+  // Every answer given so far, kept when going back so revisited steps start from it.
+  const [previous, setPrevious] = useState<Readonly<Record<string, unknown>>>({});
+
+  const question = questions[index];
+  // ← moves the cursor in the name's text input, so it doesn't go back from there.
+  const canGoBack = index > 0 && !(question?.kind === "config" && question.field === "name");
+
+  // Back to the previous question: its answer and every later one are forgotten (compatibility rules depend on
+  // earlier answers, so later steps must be asked again), but remembered as the starting point.
+  const goBack = () => {
+    const target = index - 1;
+    const keys = questions.slice(target).map(keyOf);
+    setDecided((current) => forget(current, keys));
+    setRun((current) => forget(current, keys));
+    setIndex(target);
+  };
 
   useInput((_input, key) => {
     if (key.escape) onCancel();
+    else if (key.leftArrow && canGoBack) goBack();
   });
 
+  const remember = (key: string, value: unknown) => setPrevious((current) => ({ ...current, [key]: value }));
   const answer = (field: string, value: unknown) => {
-    setDecided((previous) => ({ ...previous, [field]: value }));
-    setIndex((previous) => previous + 1);
+    remember(field, value);
+    setDecided((current) => ({ ...current, [field]: value }));
+    setIndex((current) => current + 1);
   };
   const answerRun = (option: RunOption, value: boolean) => {
-    setRun((previous) => ({ ...previous, [option]: value }));
-    setIndex((previous) => previous + 1);
+    remember(option, value);
+    setRun((current) => ({ ...current, [option]: value }));
+    setIndex((current) => current + 1);
   };
 
-  const question = questions[index];
   if (question === undefined) {
-    return <Confirm decided={decided} run={withRunDefaults(run)} onDone={onDone} onCancel={onCancel} />;
+    return <Confirm decided={decided} run={withRunDefaults(run)} canGoBack={canGoBack} onDone={onDone} onCancel={onCancel} />;
   }
 
-  const position = { current: index + 1, total: questions.length };
+  const position = { current: index + 1, total: questions.length, canGoBack };
   if (question.kind === "run") {
     const step = RUN_STEPS.find((candidate) => candidate.option === question.option) as RunStepDefinition;
-    return <RunStep key={step.option} {...position} step={step} onSubmit={(value) => answerRun(step.option, value)} />;
+    const last = previous[step.option];
+    return <RunStep key={step.option} {...position} step={step} initial={typeof last === "boolean" ? last : RUN_DEFAULTS[step.option]} onSubmit={(value) => answerRun(step.option, value)} />;
   }
   const { field } = question;
   if (field === "name") {
-    return <NameStep {...position} onSubmit={(name) => answer("name", name)} />;
+    return <NameStep {...position} initial={typeof previous.name === "string" ? previous.name : undefined} onSubmit={(name) => answer("name", name)} />;
   }
 
   const step = STEPS.find((candidate) => candidate.field === field) as StepDefinition;
-  return <ChoiceStep key={field} {...position} step={step} decided={decided} onSubmit={(value) => answer(field, value)} />;
+  return <ChoiceStep key={field} {...position} step={step} decided={decided} previous={previous[field]} onSubmit={(value) => answer(field, value)} />;
 }
 
 /** Yes/no question; Enter takes the default (RUN_DEFAULTS), shown as the capital letter in Y/n or y/N. */
-function RunStep({ current, total, step, onSubmit }: Readonly<{ current: number; total: number; step: RunStepDefinition; onSubmit: (value: boolean) => void }>) {
+type StepPosition = Readonly<{ current: number; total: number; canGoBack: boolean }>;
+
+function RunStep({ current, total, canGoBack, step, initial, onSubmit }: StepPosition & Readonly<{ step: RunStepDefinition; initial: boolean; onSubmit: (value: boolean) => void }>) {
   return (
     <Box flexDirection="column" gap={1}>
       <StepHeader current={current} total={total} title={step.title} description={step.description} />
       <Box>
         <ThemedText tone="text">{step.question} </ThemedText>
         <ConfirmInput
-          defaultChoice={RUN_DEFAULTS[step.option] ? "confirm" : "cancel"}
+          defaultChoice={initial ? "confirm" : "cancel"}
           onConfirm={() => onSubmit(true)}
           onCancel={() => onSubmit(false)}
         />
       </Box>
-      <KeyHints hints={[{ keys: "y/n", label: "answer" }, { keys: "enter", label: "default" }, { keys: "esc", label: "cancel" }]} />
+      <KeyHints hints={hintsFor(RUN_HINTS, canGoBack)} />
     </Box>
   );
 }
 
-function NameStep({ current, total, onSubmit }: Readonly<{ current: number; total: number; onSubmit: (name: string) => void }>) {
+function NameStep({ current, total, initial, onSubmit }: StepPosition & Readonly<{ initial?: string; onSubmit: (name: string) => void }>) {
   const [error, setError] = useState<string | null>(null);
   return (
     <Box flexDirection="column" gap={1}>
@@ -127,6 +155,7 @@ function NameStep({ current, total, onSubmit }: Readonly<{ current: number; tota
         <ThemedText tone="accent">{"› "}</ThemedText>
         <TextInput
           placeholder="my-app"
+          defaultValue={initial}
           onSubmit={(raw) => {
             const parsed = projectNameSchema.safeParse(raw.trim() === "" ? "my-app" : raw.trim());
             if (parsed.success) onSubmit(parsed.data);
@@ -140,32 +169,40 @@ function NameStep({ current, total, onSubmit }: Readonly<{ current: number; tota
   );
 }
 
-type ChoiceStepProps = Readonly<{
-  current: number;
-  total: number;
+type ChoiceStepProps = StepPosition &
+  Readonly<{
   step: StepDefinition;
+  /** The answer given before going back, if any. */
+  previous: unknown;
   decided: PartialConfig;
   onSubmit: (value: string | string[]) => void;
 }>;
 
-function ChoiceStep({ current, total, step, decided, onSubmit }: ChoiceStepProps) {
-  const options = availableChoices(step, decided).map((choice) => ({ value: choice.value, label: `${choice.label}  ${choice.hint}` }));
+function ChoiceStep({ current, total, canGoBack, step, decided, previous, onSubmit }: ChoiceStepProps) {
+  // Select's defaultValue would not move the focus and swallows Enter on that same value: the previous single choice
+  // is marked instead. MultiSelect starts from the previous selection (still available ones).
+  const options = availableChoices(step, decided).map((choice) => ({
+    value: choice.value,
+    label: `${choice.label}  ${choice.hint}${previous === choice.value ? "  (previous)" : ""}`,
+  }));
+  const values = options.map((option) => option.value);
+  const selected = Array.isArray(previous) ? previous.filter((value): value is string => values.includes(value)) : values;
   return (
     <Box flexDirection="column" gap={1}>
       <StepHeader current={current} total={total} title={step.title} description={step.description} />
       {step.multiple ? (
-        <MultiSelect options={options} defaultValue={options.map((option) => option.value)} onSubmit={onSubmit} />
+        <MultiSelect options={options} defaultValue={selected} onSubmit={onSubmit} />
       ) : (
         <Select options={options} onChange={onSubmit} />
       )}
-      <KeyHints hints={step.multiple ? MULTI_HINTS : SELECT_HINTS} />
+      <KeyHints hints={hintsFor(step.multiple ? MULTI_HINTS : SELECT_HINTS, canGoBack)} />
     </Box>
   );
 }
 
-type ConfirmProps = Readonly<{ decided: PartialConfig; run: RunOptions; onDone: WizardProps["onDone"]; onCancel: () => void }>;
+type ConfirmProps = Readonly<{ decided: PartialConfig; run: RunOptions; canGoBack: boolean; onDone: WizardProps["onDone"]; onCancel: () => void }>;
 
-function Confirm({ decided, run, onDone, onCancel }: ConfirmProps) {
+function Confirm({ decided, run, canGoBack, onDone, onCancel }: ConfirmProps) {
   // Keyed on the answers, not on the run object (rebuilt on every render).
   const { git, install } = run;
   const result = useMemo<Result<Answers>>(() => {
@@ -184,6 +221,7 @@ function Confirm({ decided, run, onDone, onCancel }: ConfirmProps) {
         <ThemedText tone="text">Create it? </ThemedText>
         <ConfirmInput onConfirm={() => onDone(result)} onCancel={onCancel} />
       </Box>
+      {canGoBack ? <KeyHints hints={[{ keys: "y/n", label: "answer" }, BACK, CANCEL]} /> : null}
     </Box>
   );
 }

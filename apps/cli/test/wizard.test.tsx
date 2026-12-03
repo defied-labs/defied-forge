@@ -7,6 +7,7 @@ import { type Answers, Wizard } from "../src/wizard/wizard.js";
 const ENTER = "\r";
 const DOWN = "\u001B[B";
 const ESC = "\u001B";
+const LEFT = "\u001B[D";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 30));
 
@@ -148,5 +149,66 @@ describe("Wizard", () => {
     await tick();
     expect(wizard.onCancel).toHaveBeenCalled();
     expect(wizard.onDone).not.toHaveBeenCalled();
+  });
+  describe("going back (←)", () => {
+    const open: PartialConfig = { name: "shop", layout: "single", backend: "next", addons: [], lint: "biome", packageManager: "pnpm" };
+
+    it("re-asks the previous step, forgets later answers and re-applies compatibility", async () => {
+      const wizard = mount(open);
+      await wizard.waitFor("1/2 · Database");
+      await wizard.press(ENTER); // PostgreSQL
+      await wizard.waitFor("2/2 · Authentication");
+      expect(wizard.lastFrame()).toContain("Better Auth");
+
+      await wizard.press(LEFT);
+      await wizard.waitFor("1/2 · Database");
+      expect(wizard.lastFrame()).toMatch(/Postgres \+ Drizzle.*\(previous\)/);
+      await wizard.press(DOWN, DOWN, ENTER); // None
+      await wizard.waitFor("2/2 · Authentication");
+      // No database now: Better Auth is no longer offered.
+      expect(wizard.lastFrame()).not.toContain("Better Auth");
+      await wizard.press(ENTER);
+      await wizard.waitFor("Your project");
+      await wizard.press("y");
+      expect(wizard.onDone).toHaveBeenCalledWith(
+        expect.objectContaining({ ok: true, value: expect.objectContaining({ config: expect.objectContaining({ database: "none", auth: "none" }) }) }),
+      );
+    });
+
+    it("goes back from the recap to the last step", async () => {
+      const wizard = mount({ ...open, database: "none" });
+      await wizard.waitFor("1/1 · Authentication");
+      await wizard.press(ENTER);
+      await wizard.waitFor("Your project");
+      expect(wizard.lastFrame()).toContain("back");
+      await wizard.press(LEFT);
+      await wizard.waitFor("1/1 · Authentication");
+      expect(wizard.onDone).not.toHaveBeenCalled();
+    });
+
+    it("a revisited yes/no step starts from the previous answer", async () => {
+      const wizard = mount({ ...open, database: "none", auth: "none" }, {});
+      await wizard.waitFor("1/2 · Git");
+      await wizard.press("n");
+      await wizard.waitFor("2/2 · Install");
+      await wizard.press(LEFT);
+      await wizard.waitFor("1/2 · Git");
+      await wizard.press(ENTER); // the previous "no", not the default "yes"
+      await wizard.waitFor("2/2 · Install");
+      await wizard.press(ENTER);
+      await wizard.waitFor("Your project");
+      await wizard.press("y");
+      expect(wizard.onDone).toHaveBeenCalledWith(expect.objectContaining({ value: expect.objectContaining({ run: { git: false, install: false } }) }));
+    });
+
+    it("does nothing on the first step, and offers no back hint there", async () => {
+      const wizard = mount(open);
+      await wizard.waitFor("1/2 · Database");
+      expect(wizard.lastFrame()).not.toContain("back");
+      await wizard.press(LEFT);
+      await tick();
+      expect(wizard.lastFrame()).toContain("1/2 · Database");
+      expect(wizard.onCancel).not.toHaveBeenCalled();
+    });
   });
 });

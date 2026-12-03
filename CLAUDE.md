@@ -27,7 +27,6 @@ defied-forge/
 ├── apps/
 │   ├── web/         # Site: landing, /new builder, /pricing ((site) group) + Fumadocs docs at /docs (content/docs/*.mdx)
 │   ├── cli/         # @defied/forge-cli (npm bin `forge`): Ink wizard, zod config schema, tsup bundle (Node >=22)
-│   ├── tui/         # OpenTUI experiment (Bun only; OpenTUI needs Node >=26.4 + experimental FFI)
 ├── packages/
 │   ├── brand/       # Brand overrides (mint #5ad1a1) on Prism tokens: feeds web theme CSS + CLI palette
 │   ├── cli-ui/      # CLI design system: Ink 8 + @inkjs/ui themed from @defied-forge/brand
