@@ -13,6 +13,7 @@ import {
   type ProjectConfig,
   projectConfigSchema,
   projectNameSchema,
+  UI_LIBRARIES,
 } from "./schema";
 import { availableChoices, type PartialConfig, STEPS, type StepDefinition } from "./steps";
 
@@ -20,6 +21,7 @@ import { availableChoices, type PartialConfig, STEPS, type StepDefinition } from
 export type RawFlags = Readonly<{
   layout?: string;
   backend?: string;
+  ui?: string;
   db?: string;
   auth?: string;
   addons?: string;
@@ -32,6 +34,7 @@ export const FLAG_BY_FIELD: Readonly<Record<ConfigField | "name", string>> = {
   name: "<project-name>",
   layout: "--layout",
   backend: "--backend",
+  ui: "--ui",
   database: "--db",
   auth: "--auth",
   addons: "--addons",
@@ -49,6 +52,7 @@ const addonsFlag = z
 const fieldParsers = {
   layout: z.enum(LAYOUTS),
   backend: z.enum(BACKENDS),
+  ui: z.enum(UI_LIBRARIES),
   database: z.enum(DATABASES),
   auth: z.enum(AUTHS),
   addons: addonsFlag,
@@ -59,6 +63,7 @@ const fieldParsers = {
 const rawKeyByField: Readonly<Record<ConfigField, keyof RawFlags>> = {
   layout: "layout",
   backend: "backend",
+  ui: "ui",
   database: "db",
   auth: "auth",
   addons: "addons",

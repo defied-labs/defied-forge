@@ -73,7 +73,7 @@ describe("generate", () => {
     const result = run([base, off], { ...config, lint: "none", database: "none", auth: "none", addons: ["docker"] });
     expect(result.modules).toEqual(["base"]);
     expect(result.tree.has("biome.json")).toBe(false);
-    expect(result.pending).toEqual(["backend:next", "packageManager:pnpm", "addon:docker"]);
+    expect(result.pending).toEqual(["backend:next", "ui:prism", "packageManager:pnpm", "addon:docker"]);
   });
 
   it("is deterministic: same input, same bytes and order", () => {
@@ -435,6 +435,7 @@ describe("requiredSelections", () => {
     expect(requiredSelections(config)).toEqual([
       "layout:single",
       "backend:next",
+      "ui:prism",
       "database:postgres-drizzle",
       "auth:better-auth",
       "lint:biome",

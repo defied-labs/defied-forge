@@ -8,6 +8,7 @@ import {
   PACKAGE_MANAGERS,
   RUN_DEFAULTS,
   RUN_STEPS,
+  UI_LIBRARIES,
 } from "@defied-forge/stack-config";
 import { Command, InvalidArgumentError, Option } from "commander";
 import { type CreateOptions, EXIT, type Io, runCreate } from "./commands/create.js";
@@ -72,6 +73,7 @@ const create = program
   .argument("[project-name]", "folder and package name")
   .addOption(single("--layout <layout>", list(LAYOUTS)))
   .addOption(single("--backend <backend>", list(BACKENDS)))
+  .addOption(single("--ui <library>", list(UI_LIBRARIES)))
   .addOption(single("--db <database>", list(DATABASES)))
   .addOption(single("--auth <auth>", list(AUTHS)))
   .addOption(single("--addons <list>", `comma-separated: ${ADDONS.join(",")} | none`))

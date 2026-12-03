@@ -10,6 +10,7 @@ export const BACKENDS = ["next", "hono", "nestjs"] as const;
 export const DATABASES = ["postgres-drizzle", "sqlite-drizzle", "none"] as const;
 export const AUTHS = ["better-auth", "none"] as const;
 export const ADDONS = ["docker", "github-actions", "vitest"] as const;
+export const UI_LIBRARIES = ["prism", "shadcn"] as const;
 export const LINTERS = ["biome", "eslint", "none"] as const;
 export const PACKAGE_MANAGERS = ["pnpm", "npm", "bun"] as const;
 
@@ -18,6 +19,7 @@ export type Backend = (typeof BACKENDS)[number];
 export type Database = (typeof DATABASES)[number];
 export type Auth = (typeof AUTHS)[number];
 export type Addon = (typeof ADDONS)[number];
+export type UiLibrary = (typeof UI_LIBRARIES)[number];
 export type Linter = (typeof LINTERS)[number];
 export type PackageManager = (typeof PACKAGE_MANAGERS)[number];
 
@@ -43,6 +45,7 @@ export const projectConfigShape = {
   name: projectNameSchema,
   layout: z.enum(LAYOUTS),
   backend: z.enum(BACKENDS),
+  ui: z.enum(UI_LIBRARIES),
   database: z.enum(DATABASES),
   auth: z.enum(AUTHS),
   addons: z.array(z.enum(ADDONS)).refine((list) => new Set(list).size === list.length, "Addons must not repeat."),
@@ -104,6 +107,7 @@ export function compatibilityIssues(config: RuleInput): CompatibilityIssue[] {
 export const DEFAULTS: Readonly<Omit<ProjectConfig, "name">> = Object.freeze({
   layout: "single",
   backend: "next",
+  ui: "prism",
   database: "postgres-drizzle",
   auth: "better-auth",
   addons: Object.freeze([...ADDONS]) as Addon[],

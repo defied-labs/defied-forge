@@ -104,11 +104,11 @@ describe("forge create in a real terminal", () => {
   it("← goes back to the previous step, with the earlier choice marked", async () => {
     const current = await atFirstStep();
     current.pty.write(ENTER); // Layout: Single app
-    await waitFor(current, "2/9");
+    await waitFor(current, "2/10");
     const before = current.output().length;
     current.pty.write(LEFT);
     await waitFor(current, "(previous)");
-    expect(current.output().slice(before)).toContain("1/9 · Layout");
+    expect(current.output().slice(before)).toContain("1/10 · Layout");
     current.pty.write(ESC);
     await expectCancelled(current);
   }, 30_000);

@@ -10,6 +10,7 @@ import {
   LINTERS,
   PACKAGE_MANAGERS,
   type ProjectConfig,
+  UI_LIBRARIES,
 } from "./schema";
 
 export type Choice = Readonly<{ value: string; label: string; hint: string }>;
@@ -47,6 +48,11 @@ const addonLabels: Labels<Addon> = {
   "github-actions": { label: "GitHub Actions", hint: "CI: lint, type check, test, build" },
   vitest: { label: "Vitest", hint: "Test runner with example tests" },
 };
+const uiLabels: Labels<(typeof UI_LIBRARIES)[number]> = {
+  prism: { label: "Defied Prism", hint: "Recommended, Tailwind CSS" },
+  shadcn: { label: "shadcn/ui", hint: "Radix + Tailwind CSS" },
+};
+
 const lintLabels: Labels<(typeof LINTERS)[number]> = {
   biome: { label: "Biome", hint: "Lint + format in one fast tool" },
   eslint: { label: "ESLint + Prettier", hint: "Next.js ESLint config, Prettier formatting" },
@@ -76,6 +82,13 @@ export const STEPS: readonly StepDefinition[] = [
     description: "Where your API runs",
     multiple: false,
     choices: choices(BACKENDS, backendLabels),
+  },
+  {
+    field: "ui",
+    title: "UI library",
+    description: "Components the app is built with",
+    multiple: false,
+    choices: choices(UI_LIBRARIES, uiLabels),
   },
   {
     field: "database",
@@ -152,6 +165,5 @@ export function summarize(config: ProjectConfig): { label: string; value: string
         : labelFor(step.field, raw);
       return { label: step.title, value };
     }),
-    { label: "UI", value: "Tailwind CSS + Defied Prism" },
   ];
 }

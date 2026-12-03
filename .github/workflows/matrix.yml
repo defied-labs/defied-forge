@@ -3,7 +3,7 @@ name: Build matrix
 # Generates and builds Forge stacks for real (install, lint, types, tests, CI commands, database +
 # sign-up, Docker), one job per shard. The stack list comes from packages/stack-config.
 #   nightly: 100 stacks (every stack x every package manager with all addons, + every stack bare)
-#   weekly:  all 1800 combinations
+#   weekly:  all 3600 combinations
 on:
   schedule:
     - cron: "0 3 * * 1-6" # nightly, except Sunday (the weekly run covers it)

@@ -29,6 +29,7 @@ Requires Node.js 22 or later.
 | --- | --- |
 | `--layout` | `single`, `turborepo` |
 | `--backend` | `next`, `hono`, `nestjs` (Turborepo only) |
+| `--ui` | `prism` (default), `shadcn` |
 | `--db` | `postgres-drizzle`, `sqlite-drizzle`, `none` |
 | `--auth` | `better-auth` (needs a database), `none` |
 | `--addons` | comma-separated: `docker`, `github-actions`, `vitest`, or `none` |

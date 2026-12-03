@@ -14,6 +14,7 @@ import {
   PACKAGE_MANAGERS,
   type ProjectConfig,
   projectConfigSchema,
+  UI_LIBRARIES,
 } from "@defied-forge/stack-config";
 import { describe, expect, it } from "vitest";
 import { generateProject, MODULES, PNPM_VERSION, VERSIONS } from "../src";
@@ -44,6 +45,7 @@ describe("golden: the default stack", () => {
   it("selects every default module, with nothing pending", () => {
     expect(modules).toEqual([
       "base",
+      "ui/prism",
       "backend/next",
       "pm/pnpm",
       "db/postgres-drizzle",
@@ -115,7 +117,7 @@ describe("golden: minimal stack (no database, auth, addons or linter)", () => {
   const { tree, modules, pending, nextSteps } = generateProject(MINIMAL);
 
   it("selects only base and pnpm, leaves no empty slot behind, and needs no extra steps", () => {
-    expect(modules).toEqual(["base", "backend/next", "pm/pnpm"]);
+    expect(modules).toEqual(["base", "ui/prism", "backend/next", "pm/pnpm"]);
     expect(pending).toEqual([]);
     expect(nextSteps).toEqual([]);
     expect(tree.has(".env.example")).toBe(false);
@@ -165,6 +167,7 @@ describe("cross-module slots", () => {
 const IMPLEMENTED_ALWAYS = [
   "layout:single",
   "layout:turborepo",
+  "ui:prism",
   "backend:next",
   "backend:hono",
   "backend:nestjs",
@@ -184,11 +187,13 @@ const IMPLEMENTED_ALWAYS = [
 describe("every combination", () => {
   const configs = allConfigs();
 
-  it("covers the full 1800-combination space", () => {
-    expect(configs).toHaveLength(25 * 2 ** ADDONS.length * LINTERS.length * PACKAGE_MANAGERS.length);
+  it("covers the full 3600-combination space", () => {
+    expect(configs).toHaveLength(
+      25 * UI_LIBRARIES.length * 2 ** ADDONS.length * LINTERS.length * PACKAGE_MANAGERS.length,
+    );
   });
 
-  // 1800 generations: ~1.3s locally, >5s on CI runners where turbo runs every package's tasks at once.
+  // 3600 generations: ~1.3s locally, >5s on CI runners where turbo runs every package's tasks at once.
   it("generates without a GeneratorError, with no leftover markers, and reports pending honestly", () => {
     const leftover = /forge:slot|__[a-z][a-zA-Z0-9]*__/;
     // Exact, against a hand-kept list: a module claiming more than it generates fails here.
@@ -305,14 +310,15 @@ function allConfigs(): ProjectConfig[] {
   const configs: ProjectConfig[] = [];
   for (const layout of LAYOUTS)
     for (const backend of BACKENDS)
-      for (const database of DATABASES)
-        for (const auth of AUTHS)
-          for (const addons of addonSets)
-            for (const lint of LINTERS)
-              for (const packageManager of PACKAGE_MANAGERS) {
-                const config = { name: "shop", layout, backend, database, auth, addons, lint, packageManager };
-                if (projectConfigSchema.safeParse(config).success) configs.push(config);
-              }
+      for (const ui of UI_LIBRARIES)
+        for (const database of DATABASES)
+          for (const auth of AUTHS)
+            for (const addons of addonSets)
+              for (const lint of LINTERS)
+                for (const packageManager of PACKAGE_MANAGERS) {
+                  const config = { name: "shop", layout, backend, ui, database, auth, addons, lint, packageManager };
+                  if (projectConfigSchema.safeParse(config).success) configs.push(config);
+                }
   return configs;
 }
 

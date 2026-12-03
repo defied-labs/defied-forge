@@ -14,6 +14,7 @@ local `.env` differs).
   "name": "shop",
   "layout": "single",
   "backend": "next",
+  "ui": "prism",
   "database": "postgres-drizzle",
   "auth": "better-auth",
   "addons": ["docker", "github-actions", "vitest"],
@@ -30,6 +31,7 @@ local `.env` differs).
 | `generator` | string, optional | The CLI package and version that wrote the file. Informational: Forge never reads it back. |
 | `name` | string | Project name: 1–214 characters, lowercase letters, digits, `.`, `_`, `-`, starting with a letter or digit, never a Windows device name. Used as the package name. |
 | `layout`, `backend`, `database`, `auth`, `lint`, `packageManager` | string | One of the values listed in [forge create](/docs/cli/create#stack-options). |
+| `ui` | string, optional | The UI library, as above. Absent means `prism`: files written before the field existed keep their meaning. `forge create` always writes it. |
 | `addons` | string array | Zero or more addon values, each at most once. |
 
 Unknown keys are an error, not ignored: a typo can't silently fall back to a default. The
@@ -48,6 +50,8 @@ their values, the name pattern and "no unknown keys"; the cross-field rules are 
 `version: 1` is a public contract. Forge will not change what a version-1 file means:
 
 - Adding a value to an existing field (a new database, say) keeps version 1: old files stay valid.
+- Adding an optional field keeps version 1 when its absence means what older files already got (as `ui` does):
+  old files stay valid and mean the same thing.
 - Removing a value, renaming a field or changing a field's meaning ships as version 2, with a migration in
   `forge generate` that reads version 1 files.
 - A CLI never guesses at a version it doesn't know: it stops with an error naming the version it reads.

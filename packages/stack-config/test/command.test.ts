@@ -5,6 +5,7 @@ const base: ProjectConfig = {
   name: "shop",
   layout: "turborepo",
   backend: "nestjs",
+  ui: "prism",
   database: "sqlite-drizzle",
   auth: "better-auth",
   addons: ["docker", "vitest"],
@@ -15,7 +16,7 @@ const base: ProjectConfig = {
 describe("buildCreateCommand", () => {
   it("renders every option explicitly with the package manager's runner", () => {
     expect(buildCreateCommand(base)).toBe(
-      "pnpm dlx @defied/forge-cli create shop --layout turborepo --backend nestjs --db sqlite-drizzle --auth better-auth --addons docker,vitest --lint eslint --pm pnpm",
+      "pnpm dlx @defied/forge-cli create shop --layout turborepo --backend nestjs --ui prism --db sqlite-drizzle --auth better-auth --addons docker,vitest --lint eslint --pm pnpm",
     );
     expect(buildCreateCommand({ ...base, packageManager: "npm", addons: [] })).toMatch(
       /^npx --yes @defied\/forge-cli create shop .* --addons none --lint eslint --pm npm$/,

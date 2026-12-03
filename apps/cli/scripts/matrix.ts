@@ -22,12 +22,13 @@ import {
   PACKAGE_MANAGERS,
   type ProjectConfig,
   projectConfigSchema,
+  UI_LIBRARIES,
 } from "@defied-forge/stack-config";
 
 type MatrixSet = "nightly" | "weekly";
 
-/** Jobs per set: nightly 100 stacks -> 2 per job; weekly 1800 -> 9 per job (GitHub allows 256 jobs per matrix). */
-export const SHARDS: Readonly<Record<MatrixSet, number>> = { nightly: 50, weekly: 200 };
+/** Jobs per set: nightly 100 stacks -> 2 per job; weekly 3600 -> 15 per job (GitHub allows 256 jobs per matrix). */
+export const SHARDS: Readonly<Record<MatrixSet, number>> = { nightly: 50, weekly: 240 };
 
 const ADDON_SETS: readonly Addon[][] = Array.from({ length: 2 ** ADDONS.length }, (_, mask) =>
   ADDONS.filter((_addon, bit) => (mask >> bit) & 1),
@@ -44,6 +45,7 @@ function stacks(): Pick<ProjectConfig, "layout" | "backend" | "database" | "auth
             name: "app",
             layout,
             backend,
+            ui: "prism" as const,
             database,
             auth,
             addons: [],
@@ -56,16 +58,18 @@ function stacks(): Pick<ProjectConfig, "layout" | "backend" | "database" | "auth
 }
 
 /**
- * nightly (100): every stack x every package manager with all addons, linters cycled so each stack sees all
- * three; plus every stack with no addons on pnpm. weekly (1800): every combination.
+ * nightly (100): every stack x every package manager with all addons, linters and UI libraries cycled so each
+ * stack sees every linter and both libraries; plus every stack with no addons on pnpm. weekly (3600): every combination.
  */
 export function matrixConfigs(set: MatrixSet): ProjectConfig[] {
   const all = stacks();
   if (set === "weekly") {
     return all.flatMap((stack) =>
-      ADDON_SETS.flatMap((addons) =>
-        LINTERS.flatMap((lint) =>
-          PACKAGE_MANAGERS.map((packageManager) => ({ name: "app", ...stack, addons, lint, packageManager })),
+      UI_LIBRARIES.flatMap((ui) =>
+        ADDON_SETS.flatMap((addons) =>
+          LINTERS.flatMap((lint) =>
+            PACKAGE_MANAGERS.map((packageManager) => ({ name: "app", ...stack, ui, addons, lint, packageManager })),
+          ),
         ),
       ),
     );
@@ -74,6 +78,7 @@ export function matrixConfigs(set: MatrixSet): ProjectConfig[] {
     ...PACKAGE_MANAGERS.map((packageManager, pm) => ({
       name: "app",
       ...stack,
+      ui: UI_LIBRARIES[(index + pm) % UI_LIBRARIES.length] ?? "prism",
       addons: [...ADDONS],
       lint: LINTERS[(index + pm) % LINTERS.length] ?? "biome",
       packageManager,
@@ -81,6 +86,7 @@ export function matrixConfigs(set: MatrixSet): ProjectConfig[] {
     {
       name: "app",
       ...stack,
+      ui: UI_LIBRARIES[(index + 1) % UI_LIBRARIES.length] ?? "prism",
       addons: [],
       lint: LINTERS[index % LINTERS.length] ?? "biome",
       packageManager: "pnpm" as const,

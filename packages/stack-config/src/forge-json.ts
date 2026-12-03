@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { projectConfigShape, refineCompatibility } from "./schema";
+import { projectConfigShape, refineCompatibility, UI_LIBRARIES } from "./schema";
 
 /**
  * forge.json, version 1: the public file format `forge create` writes at the project root and `forge generate`
@@ -15,6 +15,8 @@ export const forgeJsonSchema = z
       .describe('CLI package and version that wrote the file, e.g. "@defied/forge-cli@0.1.0".')
       .optional(),
     ...projectConfigShape,
+    // Added within v1: optional, and absent means "prism" (what every earlier forge.json was generated with).
+    ui: z.enum(UI_LIBRARIES).default("prism").describe('Component library. Absent means "prism".'),
   })
   .strict()
   .superRefine(refineCompatibility)

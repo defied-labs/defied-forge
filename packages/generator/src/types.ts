@@ -56,7 +56,8 @@ export type NextStep =
  * What a config value requires, e.g. "database:postgres-drizzle" or "addon:docker".
  * A config whose selections no module implements is reported as `pending`, never silently dropped.
  */
-export type Selection = `${"layout" | "backend" | "database" | "auth" | "lint" | "packageManager" | "addon"}:${string}`;
+export type Selection =
+  `${"layout" | "backend" | "ui" | "database" | "auth" | "lint" | "packageManager" | "addon"}:${string}`;
 
 export type Module = Readonly<{
   /** "base", "lint/biome", "db/postgres-drizzle"... */

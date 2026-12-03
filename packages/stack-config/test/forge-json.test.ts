@@ -25,6 +25,14 @@ describe("forge.json v1", () => {
     expect(forgeJsonSchema.safeParse(withoutGenerator).success).toBe(true);
   });
 
+  it("reads a file written before the ui field existed as Prism, and still checks ui when present", () => {
+    const { ui: _ui, ...beforeUi } = valid;
+    const parsed = forgeJsonSchema.safeParse(beforeUi);
+    expect(parsed.success && parsed.data.ui).toBe("prism");
+    expect(forgeJsonSchema.safeParse({ ...valid, ui: "shadcn" }).success).toBe(true);
+    expect(forgeJsonSchema.safeParse({ ...valid, ui: "chakra" }).success).toBe(false);
+  });
+
   it.each([
     ["another version", { ...valid, version: 2 }],
     ["an unknown key", { ...valid, extra: true }],

@@ -9,10 +9,10 @@ const stackKey = (config: { layout: string; backend: string; database: string; a
   [config.layout, config.backend, config.database, config.auth].join("/");
 
 describe("build matrix", () => {
-  it("weekly is every one of the 1800 combinations, each valid and distinct", () => {
+  it("weekly is every one of the 3600 combinations, each valid and distinct", () => {
     const weekly = matrixConfigs("weekly");
-    expect(weekly).toHaveLength(1800);
-    expect(new Set(weekly.map(stackFlags)).size).toBe(1800);
+    expect(weekly).toHaveLength(3600);
+    expect(new Set(weekly.map(stackFlags)).size).toBe(3600);
     for (const config of weekly) expect(projectConfigSchema.safeParse(config).success).toBe(true);
   });
 

@@ -76,6 +76,7 @@ describe("compatibility rules", () => {
       name: "shop",
       layout: "single",
       backend: "nestjs",
+      ui: "prism",
       database: "none",
       auth: "better-auth",
       addons: [],
@@ -143,6 +144,7 @@ describe("wizard choices", () => {
     expect(missingFields({ name: "x", database: "none", addons: [] })).toEqual([
       "layout",
       "backend",
+      "ui",
       "auth",
       "lint",
       "packageManager",
@@ -185,6 +187,7 @@ describe("summarize", () => {
         name: "shop",
         layout: "turborepo",
         backend: "hono",
+        ui: "prism",
         database: "sqlite-drizzle",
         auth: "none",
         addons: [],
@@ -195,12 +198,12 @@ describe("summarize", () => {
       { label: "Name", value: "shop" },
       { label: "Layout", value: "Turborepo" },
       { label: "Backend", value: "Hono" },
+      { label: "UI library", value: "Defied Prism" },
       { label: "Database", value: "SQLite + Drizzle" },
       { label: "Authentication", value: "None" },
       { label: "Addons", value: "None" },
       { label: "Linter", value: "None" },
       { label: "Package manager", value: "bun" },
-      { label: "UI", value: "Tailwind CSS + Defied Prism" },
     ]);
   });
 });
@@ -210,6 +213,7 @@ describe("reconcileConfig", () => {
     name: "shop",
     layout: "turborepo",
     backend: "nestjs",
+    ui: "prism",
     database: "postgres-drizzle",
     auth: "better-auth",
     addons: ["docker"],

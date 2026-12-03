@@ -30,6 +30,7 @@ import {
   RUN_STEPS,
   type RunOptions,
   STEPS,
+  UI_LIBRARIES,
 } from "@defied-forge/stack-config";
 import { NPM_VERSION } from "@defied-forge/templates";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -118,6 +119,7 @@ describe("forge create (built CLI, no TTY)", () => {
       name: "shop",
       layout: "single",
       backend: "next",
+      ui: "prism",
       database: "postgres-drizzle",
       auth: "better-auth",
       addons: ["docker", "github-actions", "vitest"],
@@ -186,7 +188,7 @@ describe("forge create (built CLI, no TTY)", () => {
   it("does not hang waiting for input when there is no terminal", () => {
     const run = defied("create", "shop", "--db", "none");
     expect(run.code).toBe(1);
-    expect(run.stderr).toContain("Missing --layout, --backend, --auth, --addons, --lint, --pm.");
+    expect(run.stderr).toContain("Missing --layout, --backend, --ui, --auth, --addons, --lint, --pm.");
     // Output wraps at 80 columns; compare words, not line breaks.
     expect(run.stderr.replace(/\s+/g, " ")).toContain("use --yes to accept defaults");
     expect(readdirSync(cwd)).toEqual([]);
@@ -618,7 +620,7 @@ const ADDON_SETS: readonly Addon[][] = Array.from({ length: 2 ** ADDONS.length }
   ADDONS.filter((_addon, bit) => (mask >> bit) & 1),
 );
 
-/** 25 valid stacks x 3 package managers; lint and addons cycle so each stack sees every linter. */
+/** 25 valid stacks x 3 package managers; lint, UI library and addons cycle so each stack sees every linter and library. */
 function allValidConfigs(): ProjectConfig[] {
   const configs: ProjectConfig[] = [];
   let stack = 0;
@@ -630,6 +632,7 @@ function allValidConfigs(): ProjectConfig[] {
             name: "shop",
             layout,
             backend,
+            ui: "prism",
             database,
             auth,
             addons: [],
@@ -642,6 +645,7 @@ function allValidConfigs(): ProjectConfig[] {
               name: "shop",
               layout,
               backend,
+              ui: UI_LIBRARIES[(stack + pm + 1) % UI_LIBRARIES.length] as ProjectConfig["ui"],
               database,
               auth,
               addons: ADDON_SETS[(stack * PACKAGE_MANAGERS.length + pm) % ADDON_SETS.length] as Addon[],

@@ -39,25 +39,27 @@ function mount(initial: PartialConfig, initialRun: PartialRunOptions = RUN_DECID
 describe("Wizard", () => {
   it("walks every step with real keypresses and returns a valid config", async () => {
     const wizard = mount({ name: "shop" }, {});
-    await wizard.waitFor("1/9 · Layout");
+    await wizard.waitFor("1/10 · Layout");
 
     await wizard.press(DOWN, ENTER); // Turborepo
-    await wizard.waitFor("2/9 · Backend");
+    await wizard.waitFor("2/10 · Backend");
     await wizard.press(DOWN, DOWN, ENTER); // NestJS
-    await wizard.waitFor("3/9 · Database");
+    await wizard.waitFor("3/10 · UI library");
+    await wizard.press(DOWN, ENTER); // shadcn/ui
+    await wizard.waitFor("4/10 · Database");
     await wizard.press(DOWN, DOWN, ENTER); // None
-    await wizard.waitFor("4/9 · Authentication");
+    await wizard.waitFor("5/10 · Authentication");
     expect(wizard.lastFrame()).not.toContain("Better Auth"); // hidden: no database
     await wizard.press(ENTER); // None (only option)
-    await wizard.waitFor("5/9 · Addons");
+    await wizard.waitFor("6/10 · Addons");
     await wizard.press(ENTER); // keep all
-    await wizard.waitFor("6/9 · Linter");
+    await wizard.waitFor("7/10 · Linter");
     await wizard.press(DOWN, ENTER); // ESLint + Prettier
-    await wizard.waitFor("7/9 · Package manager");
+    await wizard.waitFor("8/10 · Package manager");
     await wizard.press(DOWN, ENTER); // npm
-    await wizard.waitFor("8/9 · Git");
+    await wizard.waitFor("9/10 · Git");
     await wizard.press("n");
-    await wizard.waitFor("9/9 · Install");
+    await wizard.waitFor("10/10 · Install");
     await wizard.press("y");
     await wizard.waitFor("Your project");
     await wizard.press("y");
@@ -69,6 +71,7 @@ describe("Wizard", () => {
           name: "shop",
           layout: "turborepo",
           backend: "nestjs",
+          ui: "shadcn",
           database: "none",
           auth: "none",
           addons: ["docker", "github-actions", "vitest"],
@@ -82,7 +85,15 @@ describe("Wizard", () => {
   });
 
   it("asks only what flags left open", async () => {
-    const wizard = mount({ name: "shop", layout: "single", backend: "next", auth: "none", addons: [], lint: "biome" });
+    const wizard = mount({
+      name: "shop",
+      layout: "single",
+      backend: "next",
+      ui: "prism",
+      auth: "none",
+      addons: [],
+      lint: "biome",
+    });
     await tick();
     expect(wizard.lastFrame()).toContain("1/2 · Database");
     await wizard.press(ENTER);
@@ -93,6 +104,7 @@ describe("Wizard", () => {
     const wizard = mount({
       layout: "single",
       backend: "next",
+      ui: "prism",
       database: "none",
       auth: "none",
       addons: [],
@@ -111,6 +123,7 @@ describe("Wizard", () => {
       name: "shop",
       layout: "single",
       backend: "next",
+      ui: "prism",
       database: "none",
       auth: "none",
       addons: [],
@@ -128,6 +141,7 @@ describe("Wizard", () => {
     const wizard = mount({
       layout: "single",
       backend: "next",
+      ui: "prism",
       database: "none",
       auth: "none",
       addons: [],
@@ -145,6 +159,7 @@ describe("Wizard", () => {
       name: "shop",
       layout: "single",
       backend: "next",
+      ui: "prism",
       database: "none",
       auth: "none",
       addons: [],
@@ -172,6 +187,7 @@ describe("Wizard", () => {
       name: "shop",
       layout: "single",
       backend: "next",
+      ui: "prism",
       database: "none",
       auth: "none",
       addons: [],
@@ -203,6 +219,7 @@ describe("Wizard", () => {
       name: "shop",
       layout: "single",
       backend: "next",
+      ui: "prism",
       addons: [],
       lint: "biome",
       packageManager: "pnpm",

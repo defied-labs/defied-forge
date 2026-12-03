@@ -107,6 +107,7 @@ function packageFragments(
 const SINGLE_VALUE_FIELDS = {
   layout: true,
   backend: true,
+  ui: true,
   database: true,
   auth: true,
   lint: true,
