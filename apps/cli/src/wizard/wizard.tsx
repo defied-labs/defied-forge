@@ -1,7 +1,11 @@
 import {
   ConfirmInput,
+  GitGraph,
   KeyHints,
   MultiSelect,
+  Parcel,
+  type Pick,
+  PickList,
   Select,
   StatusMessage,
   StepHeader,
@@ -13,6 +17,7 @@ import {
   availableChoices,
   type ConfigField,
   finalizeConfig,
+  labelFor,
   missingFields,
   missingRunOptions,
   type PartialConfig,
@@ -128,8 +133,52 @@ export function Wizard({ initial, initialRun = {}, onDone, onCancel }: WizardPro
       <Confirm decided={decided} run={withRunDefaults(run)} canGoBack={canGoBack} onDone={onDone} onCancel={onCancel} />
     );
   }
+  const renderStep = (current: Question) =>
+    stepFor(current, { index, total: questions.length, canGoBack, decided, previous, answer, answerRun });
 
-  const position = { current: index + 1, total: questions.length, canGoBack };
+  // What this wizard run has added so far, in the order it was asked.
+  const picks = questions.slice(0, index).map((asked): Pick => {
+    if (asked.kind === "run") {
+      const step = RUN_STEPS.find((candidate) => candidate.option === asked.option) as RunStepDefinition;
+      return { label: step.title, value: run[asked.option] ? "Yes" : "No" };
+    }
+    if (asked.field === "name") return { label: "Name", value: decided.name ?? "" };
+    const { field } = asked;
+    const step = STEPS.find((candidate) => candidate.field === field) as StepDefinition;
+    const raw = decided[field];
+    const values = Array.isArray(raw) ? raw : [raw ?? ""];
+    return { label: step.title, value: values.map((value) => labelFor(field, value)).join(", ") || "None" };
+  });
+  return (
+    <Box flexDirection="column" gap={1}>
+      <PickList items={picks} />
+      {renderStep(question)}
+    </Box>
+  );
+}
+
+/** The step for one question. A function of the wizard's state, not a component: steps keep their own keys. */
+function stepFor(
+  question: Question,
+  {
+    index,
+    total,
+    canGoBack,
+    decided,
+    previous,
+    answer,
+    answerRun,
+  }: Readonly<{
+    index: number;
+    total: number;
+    canGoBack: boolean;
+    decided: PartialConfig;
+    previous: Readonly<Record<string, unknown>>;
+    answer: (field: string, value: unknown) => void;
+    answerRun: (option: RunOption, value: boolean) => void;
+  }>,
+) {
+  const position = { current: index + 1, total, canGoBack };
   if (question.kind === "run") {
     const step = RUN_STEPS.find((candidate) => candidate.option === question.option) as RunStepDefinition;
     const last = previous[step.option];
@@ -178,6 +227,8 @@ function RunStep({
   initial,
   onSubmit,
 }: StepPosition & Readonly<{ step: RunStepDefinition; initial: boolean; onSubmit: (value: boolean) => void }>) {
+  // Saying yes to git draws the first commit before moving on.
+  const [committing, setCommitting] = useState(false);
   return (
     <Box flexDirection="column" gap={1}>
       <StepHeader current={current} total={total} title={step.title} description={step.description} />
@@ -185,10 +236,12 @@ function RunStep({
         <ThemedText tone="text">{step.question} </ThemedText>
         <ConfirmInput
           defaultChoice={initial ? "confirm" : "cancel"}
-          onConfirm={() => onSubmit(true)}
+          isDisabled={committing}
+          onConfirm={() => (step.option === "git" ? setCommitting(true) : onSubmit(true))}
           onCancel={() => onSubmit(false)}
         />
       </Box>
+      {committing ? <GitGraph branch="main" onDone={() => onSubmit(true)} /> : null}
       <KeyHints hints={hintsFor(RUN_HINTS, canGoBack)} />
     </Box>
   );
@@ -242,14 +295,31 @@ function ChoiceStep({ current, total, canGoBack, step, decided, previous, onSubm
   const selected = Array.isArray(previous)
     ? previous.filter((value): value is string => values.includes(value))
     : values;
+  // Docker travels as a parcel: wrapped while it is selected, shipped on Enter.
+  const [picked, setPicked] = useState<readonly string[]>(selected);
+  const [shipping, setShipping] = useState<string[] | null>(null);
+  const boxed = step.multiple && picked.includes("docker");
   return (
     <Box flexDirection="column" gap={1}>
       <StepHeader current={current} total={total} title={step.title} description={step.description} />
       {step.multiple ? (
-        <MultiSelect options={options} defaultValue={selected} onSubmit={onSubmit} />
+        <MultiSelect
+          options={options}
+          defaultValue={selected}
+          isDisabled={shipping !== null}
+          onChange={setPicked}
+          onSubmit={(value) => (value.includes("docker") ? setShipping(value) : onSubmit(value))}
+        />
       ) : (
         <Select options={options} onChange={onSubmit} />
       )}
+      {boxed ? (
+        <Parcel
+          label={labelFor("addons", "docker")}
+          shipping={shipping !== null}
+          onShipped={() => onSubmit(shipping ?? [])}
+        />
+      ) : null}
       <KeyHints hints={hintsFor(step.multiple ? MULTI_HINTS : SELECT_HINTS, canGoBack)} />
     </Box>
   );

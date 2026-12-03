@@ -21,7 +21,7 @@ import { Box, type Instance, render, renderToString } from "ink";
 import type { ReactNode } from "react";
 import { TAGLINE, VERSION } from "../meta.js";
 import { type Answers, Wizard } from "../wizard/wizard.js";
-import { ErrorList, EXIT, materialize } from "./materialize.js";
+import { ErrorList, EXIT, materialize, spinner } from "./materialize.js";
 
 export { EXIT } from "./materialize.js";
 
@@ -86,6 +86,7 @@ export async function runCreate(name: string | undefined, options: CreateOptions
   return materialize(config, resolved.value.run, resolve(io.cwd, config.name), {
     out: (node) => print(io.stdout, node),
     err: (node) => print(io.stderr, node),
+    busy: spinner(io.stdout, theme),
   });
 }
 
@@ -125,18 +126,18 @@ function runWizard(
 ): Promise<Result<Answers> | "cancelled"> {
   return new Promise((settle) => {
     let instance: Instance | undefined;
-    let settled = false;
+    let result: Result<Answers> | "cancelled" | undefined;
+    // Settles once Ink has let go of the terminal: the spinners that follow render on the same stdout.
     const finish = (value: Result<Answers> | "cancelled") => {
-      if (settled) return;
-      settled = true;
-      settle(value);
+      if (result !== undefined) return;
+      result = value;
       setImmediate(() => instance?.unmount());
     };
 
     instance = render(
       <DefiedProvider theme={theme}>
         <Box flexDirection="column" gap={1}>
-          <Banner title="Defied Forge" version={VERSION} tagline={TAGLINE} />
+          <Banner title="Defied Forge" version={VERSION} tagline={TAGLINE} animate />
           <Wizard initial={initial} initialRun={initialRun} onDone={finish} onCancel={() => finish("cancelled")} />
         </Box>
       </DefiedProvider>,
@@ -148,12 +149,14 @@ function runWizard(
       },
     );
     instance.waitUntilExit().then(
-      () => finish("cancelled"),
+      () => settle(result ?? "cancelled"),
       (error: unknown) =>
-        finish({
-          ok: false,
-          errors: [error instanceof Error ? error.message : String(error)],
-        }),
+        settle(
+          result ?? {
+            ok: false,
+            errors: [error instanceof Error ? error.message : String(error)],
+          },
+        ),
     );
   });
 }

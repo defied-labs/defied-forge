@@ -1,6 +1,6 @@
 import { renderToString, Text } from "ink";
 import { render } from "ink-testing-library";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   Badge,
   Banner,
@@ -35,6 +35,15 @@ describe("Banner", () => {
     expect(stripAnsi(frame)).toContain("Build production-ready applications in minutes.");
     // The title text itself (not just the border) carries the accent color.
     expect(frame).toContain(`${fg(dark.tones.accent)}◆ defied`);
+  });
+
+  it("types the text in when animated, at a fixed width", async () => {
+    const { lastFrame, frames } = renderDark(<Banner title="defied" version="0.1.0" tagline="Build apps." animate />);
+    const width = (frame: string) => stripAnsi(frame).split("\n")[0]?.length;
+    expect(stripAnsi(frames[0] ?? "")).not.toContain("defied");
+    await vi.waitFor(() => expect(stripAnsi(lastFrame() ?? "")).toContain("Build apps."));
+    expect(stripAnsi(lastFrame() ?? "")).toContain("◆ defied v0.1.0");
+    expect(new Set(frames.map(width)).size).toBe(1);
   });
 });
 

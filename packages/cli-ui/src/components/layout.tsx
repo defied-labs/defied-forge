@@ -2,23 +2,38 @@ import { Box, Text } from "ink";
 import type { ReactNode } from "react";
 import type { StatusTone } from "../palette.js";
 import { usePalette } from "../provider.js";
+import { useOneShot } from "./motion.js";
 import { ThemedText } from "./typography.js";
 
-export type BannerProps = Readonly<{ title: string; tagline?: string; version?: string }>;
+export type BannerProps = Readonly<{
+  title: string;
+  tagline?: string;
+  version?: string;
+  /** Types the text in once (live renders only). Off by default, and for screen readers. */
+  animate?: boolean;
+}>;
+
+/** Characters revealed per tick: the whole banner is typed in about half a second. */
+const REVEAL_STEP = 2;
 
 /** Brand header shown once at the top of a command. */
-export function Banner({ title, tagline, version }: BannerProps) {
+export function Banner({ title, tagline, version, animate = false }: BannerProps) {
   const palette = usePalette();
+  const length = Math.max(title.length, tagline?.length ?? 0);
+  const tick = useOneShot(Math.ceil(length / REVEAL_STEP), { active: animate });
+  const shown = animate ? tick * REVEAL_STEP : length;
+  // Padded to the full width, so the box does not grow while the text is typed.
+  const reveal = (text: string) => (shown >= text.length ? text : text.slice(0, shown).padEnd(text.length));
   return (
     <Box flexDirection="column" borderStyle="round" borderColor={palette.tones.accent} paddingX={1}>
       <Text>
         <ThemedText tone="accent" bold>
           {"◆ "}
-          {title}
+          {reveal(title)}
         </ThemedText>
-        {version ? <ThemedText tone="muted"> v{version}</ThemedText> : null}
+        {version && shown >= title.length ? <ThemedText tone="muted"> v{version}</ThemedText> : null}
       </Text>
-      {tagline ? <ThemedText tone="muted">{tagline}</ThemedText> : null}
+      {tagline ? <ThemedText tone="muted">{reveal(tagline)}</ThemedText> : null}
     </Box>
   );
 }

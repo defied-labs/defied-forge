@@ -6,7 +6,7 @@ import { renderToString } from "ink";
 import type { ReactNode } from "react";
 import { CONFIG_FILE, MAX_FORGE_JSON_BYTES, parseForgeJson } from "../forge-json.js";
 import type { Io } from "./create.js";
-import { ErrorList, EXIT, materialize } from "./materialize.js";
+import { ErrorList, EXIT, materialize, spinner } from "./materialize.js";
 
 export type GenerateOptions = Readonly<{ config?: string; git?: boolean; install?: boolean; theme?: string }>;
 
@@ -46,6 +46,7 @@ export async function runGenerate(target: string | undefined, options: GenerateO
   return materialize(config, run, destination, {
     out: (node) => print(io.stdout, node),
     err: (node) => print(io.stderr, node),
+    busy: spinner(io.stdout, theme),
   });
 }
 

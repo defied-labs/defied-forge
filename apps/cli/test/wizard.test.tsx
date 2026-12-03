@@ -43,6 +43,7 @@ describe("Wizard", () => {
 
     await wizard.press(DOWN, ENTER); // Turborepo
     await wizard.waitFor("2/10 · Backend");
+    await wizard.waitFor("✔ Layout Turborepo"); // each answer joins the list above the step
     await wizard.press(DOWN, DOWN, ENTER); // NestJS
     await wizard.waitFor("3/10 · UI library");
     await wizard.press(DOWN, ENTER); // shadcn/ui
@@ -52,6 +53,7 @@ describe("Wizard", () => {
     expect(wizard.lastFrame()).not.toContain("Better Auth"); // hidden: no database
     await wizard.press(ENTER); // None (only option)
     await wizard.waitFor("6/10 · Addons");
+    await wizard.waitFor("Docker is gift-wrapped"); // selected by default: boxed, shipped on Enter
     await wizard.press(ENTER); // keep all
     await wizard.waitFor("7/10 · Linter");
     await wizard.press(DOWN, ENTER); // ESLint + Prettier
@@ -170,6 +172,7 @@ describe("Wizard", () => {
     await wizard.waitFor("1/2 · Git");
     expect(wizard.lastFrame()).toContain("Initialize a git repository?");
     await wizard.press(ENTER);
+    await wizard.waitFor("first commit ready"); // yes draws the commit graph before moving on
     await wizard.waitFor("2/2 · Install");
     await wizard.press(ENTER);
     await wizard.waitFor("Your project");

@@ -19,6 +19,7 @@ export {
   Summary,
   type SummaryItem,
 } from "./components/layout.js";
+export { GitGraph, Parcel, type ParcelProps, type Pick, PickList, useOneShot } from "./components/motion.js";
 export { type KeyHint, KeyHints, ThemedText, type ThemedTextProps } from "./components/typography.js";
 export {
   type CliPalette,

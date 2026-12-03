@@ -1,9 +1,10 @@
 import { basename } from "node:path";
-import { StatusMessage, ThemedText } from "@defied-forge/cli-ui";
+import type { ThemeName } from "@defied/prism-tokens";
+import { DefiedProvider, Spinner, StatusMessage, ThemedText } from "@defied-forge/cli-ui";
 import { describeSelection, GeneratorError, type NextStep } from "@defied-forge/generator";
 import type { PackageManager, ProjectConfig, RunOptions } from "@defied-forge/stack-config";
 import { generateProject, PACKAGE_MANAGERS } from "@defied-forge/templates";
-import { Box } from "ink";
+import { Box, render } from "ink";
 import type { ReactNode } from "react";
 import { CONFIG_FILE, forgeJson } from "../forge-json.js";
 import { LOCAL_ENV_FILE, localEnvFile } from "../writer/local-env.js";
@@ -15,7 +16,29 @@ export const EXIT = { ok: 0, error: 1, cancelled: 130 } as const;
 export type Printer = Readonly<{
   out: (node: ReactNode) => void;
   err: (node: ReactNode) => void;
+  /** Shows that `work` is running; resolves to its result. */
+  busy: <T>(label: string, work: Promise<T>) => Promise<T>;
 }>;
+
+/** A spinner while the work runs, erased when it settles (the outcome line replaces it). Terminals only. */
+export function spinner(stdout: NodeJS.WriteStream, theme: ThemeName): Printer["busy"] {
+  return async (label, work) => {
+    if (!stdout.isTTY) return work;
+    const instance = render(
+      <DefiedProvider theme={theme}>
+        <Spinner label={label} />
+      </DefiedProvider>,
+      { stdout, exitOnCtrlC: false },
+    );
+    try {
+      return await work;
+    } finally {
+      instance.clear();
+      instance.unmount();
+      await instance.waitUntilExit();
+    }
+  };
+}
 
 /**
  * Generates the project for `config` into `target`, then runs the chosen
@@ -45,13 +68,13 @@ export async function materialize(
     [CONFIG_FILE, forgeJson(config)],
     ...(env === undefined ? [] : [[`${generated.envDir}${LOCAL_ENV_FILE}`, env] as const]),
   ]);
-  const written = await writeProject(target, tree);
+  const folder = basename(target);
+  const written = await print.busy(`Creating ${folder}/`, writeProject(target, tree));
   if (!written.ok) {
     print.err(<ErrorList errors={written.errors} />);
     return EXIT.error;
   }
 
-  const folder = basename(target);
   print.out(
     <StatusMessage variant="success">
       Created {folder}/ ({tree.size} files)
@@ -68,7 +91,7 @@ export async function materialize(
 
   const install = run.install ? await installDependencies(target, config.packageManager) : undefined;
   if (install) print.out(<Outcome outcome={install} failure="error" />);
-  const git = run.git ? await initGit(target) : undefined;
+  const git = run.git ? await print.busy("Initializing git", initGit(target)) : undefined;
   if (git) print.out(<Outcome outcome={git} failure="warning" />);
 
   print.out(
