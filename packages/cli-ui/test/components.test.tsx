@@ -126,7 +126,7 @@ describe("theme wiring", () => {
     const other = lines.find((line) => line.includes("SQLite")) ?? "";
     // Both the focus indicator and the focused label are accent; the unfocused label is plain text.
     expect(focused).toMatch(
-      new RegExp(`${escape(fg(dark.tones.accent))}❯.*${escape(fg(dark.tones.accent))}.*Postgres`),
+      new RegExp(`${escapeRegExp(fg(dark.tones.accent))}❯.*${escapeRegExp(fg(dark.tones.accent))}.*Postgres`),
     );
     expect(other).toContain(fg(dark.tones.text));
     expect(other).not.toContain(fg(dark.tones.accent));
@@ -154,14 +154,16 @@ describe("theme wiring", () => {
   });
 
   it("usePalette fails loudly outside the provider", () => {
-    function Orphan() {
-      usePalette();
-      return <Text>never</Text>;
-    }
     expect(() => renderToString(<Orphan />)).toThrow(/inside <DefiedProvider>/);
   });
 });
 
-function escape(text: string): string {
+/** Uses the palette without a DefiedProvider above it. */
+function Orphan() {
+  usePalette();
+  return <Text>never</Text>;
+}
+
+function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

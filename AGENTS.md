@@ -74,6 +74,7 @@ defied-forge/
 - `pnpm dev` - Start development server
 - `pnpm build` - Build for production
 - `pnpm test` - Run tests (all workspaces via turbo)
+- `pnpm lint` / `pnpm format` - Biome check / fix (`biome.jsonc`; CI runs `biome ci .`). Template sources, generated files, vendored Prism/React Bits and Markdown are excluded: Biome rewrites changeset front matter into a heading. `biome migrate` turns `recommended: true` into `preset: "none"` (all rules off): keep `preset: "recommended"`.
 - `pnpm dev:cli` - Build and run `forge create`
 
 ## Better Fullstack project context

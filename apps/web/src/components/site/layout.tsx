@@ -23,7 +23,7 @@ export function Section({ id, eyebrow, title, description, className = "", child
       <Container>
         {eyebrow || title || description ? (
           <header className="mb-10 flex max-w-2xl flex-col gap-3">
-            {eyebrow ? <Eyebrow>// {eyebrow}</Eyebrow> : null}
+            {eyebrow ? <Eyebrow>{`// ${eyebrow}`}</Eyebrow> : null}
             {title ? (
               <div id={headingId}>
                 <Display>{title}</Display>

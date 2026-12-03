@@ -30,6 +30,6 @@
   },
   "formatter": { "enabled": true, "indentStyle": "space", "lineWidth": 120 },
   "css": { "parser": { "tailwindDirectives": true } },
-  "linter": { "enabled": true, "rules": { "recommended": true } },
+  "linter": { "enabled": true, "rules": { "preset": "recommended" } },
   "assist": { "actions": { "source": { "organizeImports": "on" } } }
 }

@@ -38,6 +38,7 @@ export function CommandBox({ command, label = "Command", wrap = false, className
   };
 
   return (
+    // biome-ignore lint/a11y/useSemanticElements: a command and its copy button, not a form: <fieldset> would add form semantics and default borders/margins.
     <div
       role="group"
       aria-label={label}

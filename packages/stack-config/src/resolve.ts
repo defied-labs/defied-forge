@@ -14,7 +14,7 @@ import {
   projectConfigSchema,
   projectNameSchema,
 } from "./schema";
-import { availableChoices, type PartialConfig, STEPS } from "./steps";
+import { availableChoices, type PartialConfig, STEPS, type StepDefinition } from "./steps";
 
 /** Raw option values exactly as commander hands them over. */
 export type RawFlags = Readonly<{
@@ -119,13 +119,21 @@ export function missingFields(config: PartialConfig): (ConfigField | "name")[] {
 
 /** Fills every missing field with its default, falling back to the first compatible choice. */
 export function withDefaults(config: PartialConfig): PartialConfig {
-  return STEPS.reduce<PartialConfig>((acc, step) => {
-    if (acc[step.field] !== undefined) return acc;
-    if (step.multiple) return { ...acc, [step.field]: [...DEFAULTS.addons] };
-    const allowed = availableChoices(step, acc).map((choice) => choice.value);
-    const preferred = DEFAULTS[step.field] as string;
-    return { ...acc, [step.field]: allowed.includes(preferred) ? preferred : allowed[0] };
-  }, config);
+  // In wizard order: each step's choices depend on the answers before it. A new object per step (never mutated).
+  let resolved = config;
+  for (const step of STEPS) {
+    if (resolved[step.field] !== undefined) continue;
+    const value = step.multiple ? [...DEFAULTS.addons] : preferredChoice(step, resolved);
+    resolved = { ...resolved, [step.field]: value };
+  }
+  return resolved;
+}
+
+/** The step's default when the earlier answers allow it, otherwise its first compatible choice. */
+function preferredChoice(step: StepDefinition, earlier: PartialConfig): string | undefined {
+  const allowed = availableChoices(step, earlier).map((choice) => choice.value);
+  const preferred = DEFAULTS[step.field] as string;
+  return allowed.includes(preferred) ? preferred : allowed[0];
 }
 
 /** Final gate: the full schema, including compatibility rules. */
@@ -147,13 +155,15 @@ export function finalizeConfig(config: PartialConfig): Result<ProjectConfig> {
  * Used by the web builder so a click can never leave the config invalid.
  */
 export function reconcileConfig(config: ProjectConfig): ProjectConfig {
-  return STEPS.reduce<ProjectConfig>((acc, step, index) => {
-    if (step.multiple) return acc;
-    const earlier = Object.fromEntries(STEPS.slice(0, index).map((s) => [s.field, acc[s.field]])) as PartialConfig;
+  let reconciled = config;
+  for (const [index, step] of STEPS.entries()) {
+    if (step.multiple) continue;
+    const earlier = Object.fromEntries(
+      STEPS.slice(0, index).map((s) => [s.field, reconciled[s.field]]),
+    ) as PartialConfig;
     const allowed = availableChoices(step, earlier).map((choice) => choice.value);
-    const current = acc[step.field] as string;
-    if (allowed.includes(current)) return acc;
-    const preferred = DEFAULTS[step.field] as string;
-    return { ...acc, [step.field]: allowed.includes(preferred) ? preferred : allowed[0] };
-  }, config);
+    if (allowed.includes(reconciled[step.field] as string)) continue;
+    reconciled = { ...reconciled, [step.field]: preferredChoice(step, earlier) };
+  }
+  return reconciled;
 }
