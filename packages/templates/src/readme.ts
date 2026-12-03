@@ -11,18 +11,23 @@ const dbPlaces = (inPackage: boolean) =>
     ? { dir: "packages/db/src", schema: "packages/db/src/schema.ts", env: "the root `.env`" }
     : { dir: "src/db", schema: "src/db/schema.ts", env: "the web app's `.env`" };
 
-export const README_DATABASE = (withDocker: boolean, inPackage: boolean) => {
+/** The database scripts: migrations from the first run, so development and production create tables the same way. */
+const DB_SCRIPTS_README = `- \`db:migrate\` applies the migrations in \`drizzle/\` (the first one ships with the project). In production run it
+  before starting a new version; with Docker, compose's \`migrate\` service runs it before the app starts.
+- \`db:generate\` writes a new migration to \`drizzle/\` after you change the schema; commit it.
+- \`db:push\` applies the schema directly, without migrations: for prototyping on a throwaway database only. Don't mix
+  it with \`db:migrate\` on the same database (the migration then finds its tables already there).
+- \`db:studio\` opens a data browser.
+`;
+
+export const README_DATABASE =(withDocker: boolean, inPackage: boolean) => {
   const at = dbPlaces(inPackage);
   return `
 ## Database
 
 PostgreSQL through Drizzle ORM. Tables live in \`${at.dir}\`: export new ones from \`${at.schema}\`.
 ${withDocker ? `\nStart a local Postgres with \`docker compose up -d db\` (it matches \`DATABASE_URL\` in ${at.env}).\n` : `\nSet \`DATABASE_URL\` in ${at.env} to your Postgres.\n`}
-- \`db:push\` syncs the schema to the database in \`DATABASE_URL\`. Development only: it can drop columns.
-- \`db:generate\` writes SQL migrations to \`drizzle/\`; commit them.
-- \`db:migrate\` applies those migrations. Run it against production before deploying a schema change.
-- \`db:studio\` opens a data browser.
-`;
+${DB_SCRIPTS_README}`;
 };
 
 export const README_SQLITE = (inPackage: boolean) => {
@@ -36,11 +41,7 @@ export const README_SQLITE = (inPackage: boolean) => {
 SQLite through Drizzle ORM and libSQL: the database is ${file}. Tables live in
 \`${at.dir}\`: export new ones from \`${at.schema}\`. \`DATABASE_URL\` also accepts a hosted libSQL (Turso) URL.
 
-- \`db:push\` syncs the schema to the database in \`DATABASE_URL\`. Development only: it can drop columns.
-- \`db:generate\` writes SQL migrations to \`drizzle/\`; commit them.
-- \`db:migrate\` applies those migrations. Run it against production before deploying a schema change.
-- \`db:studio\` opens a data browser.
-`;
+${DB_SCRIPTS_README}`;
 };
 
 export const README_TURBOREPO = `
@@ -57,7 +58,24 @@ export const README_AUTH = `
 
 Better Auth with email and password: \`/sign-up\`, \`/sign-in\`, and the session on the home page.
 Server code reads the session with \`getAuth().api.getSession({ headers })\` from \`src/lib/auth.ts\`;
-client components use \`authClient\` from \`src/lib/auth-client.ts\`. Add OAuth providers in \`src/lib/auth.ts\`.
+client components use \`authClient\` from \`src/lib/auth-client.ts\`.
+
+### Sign in with GitHub or Google
+
+Both are wired in and off until configured: set a provider's client ID and secret in \`.env\` and restart, and its
+"Continue with" button appears on \`/sign-in\` and \`/sign-up\`.
+
+- GitHub: New OAuth App at https://github.com/settings/developers. Callback URL:
+  \`http://localhost:3000/api/auth/callback/github\`. Set \`GITHUB_CLIENT_ID\` and \`GITHUB_CLIENT_SECRET\`.
+- Google: OAuth client ID (Web application) at https://console.cloud.google.com/apis/credentials. Authorized redirect
+  URI: \`http://localhost:3000/api/auth/callback/google\`. Set \`GOOGLE_CLIENT_ID\` and \`GOOGLE_CLIENT_SECRET\`.
+
+An account created with email and password is not linked to a GitHub/Google sign-in with the same email: emails
+aren't verified, so linking would hand the account to whoever registered the address first. Add email verification
+before relaxing \`accountLinking\` in \`src/lib/auth.ts\`.
+
+In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`). Other providers Better Auth supports
+(Discord, Microsoft...) follow the same pattern in \`src/lib/oauth.ts\`.
 
 ### Deploying
 

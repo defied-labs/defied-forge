@@ -2,6 +2,8 @@
 # Rewritten by `prism sync` and by Forge (any depth, so apps/web/... in a monorepo too):
 **/src/components/ui
 **/prism.json
+# Written by drizzle-kit (db:generate):
+**/drizzle/meta
 forge.json
 # Lockfiles:
 pnpm-lock.yaml

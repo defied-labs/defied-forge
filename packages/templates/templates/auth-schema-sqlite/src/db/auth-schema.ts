@@ -75,3 +75,12 @@ export const verification = sqliteTable(
   },
   (table) => [index("verification_identifier_idx").on(table.identifier)],
 );
+
+// Rate limiting counters (Better Auth `rateLimit.storage: "database"`): they survive restarts and are shared by every
+// instance of the app, unlike the in-memory default.
+export const rateLimit = sqliteTable("rate_limit", {
+  id: text("id").primaryKey(),
+  key: text("key").notNull().unique(),
+  count: integer("count").notNull(),
+  lastRequest: integer("last_request").notNull(),
+});

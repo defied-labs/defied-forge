@@ -14,11 +14,27 @@ function databaseImports(config: ProjectConfig): Record<string, string> {
     : { "auth-db-imports": 'import { db } from "@/db";\nimport * as schema from "@/db/schema";' };
 }
 
+/**
+ * OAuth credentials, empty by default: each provider turns on when both its ID and secret are set (src/lib/oauth.ts),
+ * so OAuth is not a menu option and doesn't multiply the build matrix.
+ */
+const OAUTH_ENV = [
+  { name: "GitHub", prefix: "GITHUB", id: "github", console: "https://github.com/settings/developers" },
+  { name: "Google", prefix: "GOOGLE", id: "google", console: "https://console.cloud.google.com/apis/credentials" },
+].flatMap(({ name, prefix, id, console: url }) => [
+  {
+    key: `${prefix}_CLIENT_ID`,
+    example: "",
+    description: `${name} sign-in (optional, with ${prefix}_CLIENT_SECRET). Create an OAuth app at ${url}; callback URL: http://localhost:3000/api/auth/callback/${id}.`,
+  },
+  { key: `${prefix}_CLIENT_SECRET`, example: "", description: `${name} OAuth client secret. Never commit the real value.` },
+]);
+
 /** Better Auth's Drizzle provider for each database it can run on. */
 const PROVIDER: Partial<Record<ProjectConfig["database"], string>> = { "postgres-drizzle": "pg", "sqlite-drizzle": "sqlite" };
 
 /**
- * Better Auth with email + password on the project's Drizzle database: server instance,
+ * Better Auth with email + password (and GitHub/Google when their credentials are set) on the project's Drizzle database: server instance,
  * /api/auth route, client, sign-in/sign-up pages and the session on the home page.
  * The tables come from the matching schema module below.
  */
@@ -51,6 +67,7 @@ export const authBetterAuth: Module = {
       example: "",
       description: "Comma-separated IPs/CIDRs of proxies that append to x-forwarded-for (e.g. your load balancer). Empty: none.",
     },
+    ...OAUTH_ENV,
   ],
   slots: (config) => ({
     ...databaseImports(config),
@@ -58,7 +75,7 @@ export const authBetterAuth: Module = {
     "schema-exports": 'export * from "./auth-schema";',
     "home-imports": 'import { AuthStatus } from "@/components/auth/auth-status";',
     "home-actions": "<AuthStatus />",
-    "home-included": '"Better Auth: email and password sign-in",',
+    "home-included": '"Better Auth: email and password, GitHub and Google when configured",',
     "readme-sections": README_AUTH,
   }),
 };

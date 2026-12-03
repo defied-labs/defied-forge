@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ProjectConfig, RunOptions } from "@defied-forge/stack-config";
 import { PACKAGE_MANAGERS } from "@defied-forge/templates";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -22,6 +22,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 const BIN = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 const MINUTES = 60_000;
 const SKIP_DOCKER = process.env.FORGE_SKIP_DOCKER === "1";
+const FAKE_GITHUB = { GITHUB_CLIENT_ID: "forge-test-client", GITHUB_CLIENT_SECRET: "forge-test-secret" };
 const ARGS = (process.env.FORGE_BUILD_ARGS ?? "").split(/\s+/).filter(Boolean);
 const SECRET_VARS = ["BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "DATABASE_URL"];
 /**
@@ -171,8 +172,8 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
   beforeAll(async () => {
     await startDatabase();
     if (config.database !== "none") {
-      const push = runScript("db:push");
-      if (push.code !== 0) throw new Error(`db:push failed:\n${push.output}`);
+      const push = runScript("db:migrate");
+      if (push.code !== 0) throw new Error(`db:migrate failed:\n${push.output}`);
     }
     // The CI check builds in its own clone, so this folder needs its own production build.
     const build = runScript("build");
@@ -184,7 +185,8 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
     // node + next's bin directly (no shell), so kill() stops the server on every OS. Secrets come from the root .env.
     server = spawn(process.execPath, [nextBin(), "start", "--port", String(port)], {
       cwd: join(app, webDir),
-      env: env({ BETTER_AUTH_URL: base, ...(apiUrl ? { API_URL: apiUrl } : {}) }),
+      // Fake GitHub credentials (Google left unset): proves the OAuth wiring without a real app or the network.
+      env: env({ BETTER_AUTH_URL: base, ...FAKE_GITHUB, ...(apiUrl ? { API_URL: apiUrl } : {}) }),
       stdio: ["ignore", "pipe", "pipe"],
     });
     let log = "";
@@ -248,6 +250,37 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
 
     const wrong = await authPost(base, "sign-in/email", { email, password: "not the password" });
     expect(wrong.status).toBe(401);
+  });
+
+  it.runIf(hasAuth)("OAuth: a configured provider sends you to its authorize URL, an unconfigured one stays off", async () => {
+    const github = await authPost(base, "sign-in/social", { provider: "github", callbackURL: "/" });
+    expect(github.status, await github.clone().text()).toBe(200);
+    const { url } = (await github.json()) as { url: string };
+    const authorize = new URL(url);
+    expect(`${authorize.origin}${authorize.pathname}`).toBe("https://github.com/login/oauth/authorize");
+    expect(authorize.searchParams.get("client_id")).toBe(FAKE_GITHUB.GITHUB_CLIENT_ID);
+    expect(authorize.searchParams.get("redirect_uri")).toBe(`${base}/api/auth/callback/github`);
+
+    const google = await authPost(base, "sign-in/social", { provider: "google", callbackURL: "/" });
+    expect(google.ok).toBe(false);
+
+    // React separates the two text nodes with <!-- -->: "Continue with <!-- -->GitHub".
+    const signIn = (await (await fetch(`${base}/sign-in`)).text()).replaceAll("<!-- -->", "");
+    expect(signIn).toContain("Continue with GitHub");
+    expect(signIn).not.toContain("Continue with Google");
+  });
+
+  it.runIf(hasAuth)("rate limiting blocks a burst of sign-ins and keeps its counters in the database (rate_limit)", async () => {
+    // A client IP of its own (Better Auth reads x-forwarded-for by default), so earlier tests don't share its counter.
+    const ip = `203.0.113.${1 + (randomBytes(1)[0] ?? 0) % 254}`;
+    const statuses: number[] = [];
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const response = await authPost(base, "sign-in/email", { email: "nobody@example.com", password: "not the password" }, { "x-forwarded-for": ip });
+      statuses.push(response.status);
+    }
+    // Better Auth allows 3 sign-in attempts per 10 seconds per IP.
+    expect(statuses).toContain(429);
+    expect(Number(sqlScalar("select count(*) from rate_limit"))).toBeGreaterThan(0);
   });
 
   afterAll(async () => {
@@ -329,6 +362,9 @@ function nextBin(): string {
 /** Postgres from the project's own compose file when it has one, otherwise a plain container matching .env. */
 async function startDatabase(): Promise<void> {
   if (config.database !== "postgres-drizzle") return;
+  // Another project's Postgres on 5432 would fail the bind deep inside compose: say which one, up front.
+  const holders = exec("docker", ["ps", "--filter", "publish=5432", "--format", "{{.Names}}"]).output.trim();
+  if (holders) throw new Error(`Port 5432 is taken by container(s): ${holders}. Stop them (docker stop ${holders}) and re-run.`);
   if (hasDocker) {
     const up = exec("docker", ["compose", "up", "--detach", "--wait", "db"]);
     if (up.code !== 0) throw new Error(`docker compose up db failed:\n${up.output}`);
@@ -357,8 +393,8 @@ async function startDatabase(): Promise<void> {
   }
 }
 
-function authPost(base: string, path: string, body: Record<string, string>) {
-  return fetch(`${base}/api/auth/${path}`, { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify(body) });
+function authPost(base: string, path: string, body: Record<string, string>, headers: Record<string, string> = {}) {
+  return fetch(`${base}/api/auth/${path}`, { method: "POST", headers: { "content-type": "application/json", origin: base, ...headers }, body: JSON.stringify(body) });
 }
 
 function sessionCookie(response: Response): string {
@@ -426,4 +462,23 @@ async function waitForPage(url: string, timeoutMs: number): Promise<string> {
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
   throw new Error(`${url} did not respond: ${String(last)}`);
+}
+
+/** One value from the running stack's database: psql in the Postgres container, or libSQL from the project itself. */
+function sqlScalar(query: string): string {
+  if (config.database === "postgres-drizzle") {
+    const psql = ["psql", "-U", "postgres", "-d", "app", "-tAc", query];
+    const result = hasDocker ? exec("docker", ["compose", "exec", "-T", "db", ...psql]) : exec("docker", ["exec", postgresContainer, ...psql]);
+    if (result.code !== 0) throw new Error(`psql failed:\n${result.output}`);
+    return result.output.trim();
+  }
+  // @libsql/client is installed where the database code lives: packages/db in a Turborepo, the app otherwise.
+  const cwd = config.layout === "turborepo" ? join(app, "packages/db") : app;
+  const script = `const { createClient } = await import("@libsql/client");
+const client = createClient({ url: ${JSON.stringify(pathToFileURL(join(app, "local.db")).href)} });
+const { rows } = await client.execute(${JSON.stringify(query)});
+console.log(Object.values(rows[0] ?? {})[0]);`;
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], { cwd, encoding: "utf8", env: env() });
+  if (result.status !== 0) throw new Error(`libSQL query failed:\n${result.stderr}`);
+  return result.stdout.trim();
 }

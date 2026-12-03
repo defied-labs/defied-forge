@@ -60,7 +60,7 @@ function slots(config: ProjectConfig): Record<string, string> {
   if (!authBetterAuth.when(config)) fills["schema-exports"] = "export {};";
   const compose = composeDatabase(config);
   if (addonDocker.when(config) && compose) {
-    fills["compose-services"] = composeService(PACKAGE_MANAGERS[config.packageManager].composeRun("db:push", "--force"), migrateWorkingDir(config));
+    fills["compose-services"] = composeService(PACKAGE_MANAGERS[config.packageManager].composeRun("db:migrate"), migrateWorkingDir(config));
     fills["compose-app-env"] = compose.environment;
     fills["compose-app"] = compose.rest;
     fills["compose-volumes"] = "volumes:\n  pgdata:";
@@ -72,7 +72,7 @@ function nextSteps(config: ProjectConfig): NextStep[] {
   const database: NextStep = addonDocker.when(config)
     ? { command: "docker compose up -d db", note: "start Postgres" }
     : { text: "Point DATABASE_URL in .env at your Postgres" };
-  return [database, { script: "db:push", note: "create the tables" }];
+  return [database, { script: "db:migrate", note: "create the tables" }];
 }
 
 /** Drizzle ORM on PostgreSQL through node-postgres, with drizzle-kit for schema changes. */
@@ -80,7 +80,7 @@ export const dbPostgresDrizzle: Module = {
   id: "db/postgres-drizzle",
   when: (config) => config.database === "postgres-drizzle",
   implements: () => ["database:postgres-drizzle"],
-  files: (config) => databaseFiles(config, TEMPLATE_FILES["db-postgres-drizzle"]),
+  files: (config) => databaseFiles(config, TEMPLATE_FILES["db-postgres-drizzle"], "pg"),
   packageJson: (config) =>
     databasePackageJson(config, { scripts: DB_SCRIPTS, dependencies: ["drizzle-orm", "pg"], devDependencies: ["drizzle-kit", "@types/pg"] }),
   env: [{ key: "DATABASE_URL", example: LOCAL_URL, description: "Postgres connection string." }],

@@ -39,7 +39,7 @@ const databaseLabels: Labels<(typeof DATABASES)[number]> = {
   none: { label: "None", hint: "No database" },
 };
 const authLabels: Labels<(typeof AUTHS)[number]> = {
-  "better-auth": { label: "Better Auth", hint: "Email + password, needs a database" },
+  "better-auth": { label: "Better Auth", hint: "Email + password, GitHub/Google optional; needs a database" },
   none: { label: "None", hint: "No authentication" },
 };
 const addonLabels: Labels<Addon> = {

@@ -18,6 +18,9 @@ import {
 import { describe, expect, it } from "vitest";
 import { collectTemplateFiles, renderFilesModule } from "../src/embed";
 import { MODULES, PNPM_VERSION, VERSIONS, generateProject } from "../src";
+import { TEMPLATE_FILES } from "../src/generated/files";
+import { MIGRATION_DIALECTS, type MigrationDialect, migrationInputHash } from "../src/migrations";
+import MIGRATIONS_LOCK from "../src/migrations.lock.json";
 
 /** `forge create shop --yes`. */
 const DEFAULT_STACK: ProjectConfig = { name: "shop", ...DEFAULTS, addons: [...DEFAULTS.addons] };
@@ -62,10 +65,10 @@ describe("golden: the default stack", () => {
     expect(tree.get(".env.example")).toMatch(/^BETTER_AUTH_SECRET=$/m);
   });
 
-  it("tells the user to start Postgres and push the schema", () => {
+  it("tells the user to start Postgres and apply the migrations", () => {
     expect(nextSteps).toEqual([
       { command: "docker compose up -d db", note: "start Postgres" },
-      { script: "db:push", note: "create the tables" },
+      { script: "db:migrate", note: "create the tables" },
     ]);
   });
 
@@ -275,6 +278,93 @@ function allConfigs(): ProjectConfig[] {
   return configs;
 }
 
+describe("production: migrations on deploy, rate limits in the database", () => {
+  it("the shipped migrations match the auth schemas (run `pnpm --filter @defied-forge/templates sync:migrations`)", () => {
+    for (const dialect of Object.keys(MIGRATION_DIALECTS) as MigrationDialect[]) {
+      const files = TEMPLATE_FILES[MIGRATION_DIALECTS[dialect].schemaTemplate] as Record<string, string>;
+      expect(migrationInputHash(dialect, files["src/db/auth-schema.ts"] ?? "", VERSIONS), dialect).toBe(MIGRATIONS_LOCK[dialect]);
+    }
+  });
+
+  it("drizzle/ sits next to drizzle.config: the initial migration with auth, an empty journal without", () => {
+    const withAuth = generateProject(DEFAULT_STACK).tree;
+    expect(withAuth.get("drizzle/0000_init.sql")).toContain('CREATE TABLE "rate_limit"');
+    expect(withAuth.get("drizzle/0000_init.sql")).toContain('CREATE TABLE "user"');
+    expect(JSON.parse(withAuth.get("drizzle/meta/_journal.json") ?? "").entries).toHaveLength(1);
+
+    const turbo = generateProject({ ...DEFAULT_STACK, layout: "turborepo", database: "sqlite-drizzle" }).tree;
+    expect(turbo.get("packages/db/drizzle/0000_init.sql")).toContain("CREATE TABLE `rate_limit`");
+
+    const noAuth = generateProject({ ...DEFAULT_STACK, auth: "none" }).tree;
+    expect([...noAuth.keys()].filter((path) => path.startsWith("drizzle/"))).toEqual(["drizzle/meta/_journal.json"]);
+    expect(JSON.parse(noAuth.get("drizzle/meta/_journal.json") ?? "").entries).toEqual([]);
+  });
+
+  it("compose's migrate service and the first next step apply migrations, never db:push", () => {
+    for (const database of ["postgres-drizzle", "sqlite-drizzle"] as const) {
+      const { tree, nextSteps } = generateProject({ ...DEFAULT_STACK, database });
+      const compose = tree.get("compose.yaml") ?? "";
+      expect(compose, database).toMatch(/db:migrate/);
+      expect(compose, database).not.toContain("db:push");
+      expect(nextSteps.map((step) => ("script" in step ? step.script : "")), database).toContain("db:migrate");
+      expect(nextSteps.map((step) => ("script" in step ? step.script : "")), database).not.toContain("db:push");
+    }
+  });
+
+  it("drizzle-kit's generated meta is left alone by Biome and Prettier", () => {
+    expect(generateProject(DEFAULT_STACK).tree.get("biome.json")).toContain('"!**/drizzle/meta"');
+    expect(generateProject({ ...DEFAULT_STACK, lint: "eslint" }).tree.get(".prettierignore")).toContain("**/drizzle/meta");
+  });
+
+  it("Better Auth keeps its rate-limit counters in the database, with the table in both schemas", () => {
+    expect(generateProject(DEFAULT_STACK).tree.get("src/lib/auth.ts")).toContain('rateLimit: { storage: "database" }');
+    expect(generateProject(DEFAULT_STACK).tree.get("src/db/auth-schema.ts")).toContain('pgTable("rate_limit"');
+    expect(generateProject({ ...DEFAULT_STACK, database: "sqlite-drizzle" }).tree.get("src/db/auth-schema.ts")).toContain('sqliteTable("rate_limit"');
+  });
+});
+
+describe("OAuth: GitHub and Google wired into Better Auth, off without credentials", () => {
+  it("auth.ts takes socialProviders from the configured env, in both layouts", () => {
+    for (const layout of ["single", "turborepo"] as const) {
+      const { tree } = generateProject({ ...DEFAULT_STACK, layout });
+      const web = layout === "single" ? "" : "apps/web/";
+      const auth = tree.get(`${web}src/lib/auth.ts`) ?? "";
+      expect(auth, layout).toContain("socialProviders: socialProviders(),");
+      // Unverified email sign-ups are never linked to an OAuth sign-in with the same email (account takeover).
+      expect(auth, layout).toContain("accountLinking: { requireLocalEmailVerified: true }");
+      const oauth = tree.get(`${web}src/lib/oauth.ts`) ?? "";
+      expect(oauth).toContain("credentials(process.env.GITHUB_CLIENT_ID, process.env.GITHUB_CLIENT_SECRET)");
+      expect(oauth).toContain("credentials(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET)");
+    }
+  });
+
+  it("the pages read the providers per request and pass them to the form", () => {
+    const { tree } = generateProject(DEFAULT_STACK);
+    for (const page of ["sign-in", "sign-up"]) {
+      const source = tree.get(`src/app/(auth)/${page}/page.tsx`) ?? "";
+      expect(source, page).toContain("await connection();");
+      expect(source, page).toContain("providers={enabledProviders()}");
+    }
+    expect(tree.get("src/components/auth/auth-form.tsx")).toContain("authClient.signIn.social({ provider");
+  });
+
+  it(".env.example documents the four variables empty, with the callback URLs; the local .env has no secret for them", () => {
+    const { tree, env } = generateProject(DEFAULT_STACK);
+    const example = tree.get(".env.example") ?? "";
+    for (const key of ["GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"]) {
+      expect(example).toMatch(new RegExp(`^${key}=$`, "m"));
+      expect(env.find((variable) => variable.key === key)?.local, key).toBeUndefined();
+    }
+    expect(example).toContain("http://localhost:3000/api/auth/callback/github");
+    expect(example).toContain("http://localhost:3000/api/auth/callback/google");
+    expect(tree.get("README.md")).toContain("### Sign in with GitHub or Google");
+  });
+
+  it("no OAuth variables without Better Auth", () => {
+    expect(generateProject({ ...DEFAULT_STACK, auth: "none" }).tree.get(".env.example") ?? "").not.toContain("GITHUB_CLIENT_ID");
+  });
+});
+
 describe("Turborepo: web, API and the shared database", () => {
   const turbo: ProjectConfig = { ...DEFAULT_STACK, layout: "turborepo", backend: "hono" };
 
@@ -318,6 +408,15 @@ describe("Turborepo: web, API and the shared database", () => {
     expect(tree.get("apps/api/src/health.ts")).not.toContain("@repo/db");
     expect(JSON.parse(tree.get("apps/api/package.json") ?? "").dependencies["@repo/db"]).toBeUndefined();
     expect([...tree.keys()].some((path) => path.startsWith("packages/"))).toBe(false);
+  });
+
+  it("the home page shows the API up whenever it answers, even when only its database is down (503, ok: false)", () => {
+    const { tree } = generateProject(turbo);
+    const status = tree.get("apps/web/src/components/api-status.tsx") ?? "";
+    expect(status).toContain('health === null ? "unreachable" : "up"');
+    expect(status).not.toContain("health.ok ?");
+    // A failed ping says why in the API's log instead of a bare "down".
+    expect(tree.get("packages/db/src/index.ts")).toContain('console.error("Database ping failed:"');
   });
 
   it("a change to the root .env invalidates turbo's build cache (task inputs are relative to each package)", () => {

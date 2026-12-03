@@ -11,7 +11,8 @@
     "check-types": "tsc --noEmit",
     "test": "vitest run",
     "embed": "node scripts/embed.mts",
-    "sync:prism": "node scripts/sync-prism.mts && node scripts/embed.mts"
+    "sync:prism": "node scripts/sync-prism.mts && node scripts/embed.mts",
+    "sync:migrations": "node scripts/sync-migrations.mts && node scripts/embed.mts"
   },
   "dependencies": {
     "@defied-forge/generator": "workspace:*",

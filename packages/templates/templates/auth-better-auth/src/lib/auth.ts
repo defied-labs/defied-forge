@@ -3,6 +3,7 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
 // forge:slot auth-db-imports
+import { socialProviders } from "./oauth";
 
 const list = (value: string | undefined) => {
   const items = (value ?? "")
@@ -20,6 +21,13 @@ function createAuth() {
   return betterAuth({
     // forge:slot auth-database
     emailAndPassword: { enabled: true },
+    // GitHub/Google, each only when its client ID and secret are set (src/lib/oauth.ts).
+    socialProviders: socialProviders(),
+    // Email sign-ups aren't verified, so a GitHub/Google sign-in with the same email must never be linked to them
+    // automatically: whoever registered that email with a password would get the account. Better Auth's default, pinned.
+    account: { accountLinking: { requireLocalEmailVerified: true } },
+    // Counters in the database (rate_limit table), not in memory: limits survive restarts and hold across instances.
+    rateLimit: { storage: "database" },
     advanced: {
       // Rate limiting keys on the client IP. Which header holds it depends on where the app runs:
       // see "Deploying" in the README before going live behind a proxy or CDN.

@@ -8,6 +8,7 @@
       "!**/dist",
       "!**/next-env.d.ts",
       "!**/prism.json",
+      "!**/drizzle/meta",
       "!forge.json",
       "!**/src/components/ui"
     ]

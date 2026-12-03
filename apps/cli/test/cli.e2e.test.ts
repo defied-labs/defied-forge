@@ -366,12 +366,12 @@ describe("project generation (built CLI)", () => {
     expect(run.stdout).toContain(`Created shop/ (${files.length} files)`);
     expect(run.stdout).not.toContain("Not generated yet");
     const steps = run.stdout.slice(run.stdout.indexOf("Next steps:")).split("\n").map((line) => line.trim()).filter(Boolean);
-    expect(steps).toEqual(["Next steps:", "cd shop", "pnpm install", "docker compose up -d db  (start Postgres)", "pnpm db:push  (create the tables)", "pnpm dev"]);
+    expect(steps).toEqual(["Next steps:", "cd shop", "pnpm install", "docker compose up -d db  (start Postgres)", "pnpm db:migrate  (create the tables)", "pnpm dev"]);
   });
 
   it.each([
-    ["npm", "npm run db:push", `npm@${NPM_VERSION} ci`, `npm@${NPM_VERSION} ci`],
-    ["bun", "bun run db:push", "bun install --frozen-lockfile", "bun install --frozen-lockfile"],
+    ["npm", "npm run db:migrate", `npm@${NPM_VERSION} ci`, `npm@${NPM_VERSION} ci`],
+    ["bun", "bun run db:migrate", "bun install --frozen-lockfile", "bun install --frozen-lockfile"],
   ])("a %s project uses %s in next steps, CI and Dockerfile", (pm, step, ciInstall, dockerInstall) => {
     const run = defied("create", "shop", "--yes", "--pm", pm, "--no-git");
     expect(run.code).toBe(0);

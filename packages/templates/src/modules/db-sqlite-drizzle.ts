@@ -34,7 +34,7 @@ function slots(config: ProjectConfig): Record<string, string> {
   if (!authBetterAuth.when(config)) fills["schema-exports"] = "export {};";
   const compose = composeDatabase(config);
   if (addonDocker.when(config) && compose) {
-    fills["compose-services"] = composeService(PACKAGE_MANAGERS[config.packageManager].shellRun("db:push", "--force"), migrateWorkingDir(config));
+    fills["compose-services"] = composeService(PACKAGE_MANAGERS[config.packageManager].shellRun("db:migrate"), migrateWorkingDir(config));
     fills["compose-app-env"] = compose.environment;
     fills["compose-app"] = compose.rest;
     fills["compose-volumes"] = "volumes:\n  sqlite:";
@@ -43,14 +43,14 @@ function slots(config: ProjectConfig): Record<string, string> {
   return fills;
 }
 
-const nextSteps = (): NextStep[] => [{ script: "db:push", note: "create the tables in local.db" }];
+const nextSteps = (): NextStep[] => [{ script: "db:migrate", note: "create the tables in local.db" }];
 
 /** Drizzle ORM on SQLite through libSQL (@libsql/client): a local file, no server to run. */
 export const dbSqliteDrizzle: Module = {
   id: "db/sqlite-drizzle",
   when: (config) => config.database === "sqlite-drizzle",
   implements: () => ["database:sqlite-drizzle"],
-  files: (config) => databaseFiles(config, TEMPLATE_FILES["db-sqlite-drizzle"]),
+  files: (config) => databaseFiles(config, TEMPLATE_FILES["db-sqlite-drizzle"], "sqlite"),
   packageJson: (config) =>
     databasePackageJson(config, { scripts: DB_SCRIPTS, dependencies: ["drizzle-orm", "@libsql/client"], devDependencies: ["drizzle-kit"] }),
   env: (config) => [

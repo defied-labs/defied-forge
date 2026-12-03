@@ -17,6 +17,9 @@ import {
   Input,
 } from "@/components/ui";
 import { authClient } from "@/lib/auth-client";
+import type { OAuthProvider } from "@/lib/oauth";
+
+const PROVIDER_LABELS: Record<OAuthProvider, string> = { github: "GitHub", google: "Google" };
 
 const COPY = {
   "sign-in": {
@@ -37,11 +40,33 @@ const COPY = {
   },
 } as const;
 
-export function AuthForm({ mode }: Readonly<{ mode: keyof typeof COPY }>) {
+type AuthFormProps = Readonly<{
+  mode: keyof typeof COPY;
+  /** OAuth providers configured on the server (src/lib/oauth.ts); empty means email and password only. */
+  providers: readonly OAuthProvider[];
+}>;
+
+export function AuthForm({ mode, providers }: AuthFormProps) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const copy = COPY[mode];
+
+  // Sends the browser to the provider; it comes back to /api/auth/callback/<provider>, then to the home page.
+  const onSocial = async (provider: OAuthProvider) => {
+    setPending(true);
+    setError(null);
+    const fallback = `Couldn't continue with ${PROVIDER_LABELS[provider]}. Try again.`;
+    try {
+      const { error: failure } = await authClient.signIn.social({ provider, callbackURL: "/" });
+      // On success the browser is already leaving for the provider: stay pending.
+      if (!failure) return;
+      setError(failure.message ?? fallback);
+    } catch {
+      setError(fallback); // Network failure: the request never reached the server.
+    }
+    setPending(false);
+  };
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -69,6 +94,22 @@ export function AuthForm({ mode }: Readonly<{ mode: keyof typeof COPY }>) {
         <CardTitle level={1}>{copy.title}</CardTitle>
         <CardDescription>{copy.description}</CardDescription>
       </CardHeader>
+      {providers.length > 0 ? (
+        <CardContent className="flex flex-col gap-prism-2">
+          {providers.map((provider) => (
+            <Button
+              key={provider}
+              type="button"
+              variant="outline"
+              disabled={pending}
+              onClick={() => onSocial(provider)}
+            >
+              Continue with {PROVIDER_LABELS[provider]}
+            </Button>
+          ))}
+          <p className="text-center text-prism-sm text-prism-muted-fg">or with your email</p>
+        </CardContent>
+      ) : null}
       <form onSubmit={onSubmit}>
         <CardContent className="flex flex-col gap-prism-4">
           {mode === "sign-up" ? (
