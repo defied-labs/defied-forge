@@ -1,3 +1,6 @@
+import type { UiLibrary } from "@defied-forge/stack-config";
+import { UI_LINT_NOTE } from "./ui";
+
 /**
  * README sections each module adds at `<!-- forge:slot readme-sections -->` in base's README.md.
  * Kept as plain Markdown without tables so Biome's Markdown formatter leaves them as written.
@@ -110,15 +113,15 @@ export const README_TESTS = `
 Vitest: \`test\` runs the suite once, \`test:watch\` reruns on change. Tests live next to the code as \`*.test.ts\`.
 `;
 
-export const README_ESLINT = `
+export const README_ESLINT = (ui: UiLibrary) => `
 ## Lint and format
 
 ESLint with Next.js's rules (Core Web Vitals, TypeScript) and Prettier: \`lint\` checks both, \`format\` fixes both.
-Prism's components in \`src/components/ui\` are excluded (\`prism sync\` rewrites them).
+${UI_LINT_NOTE[ui]}
 `;
 
-export const README_LINT = `
+export const README_LINT = (ui: UiLibrary) => `
 ## Lint and format
 
-Biome: \`lint\` checks, \`format\` fixes. Prism's components in \`src/components/ui\` are excluded (\`prism sync\` rewrites them).
+Biome: \`lint\` checks, \`format\` fixes. ${UI_LINT_NOTE[ui]}
 `;

@@ -7,10 +7,9 @@
       "!**/.turbo",
       "!**/dist",
       "!**/next-env.d.ts",
-      "!**/prism.json",
       "!**/drizzle/meta",
-      "!forge.json",
-      "!**/src/components/ui"
+      // forge:slot biome-ui-ignores
+      "!forge.json"
     ]
   },
   "formatter": { "enabled": true, "indentStyle": "space", "lineWidth": 120 },

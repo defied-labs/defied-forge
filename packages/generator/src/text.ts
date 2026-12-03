@@ -46,7 +46,9 @@ export function markerPatterns(path: string): readonly RegExp[] {
     return JS_MARKERS;
   if (["css", "scss"].includes(extension)) return CSS_MARKERS;
   if (
-    ["yml", "yaml", "sh", "toml", "env", "example", "gitignore", "dockerignore"].includes(extension) ||
+    ["yml", "yaml", "sh", "toml", "env", "example", "gitignore", "dockerignore", "prettierignore"].includes(
+      extension,
+    ) ||
     file === "Dockerfile" ||
     file.startsWith("Dockerfile.")
   ) {

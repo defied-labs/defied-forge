@@ -168,6 +168,7 @@ const IMPLEMENTED_ALWAYS = [
   "layout:single",
   "layout:turborepo",
   "ui:prism",
+  "ui:shadcn",
   "backend:next",
   "backend:hono",
   "backend:nestjs",
@@ -401,7 +402,7 @@ describe("OAuth: GitHub and Google wired into Better Auth, off without credentia
       expect(source, page).toContain("await connection();");
       expect(source, page).toContain("providers={enabledProviders()}");
     }
-    expect(tree.get("src/components/auth/auth-form.tsx")).toContain("authClient.signIn.social({ provider");
+    expect(tree.get("src/components/auth/use-auth-form.ts")).toContain("authClient.signIn.social({ provider");
   });
 
   it(".env.example documents the four variables empty, with the callback URLs; the local .env has no secret for them", () => {

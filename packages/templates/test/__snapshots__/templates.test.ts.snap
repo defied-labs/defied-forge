@@ -393,10 +393,10 @@ The generated code belongs to you, with no restrictions (MIT-0). Defied Forge cl
       "!**/.turbo",
       "!**/dist",
       "!**/next-env.d.ts",
-      "!**/prism.json",
       "!**/drizzle/meta",
-      "!forge.json",
-      "!**/src/components/ui"
+      "!**/src/components/ui",
+      "!**/prism.json",
+      "!forge.json"
     ]
   },
   "formatter": { "enabled": true, "indentStyle": "space", "lineWidth": 120 },
@@ -1068,11 +1068,7 @@ export const metadata: Metadata = { title: "Sign in" };
 export default async function SignInPage() {
   // Per request, not at build time: which OAuth providers are on depends on the runtime environment.
   await connection();
-  return (
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-prism-4 py-prism-12">
-      <AuthForm mode="sign-in" providers={enabledProviders()} />
-    </main>
-  );
+  return <AuthForm mode="sign-in" providers={enabledProviders()} />;
 }
 ",
   "src/app/(auth)/sign-up/page.tsx": "import type { Metadata } from "next";
@@ -1085,11 +1081,7 @@ export const metadata: Metadata = { title: "Create an account" };
 export default async function SignUpPage() {
   // Per request, not at build time: which OAuth providers are on depends on the runtime environment.
   await connection();
-  return (
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-prism-4 py-prism-12">
-      <AuthForm mode="sign-up" providers={enabledProviders()} />
-    </main>
-  );
+  return <AuthForm mode="sign-up" providers={enabledProviders()} />;
 }
 ",
   "src/app/api/auth/[...all]/route.ts": "import { toNextJsHandler } from "better-auth/next-js";
@@ -1184,8 +1176,7 @@ export default function Home() {
   "src/components/auth/auth-form.tsx": ""use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { type AuthFormProps, PROVIDER_LABELS, useAuthForm } from "@/components/auth/use-auth-form";
 import {
   Button,
   Card,
@@ -1199,137 +1190,71 @@ import {
   FieldLabel,
   Input,
 } from "@/components/ui";
-import { authClient } from "@/lib/auth-client";
-import type { OAuthProvider } from "@/lib/oauth";
-
-const PROVIDER_LABELS: Record<OAuthProvider, string> = { github: "GitHub", google: "Google" };
-
-const COPY = {
-  "sign-in": {
-    title: "Sign in",
-    description: "Welcome back.",
-    submit: "Sign in",
-    switchText: "No account yet?",
-    switchLabel: "Create one",
-    switchHref: "/sign-up",
-  },
-  "sign-up": {
-    title: "Create an account",
-    description: "Email and password, stored in your own database.",
-    submit: "Create account",
-    switchText: "Already have an account?",
-    switchLabel: "Sign in",
-    switchHref: "/sign-in",
-  },
-} as const;
-
-type AuthFormProps = Readonly<{
-  mode: keyof typeof COPY;
-  /** OAuth providers configured on the server (src/lib/oauth.ts); empty means email and password only. */
-  providers: readonly OAuthProvider[];
-}>;
 
 export function AuthForm({ mode, providers }: AuthFormProps) {
-  const router = useRouter();
-  const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
-  const copy = COPY[mode];
-
-  // Sends the browser to the provider; it comes back to /api/auth/callback/<provider>, then to the home page.
-  const onSocial = async (provider: OAuthProvider) => {
-    setPending(true);
-    setError(null);
-    const fallback = \`Couldn't continue with \${PROVIDER_LABELS[provider]}. Try again.\`;
-    try {
-      const { error: failure } = await authClient.signIn.social({ provider, callbackURL: "/" });
-      // On success the browser is already leaving for the provider: stay pending.
-      if (!failure) return;
-      setError(failure.message ?? fallback);
-    } catch {
-      setError(fallback); // Network failure: the request never reached the server.
-    }
-    setPending(false);
-  };
-
-  const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const email = String(form.get("email") ?? "");
-    const password = String(form.get("password") ?? "");
-    setPending(true);
-    setError(null);
-    const { error: failure } =
-      mode === "sign-up"
-        ? await authClient.signUp.email({ name: String(form.get("name") ?? ""), email, password })
-        : await authClient.signIn.email({ email, password });
-    setPending(false);
-    if (failure) {
-      setError(failure.message ?? "Something went wrong. Try again.");
-      return;
-    }
-    router.push("/");
-    router.refresh();
-  };
+  const { copy, error, pending, onSocial, onSubmit } = useAuthForm(mode);
 
   return (
-    <Card variant="outlined">
-      <CardHeader>
-        <CardTitle level={1}>{copy.title}</CardTitle>
-        <CardDescription>{copy.description}</CardDescription>
-      </CardHeader>
-      {providers.length > 0 ? (
-        <CardContent className="flex flex-col gap-prism-2">
-          {providers.map((provider) => (
-            <Button
-              key={provider}
-              type="button"
-              variant="outline"
-              disabled={pending}
-              onClick={() => onSocial(provider)}
-            >
-              Continue with {PROVIDER_LABELS[provider]}
-            </Button>
-          ))}
-          <p className="text-center text-prism-sm text-prism-muted-fg">or with your email</p>
-        </CardContent>
-      ) : null}
-      <form onSubmit={onSubmit}>
-        <CardContent className="flex flex-col gap-prism-4">
-          {mode === "sign-up" ? (
+    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-prism-4 py-prism-12">
+      <Card variant="outlined">
+        <CardHeader>
+          <CardTitle level={1}>{copy.title}</CardTitle>
+          <CardDescription>{copy.description}</CardDescription>
+        </CardHeader>
+        {providers.length > 0 ? (
+          <CardContent className="flex flex-col gap-prism-2">
+            {providers.map((provider) => (
+              <Button
+                key={provider}
+                type="button"
+                variant="outline"
+                disabled={pending}
+                onClick={() => onSocial(provider)}
+              >
+                Continue with {PROVIDER_LABELS[provider]}
+              </Button>
+            ))}
+            <p className="text-center text-prism-sm text-prism-muted-fg">or with your email</p>
+          </CardContent>
+        ) : null}
+        <form onSubmit={onSubmit}>
+          <CardContent className="flex flex-col gap-prism-4">
+            {mode === "sign-up" ? (
+              <Field>
+                <FieldLabel>Name</FieldLabel>
+                <Input name="name" autoComplete="name" required />
+              </Field>
+            ) : null}
             <Field>
-              <FieldLabel>Name</FieldLabel>
-              <Input name="name" autoComplete="name" required />
+              <FieldLabel>Email</FieldLabel>
+              <Input name="email" type="email" autoComplete="email" required />
             </Field>
-          ) : null}
-          <Field>
-            <FieldLabel>Email</FieldLabel>
-            <Input name="email" type="email" autoComplete="email" required />
-          </Field>
-          <Field invalid={error !== null}>
-            <FieldLabel>Password</FieldLabel>
-            <Input
-              name="password"
-              type="password"
-              autoComplete={mode === "sign-up" ? "new-password" : "current-password"}
-              minLength={8}
-              required
-            />
-            {error ? <FieldError>{error}</FieldError> : null}
-          </Field>
-        </CardContent>
-        <CardFooter className="flex flex-wrap items-center justify-between gap-prism-4">
-          <Button type="submit" loading={pending}>
-            {copy.submit}
-          </Button>
-          <p className="text-prism-sm text-prism-muted-fg">
-            {copy.switchText}{" "}
-            <Link href={copy.switchHref} className="text-prism-link underline">
-              {copy.switchLabel}
-            </Link>
-          </p>
-        </CardFooter>
-      </form>
-    </Card>
+            <Field invalid={error !== null}>
+              <FieldLabel>Password</FieldLabel>
+              <Input
+                name="password"
+                type="password"
+                autoComplete={mode === "sign-up" ? "new-password" : "current-password"}
+                minLength={8}
+                required
+              />
+              {error ? <FieldError>{error}</FieldError> : null}
+            </Field>
+          </CardContent>
+          <CardFooter className="flex flex-wrap items-center justify-between gap-prism-4">
+            <Button type="submit" loading={pending}>
+              {copy.submit}
+            </Button>
+            <p className="text-prism-sm text-prism-muted-fg">
+              {copy.switchText}{" "}
+              <Link href={copy.switchHref} className="text-prism-link underline">
+                {copy.switchLabel}
+              </Link>
+            </p>
+          </CardFooter>
+        </form>
+      </Card>
+    </main>
   );
 }
 ",
@@ -1368,12 +1293,107 @@ export async function AuthStatus() {
 ",
   "src/components/auth/sign-out-button.tsx": ""use client";
 
-import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useSignOut } from "@/components/auth/use-sign-out";
 import { Button } from "@/components/ui";
-import { authClient } from "@/lib/auth-client";
 
 export function SignOutButton() {
+  const { pending, signOut } = useSignOut();
+  return (
+    <Button variant="outline" size="sm" loading={pending} onClick={signOut}>
+      Sign out
+    </Button>
+  );
+}
+",
+  "src/components/auth/use-auth-form.ts": ""use client";
+
+import { useRouter } from "next/navigation";
+import { type FormEvent, useState } from "react";
+import { authClient } from "@/lib/auth-client";
+import type { OAuthProvider } from "@/lib/oauth";
+
+export const PROVIDER_LABELS: Record<OAuthProvider, string> = { github: "GitHub", google: "Google" };
+
+const COPY = {
+  "sign-in": {
+    title: "Sign in",
+    description: "Welcome back.",
+    submit: "Sign in",
+    switchText: "No account yet?",
+    switchLabel: "Create one",
+    switchHref: "/sign-up",
+  },
+  "sign-up": {
+    title: "Create an account",
+    description: "Email and password, stored in your own database.",
+    submit: "Create account",
+    switchText: "Already have an account?",
+    switchLabel: "Sign in",
+    switchHref: "/sign-in",
+  },
+} as const;
+
+export type AuthMode = keyof typeof COPY;
+
+export type AuthFormProps = Readonly<{
+  mode: AuthMode;
+  /** OAuth providers configured on the server (src/lib/oauth.ts); empty means email and password only. */
+  providers: readonly OAuthProvider[];
+}>;
+
+/** Everything the sign-in/up form does; auth-form.tsx only draws it with your UI library. */
+export function useAuthForm(mode: AuthMode) {
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+
+  // Sends the browser to the provider; it comes back to /api/auth/callback/<provider>, then to the home page.
+  const onSocial = async (provider: OAuthProvider) => {
+    setPending(true);
+    setError(null);
+    const fallback = \`Couldn't continue with \${PROVIDER_LABELS[provider]}. Try again.\`;
+    try {
+      const { error: failure } = await authClient.signIn.social({ provider, callbackURL: "/" });
+      // On success the browser is already leaving for the provider: stay pending.
+      if (!failure) return;
+      setError(failure.message ?? fallback);
+    } catch {
+      setError(fallback); // Network failure: the request never reached the server.
+    }
+    setPending(false);
+  };
+
+  const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const email = String(form.get("email") ?? "");
+    const password = String(form.get("password") ?? "");
+    setPending(true);
+    setError(null);
+    const { error: failure } =
+      mode === "sign-up"
+        ? await authClient.signUp.email({ name: String(form.get("name") ?? ""), email, password })
+        : await authClient.signIn.email({ email, password });
+    setPending(false);
+    if (failure) {
+      setError(failure.message ?? "Something went wrong. Try again.");
+      return;
+    }
+    router.push("/");
+    router.refresh();
+  };
+
+  return { copy: COPY[mode], error, pending, onSocial, onSubmit };
+}
+",
+  "src/components/auth/use-sign-out.ts": ""use client";
+
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { authClient } from "@/lib/auth-client";
+
+/** Ends the session and re-renders the page; sign-out-button.tsx only draws the button. */
+export function useSignOut() {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const signOut = async () => {
@@ -1382,11 +1402,7 @@ export function SignOutButton() {
     router.refresh();
     setPending(false);
   };
-  return (
-    <Button variant="outline" size="sm" loading={pending} onClick={signOut}>
-      Sign out
-    </Button>
-  );
+  return { pending, signOut };
 }
 ",
   "src/components/toast-demo.tsx": ""use client";
@@ -1954,6 +1970,8 @@ exports[`golden: the default stack > produces exactly this file list 1`] = `
   "src/components/auth/auth-form.tsx",
   "src/components/auth/auth-status.tsx",
   "src/components/auth/sign-out-button.tsx",
+  "src/components/auth/use-auth-form.ts",
+  "src/components/auth/use-sign-out.ts",
   "src/components/toast-demo.tsx",
   "src/components/ui/Button.tsx",
   "src/components/ui/Card.tsx",

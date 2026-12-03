@@ -1,5 +1,5 @@
 /**
- * Refreshes the Prism component snapshot in templates/base from the pinned prism-cli:
+ * Refreshes the Prism component snapshot in templates/ui-prism from the pinned prism-cli:
  *   pnpm --filter @defied-forge/templates sync:prism
  *
  * Runs at template-build time, never inside `forge create`: generation stays offline
@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { prismSnapshot } from "../src/prism-sync.ts";
 
-const base = fileURLToPath(new URL("../templates/base", import.meta.url));
+const base = fileURLToPath(new URL("../templates/ui-prism", import.meta.url));
 const snapshot = prismSnapshot();
 try {
   const target = join(base, "src/components/ui");

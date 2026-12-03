@@ -1,6 +1,7 @@
 import type { Files, Module, PackageFragment, PerWorkspace } from "@defied-forge/generator";
 import type { ProjectConfig } from "@defied-forge/stack-config";
 import { TEMPLATE_FILES } from "../generated/files";
+import { UI_LAYERS } from "../ui";
 import { composeDatabase } from "./db-compose";
 
 /** Next.js route handlers: the API lives in the app, one route.ts per endpoint (example: /api/health). */
@@ -66,7 +67,10 @@ CMD ["node", "${entry}"]`,
 /** Files every API server shares: the root .env loader, a health check (with the database when there is one), and the web app's client. */
 function apiFiles(config: ProjectConfig, server: Files): PerWorkspace<Files> {
   const health = config.database === "none" ? TEMPLATE_FILES["api-health-plain"] : TEMPLATE_FILES["api-health-db"];
-  return { api: { ...server, ...TEMPLATE_FILES["api-env"], ...health }, web: TEMPLATE_FILES["web-api-client"] };
+  return {
+    api: { ...server, ...TEMPLATE_FILES["api-env"], ...health },
+    web: { ...TEMPLATE_FILES["web-api-client"], ...UI_LAYERS[config.ui].api },
+  };
 }
 
 function apiPackage(

@@ -2,6 +2,7 @@ import type { Module } from "@defied-forge/generator";
 import type { ProjectConfig } from "@defied-forge/stack-config";
 import { TEMPLATE_FILES } from "../generated/files";
 import { README_AUTH } from "../readme";
+import { UI_LAYERS } from "../ui";
 import { inDatabase, usesDbPackage } from "./db-package";
 
 /**
@@ -49,7 +50,8 @@ export const authBetterAuth: Module = {
   id: "auth/better-auth",
   when: (config) => config.auth === "better-auth" && PROVIDER[config.database] !== undefined,
   implements: () => ["auth:better-auth"],
-  files: { web: TEMPLATE_FILES["auth-better-auth"] },
+  // Logic (lib, route, pages, hooks) is shared; the form, status and sign-out button are drawn by the UI library.
+  files: (config) => ({ web: { ...TEMPLATE_FILES["auth-better-auth"], ...UI_LAYERS[config.ui].auth } }),
   // drizzle-orm: the adapter's peer, resolved from the web app (in a Turborepo the drivers live in @repo/db).
   packageJson: (config) => ({
     web: { dependencies: ["better-auth", ...(usesDbPackage(config) ? ["drizzle-orm"] : [])] },

@@ -8,6 +8,6 @@ export default defineConfig([
   ...nextTypescript,
   // Formatting is Prettier's job: turn off the stylistic rules that would fight it.
   prettier,
-  // Prism's components are rewritten by `prism sync`; build output isn't yours to lint.
+  // UI components are your UI library's CLI output (prism sync, shadcn add); build output isn't yours to lint.
   globalIgnores([".next/**", "out/**", "next-env.d.ts", "src/components/ui/**"]),
 ]);

@@ -233,7 +233,7 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
     }
   }, 10 * MINUTES);
 
-  it("serves / with the Prism stylesheet", async () => {
+  it(`serves / with the ${config.ui} stylesheet`, async () => {
     const html = await (await fetch(`${base}/`)).text();
     expect(html).toContain("<title>app</title>");
     if (hasAuth) expect(html).toContain('href="/sign-in"');
@@ -243,7 +243,9 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
     const css = (await Promise.all(stylesheets.map(async (href) => (await fetch(new URL(href, base))).text()))).join(
       "\n",
     );
-    expect(css).toContain("--prism-color-primary");
+    // A variable only the selected library's theme defines (Prism tokens / the shadcn theme in globals.css).
+    expect(css).toContain(config.ui === "prism" ? "--prism-color-primary" : "--primary:");
+    if (config.ui === "shadcn") expect(css).not.toContain("--prism-color-primary");
   });
 
   it.runIf(apiEntry === undefined)(`the ${config.backend} API inside the web app answers GET /api/health`, async () => {

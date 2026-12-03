@@ -1,7 +1,7 @@
 import type { Module } from "@defied-forge/generator";
 import { TEMPLATE_FILES } from "../generated/files";
 
-/** Next.js App Router + TypeScript + Tailwind v4 + the Prism component snapshot. Always selected. */
+/** Next.js App Router + TypeScript + Tailwind v4. Always selected; the pages and components come from a ui/* module. */
 export const base: Module = {
   id: "base",
   when: () => true,
@@ -17,7 +17,7 @@ export const base: Module = {
         start: "next start",
         "check-types": "next typegen && tsc --noEmit",
       },
-      dependencies: ["next", "react", "react-dom", "@defied/prism-core", "@defied/prism-react", "@defied/prism-tokens"],
+      dependencies: ["next", "react", "react-dom"],
       devDependencies: [
         "typescript",
         "@types/node",

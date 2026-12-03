@@ -71,10 +71,10 @@ export const NPM_VERSION = "11.13.0";
 /** Bun used by CI (oven-sh/setup-bun) and the Dockerfile for bun projects: the version the build tests run locally. */
 export const BUN_VERSION = "1.3.14";
 
-/** Prism CLI that produced the committed component snapshot in templates/base (see scripts/sync-prism.mts). */
+/** Prism CLI that produced the committed component snapshot in templates/ui-prism (see scripts/sync-prism.mts). */
 export const PRISM_CLI_VERSION = "0.2.1";
 
-/** Components shipped in base: what the landing page and (M2) auth pages need. */
+/** Components shipped with --ui prism: what the landing page and (M2) auth pages need. */
 export const PRISM_COMPONENTS = ["button", "input", "field", "card", "toast"] as const;
 
 /** shadcn CLI that produced the committed snapshot in templates/ui-shadcn (see scripts/sync-shadcn.mts). */

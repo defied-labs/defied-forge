@@ -12,12 +12,14 @@ import { lintEslint } from "./modules/lint-eslint";
 import { pmBun, pmNpm } from "./modules/pm-npm-bun";
 import { pmPnpm } from "./modules/pm-pnpm";
 import { uiPrism } from "./modules/ui-prism";
+import { uiShadcn } from "./modules/ui-shadcn";
 import { VERSIONS } from "./versions";
 
 /** Every module, in application order (slot fills follow this order). */
 export const MODULES: readonly Module[] = [
   base,
   uiPrism,
+  uiShadcn,
   layoutTurborepo,
   layoutTurborepoPnpm,
   backendNext,

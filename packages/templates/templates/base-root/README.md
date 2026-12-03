@@ -15,9 +15,7 @@ Install dependencies with the package manager you chose, then:
 
 ## UI
 
-Components live in `src/components/ui` as source: they are yours to edit. They come from
-[Defied Prism](https://www.npmjs.com/package/@defied/prism-cli); add more with `npx @defied/prism-cli add <name>`.
-Import them from `@/components/ui`.
+<!-- forge:slot readme-ui -->
 <!-- forge:slot readme-sections -->
 
 ## License

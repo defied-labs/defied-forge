@@ -2,6 +2,7 @@ import type { Module, PackageFragment, PerWorkspace } from "@defied-forge/genera
 import type { ProjectConfig } from "@defied-forge/stack-config";
 import { TEMPLATE_FILES } from "../generated/files";
 import { README_ESLINT } from "../readme";
+import { UI_GENERATED_PATHS } from "../ui";
 
 const ESLINT_PACKAGES = ["eslint", "eslint-config-next", "eslint-config-prettier"];
 
@@ -49,5 +50,9 @@ export const lintEslint: Module = {
     ...(hasApiApp(config) ? { api: TEMPLATE_FILES["lint-eslint-api"] } : {}),
   }),
   packageJson,
-  slots: { "home-included": '"ESLint (Next.js rules) and Prettier",', "readme-sections": README_ESLINT },
+  slots: (config) => ({
+    "home-included": '"ESLint (Next.js rules) and Prettier",',
+    "readme-sections": README_ESLINT(config.ui),
+    "prettier-ui-ignores": UI_GENERATED_PATHS[config.ui].map((path) => `**/${path}`).join("\n"),
+  }),
 };

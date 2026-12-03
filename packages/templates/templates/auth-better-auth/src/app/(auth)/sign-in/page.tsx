@@ -8,9 +8,5 @@ export const metadata: Metadata = { title: "Sign in" };
 export default async function SignInPage() {
   // Per request, not at build time: which OAuth providers are on depends on the runtime environment.
   await connection();
-  return (
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-prism-4 py-prism-12">
-      <AuthForm mode="sign-in" providers={enabledProviders()} />
-    </main>
-  );
+  return <AuthForm mode="sign-in" providers={enabledProviders()} />;
 }
