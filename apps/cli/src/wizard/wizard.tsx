@@ -45,6 +45,8 @@ export type Answers = Readonly<{ config: ProjectConfig; run: RunOptions }>;
 export type WizardProps = Readonly<{
   initial: PartialConfig;
   initialRun?: PartialRunOptions;
+  /** Why a (valid) project name can't be used here, e.g. its folder is taken. Asked at the name step. */
+  checkName?: (name: string) => Promise<string | undefined>;
   onDone: (result: Result<Answers>) => void;
   onCancel: () => void;
 }>;
@@ -86,7 +88,7 @@ function forget<T extends Record<string, unknown>>(answers: T, keys: readonly st
 const keyOf = (question: Question) => (question.kind === "run" ? question.option : question.field);
 
 /** Asks only for what flags did not already decide (stack first, then run options), then confirms the recap. */
-export function Wizard({ initial, initialRun = {}, onDone, onCancel }: WizardProps) {
+export function Wizard({ initial, initialRun = {}, checkName, onDone, onCancel }: WizardProps) {
   const [questions] = useState<readonly Question[]>(() => [
     ...missingFields(initial).map((field) => ({ kind: "config", field }) as const),
     ...missingRunOptions(initialRun).map((option) => ({ kind: "run", option }) as const),
@@ -134,7 +136,7 @@ export function Wizard({ initial, initialRun = {}, onDone, onCancel }: WizardPro
     );
   }
   const renderStep = (current: Question) =>
-    stepFor(current, { index, total: questions.length, canGoBack, decided, previous, answer, answerRun });
+    stepFor(current, { index, total: questions.length, canGoBack, decided, previous, checkName, answer, answerRun });
 
   // What this wizard run has added so far, in the order it was asked.
   const picks = questions.slice(0, index).map((asked): Pick => {
@@ -166,6 +168,7 @@ function stepFor(
     canGoBack,
     decided,
     previous,
+    checkName,
     answer,
     answerRun,
   }: Readonly<{
@@ -174,6 +177,7 @@ function stepFor(
     canGoBack: boolean;
     decided: PartialConfig;
     previous: Readonly<Record<string, unknown>>;
+    checkName: WizardProps["checkName"];
     answer: (field: string, value: unknown) => void;
     answerRun: (option: RunOption, value: boolean) => void;
   }>,
@@ -198,6 +202,7 @@ function stepFor(
       <NameStep
         {...position}
         initial={typeof previous.name === "string" ? previous.name : undefined}
+        check={checkName}
         onSubmit={(name) => answer("name", name)}
       />
     );
@@ -251,8 +256,9 @@ function NameStep({
   current,
   total,
   initial,
+  check,
   onSubmit,
-}: StepPosition & Readonly<{ initial?: string; onSubmit: (name: string) => void }>) {
+}: StepPosition & Readonly<{ initial?: string; check?: WizardProps["checkName"]; onSubmit: (name: string) => void }>) {
   const [error, setError] = useState<string | null>(null);
   return (
     <Box flexDirection="column" gap={1}>
@@ -264,8 +270,12 @@ function NameStep({
           defaultValue={initial}
           onSubmit={(raw) => {
             const parsed = projectNameSchema.safeParse(raw.trim() === "" ? "my-app" : raw.trim());
-            if (parsed.success) onSubmit(parsed.data);
-            else setError(parsed.error.issues[0]?.message ?? "Invalid name.");
+            if (!parsed.success) return setError(parsed.error.issues[0]?.message ?? "Invalid name.");
+            const name = parsed.data;
+            // A taken folder is reported here, not after every other question.
+            void (check?.(name) ?? Promise.resolve(undefined)).then((problem) =>
+              problem ? setError(problem) : onSubmit(name),
+            );
           }}
         />
       </Box>

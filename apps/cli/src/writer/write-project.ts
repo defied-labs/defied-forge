@@ -13,15 +13,8 @@ import type { Result } from "@defied-forge/stack-config";
  */
 export async function writeProject(target: string, tree: VirtualTree): Promise<Result<void>> {
   const name = basename(target);
-  if (parse(target).root === target || name === "")
-    return { ok: false, errors: ["Choose a folder to create the project in, not a drive or filesystem root."] };
-  try {
-    // The folder name follows the same rules as every generated path: no trailing dot or space,
-    // no device names, nothing Windows tools can't open even though Node can create it.
-    assertSafePath(name);
-  } catch {
-    return { ok: false, errors: [`"${name}" can't be used as a folder name on every OS. Choose another name.`] };
-  }
+  const unusable = nameProblem(target);
+  if (unusable) return { ok: false, errors: [unusable] };
   try {
     for (const path of tree.keys()) assertSafePath(path);
     assertNoCaseCollisions(tree.keys());
@@ -89,6 +82,43 @@ type Claim = Readonly<{ createdByUs: boolean }>;
  * existing *real* empty directory. Symlinks and junctions are refused because
  * writing through them escapes cwd/<name>.
  */
+function nameProblem(target: string): string | undefined {
+  const name = basename(target);
+  if (parse(target).root === target || name === "")
+    return "Choose a folder to create the project in, not a drive or filesystem root.";
+  try {
+    // The folder name follows the same rules as every generated path: no trailing dot or space,
+    // no device names, nothing Windows tools can't open even though Node can create it.
+    assertSafePath(name);
+  } catch {
+    return `"${name}" can't be used as a folder name on every OS. Choose another name.`;
+  }
+  return undefined;
+}
+
+/** Why something that already exists at `target` can't hold the project (an empty real directory can). */
+async function occupiedProblem(target: string, name: string): Promise<string | undefined> {
+  const stats = await lstat(target);
+  if (stats.isSymbolicLink()) return `"${name}" is a symbolic link or junction. Choose another name.`;
+  if (!stats.isDirectory()) return `"${name}" already exists and is not a directory. Choose another name.`;
+  if ((await readdir(target)).length > 0)
+    return `Directory "${name}" already exists and is not empty. Choose another name.`;
+  return undefined;
+}
+
+/**
+ * Why a project can't be created at `target`, without touching the disk: asked as soon as the name is
+ * known, so the wizard doesn't end on it. `writeProject` checks again when it claims the folder.
+ */
+export async function targetProblem(target: string): Promise<string | undefined> {
+  const name = basename(target);
+  try {
+    return nameProblem(target) ?? (await occupiedProblem(target, name));
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? undefined : describeFsError(error, name);
+  }
+}
+
 async function claimTarget(target: string, name: string): Promise<Result<Claim>> {
   try {
     await mkdir(target);
@@ -96,15 +126,8 @@ async function claimTarget(target: string, name: string): Promise<Result<Claim>>
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
   }
-  const stats = await lstat(target);
-  if (stats.isSymbolicLink())
-    return { ok: false, errors: [`"${name}" is a symbolic link or junction. Choose another name.`] };
-  if (!stats.isDirectory())
-    return { ok: false, errors: [`"${name}" already exists and is not a directory. Choose another name.`] };
-  if ((await readdir(target)).length > 0) {
-    return { ok: false, errors: [`Directory "${name}" already exists and is not empty. Choose another name.`] };
-  }
-  return { ok: true, value: { createdByUs: false } };
+  const occupied = await occupiedProblem(target, name);
+  return occupied ? { ok: false, errors: [occupied] } : { ok: true, value: { createdByUs: false } };
 }
 
 /** Windows antivirus and indexers briefly lock fresh folders: retry the final rename a few times. */

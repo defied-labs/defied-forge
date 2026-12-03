@@ -14,12 +14,16 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 30));
 /** Run options decided up front, so tests about the stack steps don't also walk git/install. */
 const RUN_DECIDED: PartialRunOptions = { git: true, install: false };
 
-function mount(initial: PartialConfig, initialRun: PartialRunOptions = RUN_DECIDED) {
+function mount(
+  initial: PartialConfig,
+  initialRun: PartialRunOptions = RUN_DECIDED,
+  checkName?: (name: string) => Promise<string | undefined>,
+) {
   const onDone = vi.fn<(result: Result<Answers>) => void>();
   const onCancel = vi.fn();
   const app = render(
     <DefiedProvider theme="dark">
-      <Wizard initial={initial} initialRun={initialRun} onDone={onDone} onCancel={onCancel} />
+      <Wizard initial={initial} initialRun={initialRun} checkName={checkName} onDone={onDone} onCancel={onCancel} />
     </DefiedProvider>,
   );
   const press = async (...keys: string[]) => {
@@ -37,6 +41,17 @@ function mount(initial: PartialConfig, initialRun: PartialRunOptions = RUN_DECID
 }
 
 describe("Wizard", () => {
+  it("reports a taken project folder at the name step, before any other question", async () => {
+    const taken = async (name: string) => (name === "shop" ? 'Directory "shop" already exists.' : undefined);
+    const wizard = mount({}, RUN_DECIDED, taken);
+    await wizard.waitFor("Project name");
+    await wizard.press(..."shop", ENTER);
+    await wizard.waitFor('Directory "shop" already exists.');
+    expect(wizard.lastFrame()).toContain("Project name");
+    await wizard.press("2", ENTER);
+    await wizard.waitFor("· Layout");
+  });
+
   it("walks every step with real keypresses and returns a valid config", async () => {
     const wizard = mount({ name: "shop" }, {});
     await wizard.waitFor("1/10 · Layout");

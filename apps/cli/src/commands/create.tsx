@@ -21,6 +21,7 @@ import { Box, type Instance, render, renderToString } from "ink";
 import type { ReactNode } from "react";
 import { TAGLINE, VERSION } from "../meta.js";
 import { type Answers, Wizard } from "../wizard/wizard.js";
+import { targetProblem } from "../writer/write-project.js";
 import { ErrorList, EXIT, materialize, spinner } from "./materialize.js";
 
 export { EXIT } from "./materialize.js";
@@ -63,6 +64,11 @@ export async function runCreate(name: string | undefined, options: CreateOptions
 
   // The wizard ends on its own recap; every other path prints it below.
   const usesWizard = io.interactive && !options.yes && missingFields(parsed.value).length > 0;
+  // A name passed on the command line is checked before the first question, not after the last.
+  if (usesWizard && parsed.value.name !== undefined) {
+    const problem = await targetProblem(resolve(io.cwd, parsed.value.name));
+    if (problem) return fail([problem]);
+  }
   const run: PartialRunOptions = { git: options.git, install: options.install };
   const resolved = await resolveAnswers(parsed.value, run, options, io, theme);
   if (resolved === "cancelled") {
@@ -138,7 +144,13 @@ function runWizard(
       <DefiedProvider theme={theme}>
         <Box flexDirection="column" gap={1}>
           <Banner title="Defied Forge" version={VERSION} tagline={TAGLINE} animate />
-          <Wizard initial={initial} initialRun={initialRun} onDone={finish} onCancel={() => finish("cancelled")} />
+          <Wizard
+            initial={initial}
+            initialRun={initialRun}
+            checkName={(name) => targetProblem(resolve(io.cwd, name))}
+            onDone={finish}
+            onCancel={() => finish("cancelled")}
+          />
         </Box>
       </DefiedProvider>,
       {
