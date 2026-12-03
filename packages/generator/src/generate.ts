@@ -18,7 +18,16 @@ const GENERATED_NAMES = new Set(["package.json", ".env.example"]);
 
 /** Folder of each workspace, as a path prefix ("" or "apps/web/"). Single layout: everything at the root. */
 export function workspaceDirs(config: ProjectConfig): Readonly<Record<Workspace, string>> {
-  return config.layout === "turborepo" ? { root: "", web: "apps/web/", api: "apps/api/" } : { root: "", web: "", api: "" };
+  return config.layout === "turborepo"
+    ? { root: "", web: "apps/web/", api: "apps/api/", db: "packages/db/" }
+    : { root: "", web: "", api: "", db: "" };
+}
+
+/** Root: the project's name. apps/web/ -> "web". packages/db/ -> "@repo/db" (the scope keeps it off npm's namespace). */
+export function workspacePackageName(dir: string, projectName: string): string {
+  if (dir === "") return projectName;
+  const folder = dir.split("/").at(-2) ?? dir;
+  return dir.startsWith("packages/") ? `@repo/${folder}` : folder;
 }
 
 export type GenerateInput = Readonly<{
@@ -41,7 +50,7 @@ export function generate({ config, modules, versions, placeholders = {} }: Gener
   const dirs = workspaceDirs(config);
   const raw = collectFiles(selected, values, dirs, config);
   const fills = collectFills(selected, raw, values, config);
-  const env = selected.flatMap((module) => module.env ?? []);
+  const env = selected.flatMap((module) => (typeof module.env === "function" ? module.env(config) : (module.env ?? [])));
 
   const entries: [string, string][] = [...raw].map(([path, content]) => {
     const filled = fillSlots(path, content, fills);
@@ -50,12 +59,10 @@ export function generate({ config, modules, versions, placeholders = {} }: Gener
     return [path, filled];
   });
   for (const [dir, fragments] of packageFragments(selected, config, dirs)) {
-    // Root: the project's name; apps/web/ -> "web", apps/api/ -> "api".
-    const name = dir === "" ? config.name : (dir.split("/").at(-2) ?? dir);
-    entries.push([`${dir}package.json`, buildPackageJson(name, fragments, versions)]);
+    entries.push([`${dir}package.json`, buildPackageJson(workspacePackageName(dir, config.name), fragments, versions)]);
   }
   const envExample = buildEnvExample(env);
-  if (envExample !== undefined) entries.push([`${dirs.web}.env.example`, envExample]);
+  if (envExample !== undefined) entries.push([`${dirs.root}.env.example`, envExample]);
 
   for (const [path] of entries) assertSafePath(path);
   assertNoCaseCollisions(entries.map(([path]) => path));
@@ -66,7 +73,7 @@ export function generate({ config, modules, versions, placeholders = {} }: Gener
     modules: selected.map((module) => module.id),
     pending: requiredSelections(config).filter((selection) => !implemented.has(selection)),
     env,
-    envDir: dirs.web,
+    envDir: dirs.root,
     nextSteps: selected.flatMap((module) => module.nextSteps?.(config) ?? []),
   };
 }

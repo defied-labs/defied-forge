@@ -1,5 +1,78 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`Turborepo: web, API and the shared database > compose: the API reaches the database by service name, the web app reaches the API 1`] = `
+"# Local stack. \`docker compose up --build\` runs everything; data lives in named volumes
+# (\`docker compose down -v\` wipes it). The credentials below are for local development only.
+services:
+  app:
+    build:
+      context: .
+      target: runner
+    ports:
+      - "3000:3000"
+    env_file:
+      - path: .env
+        required: false
+    # Inside the stack, services reach each other by name (db, api), not localhost.
+    environment:
+      NODE_ENV: production
+      API_URL: http://api:4000
+      DATABASE_URL: postgres://postgres:postgres@db:5432/app
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+  api:
+    build:
+      context: .
+      target: api
+    ports:
+      - "4000:4000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://postgres:postgres@db:5432/app
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: app
+    ports:
+      # Local machine only: the app container reaches it as db:5432 without this.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d app"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+  # One-shot: creates/updates the tables before the app starts (development schema sync).
+  migrate:
+    build:
+      context: .
+      target: build
+    working_dir: /app/packages/db
+    command: ["pnpm", "db:push", "--force"]
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@db:5432/app
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  pgdata:
+"
+`;
+
 exports[`cross-module slots > Postgres + Docker without auth: compose has db, migrate and app wired, README says how to start Postgres 1`] = `
 "# Local stack. \`docker compose up --build\` runs everything; data lives in named volumes
 # (\`docker compose down -v\` wipes it). The credentials below are for local development only.
@@ -13,7 +86,9 @@ services:
     env_file:
       - path: .env
         required: false
+    # Inside the stack, services reach each other by name (db, api), not localhost.
     environment:
+      NODE_ENV: production
       DATABASE_URL: postgres://postgres:postgres@db:5432/app
     depends_on:
       db:
@@ -309,7 +384,9 @@ services:
     env_file:
       - path: .env
         required: false
+    # Inside the stack, services reach each other by name (db, api), not localhost.
     environment:
+      NODE_ENV: production
       DATABASE_URL: postgres://postgres:postgres@db:5432/app
     depends_on:
       db:
@@ -350,7 +427,7 @@ volumes:
 
 // drizzle-kit doesn't read .env by itself. In CI and Docker the variables come from the environment.
 try {
-  process.loadEnvFile();
+  process.loadEnvFile(".env");
 } catch {
   // No .env file: use the environment as is.
 }
@@ -846,7 +923,8 @@ export const verification = pgTable(
   (table) => [index("verification_identifier_idx").on(table.identifier)],
 );
 ",
-  "src/db/index.ts": "import { drizzle } from "drizzle-orm/node-postgres";
+  "src/db/index.ts": "import { sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import * as schema from "./schema";
 
@@ -857,6 +935,16 @@ const pool = globalForDb.forgePool ?? new Pool({ connectionString: process.env.D
 if (process.env.NODE_ENV !== "production") globalForDb.forgePool = pool;
 
 export const db = drizzle({ client: pool, schema });
+
+/** True when the database answers. Health checks use it. */
+export async function ping(): Promise<boolean> {
+  try {
+    await db.execute(sql\`select 1\`);
+    return true;
+  } catch {
+    return false;
+  }
+}
 ",
   "src/db/schema.ts": "// Every Drizzle table, re-exported here: drizzle-kit reads this file and \`db\` gets typed queries from it.
 // Add your tables in their own files and export them below.
@@ -1034,7 +1122,9 @@ services:
     env_file:
       - path: .env
         required: false
+    # Inside the stack, services reach each other by name (db, api), not localhost.
     environment:
+      NODE_ENV: production
       DATABASE_URL: postgres://postgres:postgres@db:5432/app
     depends_on:
       db:

@@ -2,7 +2,7 @@ import { defineConfig } from "drizzle-kit";
 
 // drizzle-kit doesn't read .env by itself. In CI and Docker the variables come from the environment.
 try {
-  process.loadEnvFile();
+  process.loadEnvFile("__dotenvPath__");
 } catch {
   // No .env file: use the environment as is.
 }
@@ -12,7 +12,7 @@ if (!url) throw new Error("DATABASE_URL is not set: copy .env.example to .env, o
 
 export default defineConfig({
   dialect: "postgresql",
-  schema: "./src/db/schema.ts",
+  schema: "__drizzleSchema__",
   out: "./drizzle",
   dbCredentials: { url },
 });

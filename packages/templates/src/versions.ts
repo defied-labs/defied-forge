@@ -26,6 +26,7 @@ export const VERSIONS = {
   "@libsql/client": "0.18.0",
   hono: "4.13.23",
   turbo: "2.11.13",
+  tsup: "9.0.0",
   "@hono/node-server": "2.1.11",
   tsx: "4.23.15",
   "@nestjs/common": "12.6.3",

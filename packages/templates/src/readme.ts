@@ -5,35 +5,51 @@
  * separated by exactly one blank line whichever modules are selected.
  */
 
-export const README_DATABASE = (withDocker: boolean) => `
+/** Where the database code and `.env` live: the app's src/db/, or the shared packages/db in a Turborepo. */
+const dbPlaces = (inPackage: boolean) =>
+  inPackage
+    ? { dir: "packages/db/src", schema: "packages/db/src/schema.ts", env: "the root `.env`" }
+    : { dir: "src/db", schema: "src/db/schema.ts", env: "the web app's `.env`" };
+
+export const README_DATABASE = (withDocker: boolean, inPackage: boolean) => {
+  const at = dbPlaces(inPackage);
+  return `
 ## Database
 
-PostgreSQL through Drizzle ORM. Tables live in \`src/db\`: export new ones from \`src/db/schema.ts\`.
-${withDocker ? "\nStart a local Postgres with `docker compose up -d db` (it matches `DATABASE_URL` in the web app's `.env`).\n" : "\nSet `DATABASE_URL` in the web app's `.env` to your Postgres.\n"}
+PostgreSQL through Drizzle ORM. Tables live in \`${at.dir}\`: export new ones from \`${at.schema}\`.
+${withDocker ? `\nStart a local Postgres with \`docker compose up -d db\` (it matches \`DATABASE_URL\` in ${at.env}).\n` : `\nSet \`DATABASE_URL\` in ${at.env} to your Postgres.\n`}
 - \`db:push\` syncs the schema to the database in \`DATABASE_URL\`. Development only: it can drop columns.
 - \`db:generate\` writes SQL migrations to \`drizzle/\`; commit them.
 - \`db:migrate\` applies those migrations. Run it against production before deploying a schema change.
 - \`db:studio\` opens a data browser.
 `;
+};
 
-export const README_SQLITE = `
+export const README_SQLITE = (inPackage: boolean) => {
+  const at = dbPlaces(inPackage);
+  const file = inPackage
+    ? "the `local.db` file at the repository root (gitignored; `file:../../local.db` is relative to the folder each app\nruns in, which its scripts set)"
+    : "the `local.db` file (gitignored)";
+  return `
 ## Database
 
-SQLite through Drizzle ORM and libSQL: the database is the \`local.db\` file (gitignored). Tables live in
-\`src/db\`: export new ones from \`src/db/schema.ts\`. \`DATABASE_URL\` also accepts a hosted libSQL (Turso) URL.
+SQLite through Drizzle ORM and libSQL: the database is ${file}. Tables live in
+\`${at.dir}\`: export new ones from \`${at.schema}\`. \`DATABASE_URL\` also accepts a hosted libSQL (Turso) URL.
 
 - \`db:push\` syncs the schema to the database in \`DATABASE_URL\`. Development only: it can drop columns.
 - \`db:generate\` writes SQL migrations to \`drizzle/\`; commit them.
 - \`db:migrate\` applies those migrations. Run it against production before deploying a schema change.
 - \`db:studio\` opens a data browser.
 `;
+};
 
 export const README_TURBOREPO = `
 ## Monorepo
 
-Turborepo: the Next.js app is \`apps/web\` (and the API server \`apps/api\` when it runs on its own). Root scripts run
-each task in every app that has it (\`turbo run build\`), cached in \`.turbo\`. Add shared code as \`packages/*\` and
-list it in the workspace configuration.
+Turborepo: the Next.js app is \`apps/web\`, the API server \`apps/api\` (when it runs on its own), and the database
+\`packages/db\` (\`@repo/db\`, shared by both and built to \`dist/\` first). Root scripts run each task in every package
+that has it (\`turbo run build\`), cached in \`.turbo\`. One \`.env\` at the root serves every app. The web app calls the
+API through \`API_URL\` (see \`apps/web/src/lib/api.ts\`); add shared code as more \`packages/*\`.
 `;
 
 export const README_AUTH = `

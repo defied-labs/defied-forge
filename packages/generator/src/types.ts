@@ -5,13 +5,14 @@ export type VirtualTree = ReadonlyMap<string, string>;
 
 /**
  * Where a module's files and package.json fragment go. `root`: repository-level files (README, .gitignore,
- * CI, lint config). `web`: the Next.js app. `api`: a separate API server. With `--layout single` all three
- * are the repository root and share one package.json; with `--layout turborepo` they are the root,
- * `apps/web/` and `apps/api/`, each with its own package.json.
+ * CI, lint config, .env). `web`: the Next.js app. `api`: a separate API server. `db`: the shared database
+ * package. With `--layout single` all of them are the repository root and share one package.json; with
+ * `--layout turborepo` they are the root, `apps/web/`, `apps/api/` and `packages/db/`, each with its own
+ * package.json (packages/* are named `@repo/<folder>`).
  */
-export type Workspace = "root" | "web" | "api";
+export type Workspace = "root" | "web" | "api" | "db";
 
-export const WORKSPACES: readonly Workspace[] = ["root", "web", "api"];
+export const WORKSPACES: readonly Workspace[] = ["root", "web", "api", "db"];
 
 /** Template files: path (relative to the workspace) -> contents. */
 export type Files = Readonly<Record<string, string>>;
@@ -64,7 +65,8 @@ export type Module = Readonly<{
   files?: PerWorkspace<Files> | ((config: ProjectConfig) => PerWorkspace<Files>);
   /** package.json fragments per workspace; a function when they depend on the config. */
   packageJson?: PerWorkspace<PackageFragment> | ((config: ProjectConfig) => PerWorkspace<PackageFragment>);
-  env?: readonly EnvVar[];
+  /** Env vars (.env.example and the local .env); a function when values depend on the config. */
+  env?: readonly EnvVar[] | ((config: ProjectConfig) => readonly EnvVar[]);
   /**
    * Content injected at `forge:slot <name>` markers in any selected module's files.
    * A function when the fill depends on the config (e.g. a compose service only with the Docker addon):
@@ -86,7 +88,7 @@ export type GenerateResult = Readonly<{
   pending: readonly Selection[];
   /** Every env var of the selected modules (the writer derives the local .env from these). */
   env: readonly EnvVar[];
-  /** Folder holding .env.example and, once written, .env: the web app's ("" or "apps/web/"). */
+  /** Folder holding .env.example and, once written, .env: the repository root (every app loads it from there). */
   envDir: string;
   nextSteps: readonly NextStep[];
 }>;

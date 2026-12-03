@@ -76,5 +76,5 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Trusted publishing (OIDC) needs no token. The very first publish (before the package exists) uses a
-          # short-lived granular token: set NPM_TOKEN for that release only, then delete it (see RELEASING.md).
+          # short-lived granular token: set NPM_TOKEN for that release only, then delete it.
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

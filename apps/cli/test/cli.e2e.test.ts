@@ -382,13 +382,14 @@ describe("project generation (built CLI)", () => {
     expect(readFileSync(join(cwd, "shop", "Dockerfile"), "utf8")).toContain(dockerInstall);
   });
 
-  it("a Turborepo puts the app in apps/web (with its .env), the API in apps/api, and runs tasks through turbo", () => {
+  it("a Turborepo puts the app in apps/web, the API in apps/api, the database in packages/db, and runs tasks through turbo", () => {
     const run = defied("create", "shop", "--yes", "--layout", "turborepo", "--backend", "nestjs", "--no-git");
     expect(run.code).toBe(0);
     expect(run.stdout).not.toContain("Not generated yet");
     const files = listFiles(join(cwd, "shop"));
-    expect(files).toEqual(expect.arrayContaining(["turbo.json", "pnpm-workspace.yaml", "apps/web/package.json", "apps/web/.env", "apps/api/src/main.ts"]));
-    expect(files).not.toContain(".env");
+    // One .env at the root for every app; the database is the shared packages/db.
+    expect(files).toEqual(expect.arrayContaining(["turbo.json", "pnpm-workspace.yaml", "apps/web/package.json", ".env", "apps/api/src/main.ts", "packages/db/src/index.ts"]));
+    expect(files).not.toContain("apps/web/.env");
     expect(JSON.parse(readFileSync(join(cwd, "shop", "package.json"), "utf8")).scripts.build).toBe("turbo run build");
   });
 

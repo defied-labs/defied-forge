@@ -21,13 +21,18 @@ export function generateProject(config: ProjectConfig): GenerateResult {
   return generate({
     config,
     modules: MODULES,
-    versions: VERSIONS,
+    versions: {
+      ...VERSIONS,
+      // The shared database package (packages/db): pnpm and bun link it with workspace:*, npm with any version.
+      "@repo/db": config.packageManager === "npm" ? "*" : "workspace:*",
+    },
     placeholders: {
       biomeVersion: VERSIONS["@biomejs/biome"],
       // From src/lib/ in the web app to the repository's package.json (the project name lives there).
       rootPackageJson: config.layout === "turborepo" ? "../../../../package.json" : "../../package.json",
-      // The web app's .env, from the repository root (compose.yaml).
-      envFile: config.layout === "turborepo" ? "apps/web/.env" : ".env",
+      // drizzle.config.ts: the repository's .env and the schema, from the app root or from packages/db.
+      dotenvPath: config.layout === "turborepo" && config.database !== "none" ? "../../.env" : ".env",
+      drizzleSchema: config.layout === "turborepo" && config.database !== "none" ? "./src/schema.ts" : "./src/db/schema.ts",
     },
   });
 }

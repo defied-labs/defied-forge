@@ -194,7 +194,7 @@ describe("every combination", () => {
       for (const [path, content] of tree) {
         if (!/\.(ts|tsx|mts|mjs)$/.test(path)) continue;
         // Each file resolves against its own workspace: its package.json (pnpm is strict) and its "@/" root.
-        const workspace = /^apps\/[^/]+\//.exec(path)?.[0] ?? "";
+        const workspace = /^(apps|packages)\/[^/]+\//.exec(path)?.[0] ?? "";
         const own = manifestAt(tree, workspace);
         const packages = new Set([...Object.keys(own.dependencies ?? {}), ...Object.keys(own.devDependencies ?? {})]);
         for (const specifier of importSpecifiers(content)) {
@@ -274,3 +274,70 @@ function allConfigs(): ProjectConfig[] {
               }
   return configs;
 }
+
+describe("Turborepo: web, API and the shared database", () => {
+  const turbo: ProjectConfig = { ...DEFAULT_STACK, layout: "turborepo", backend: "hono" };
+
+  it("puts the database in packages/db (@repo/db), imported by both apps", () => {
+    const { tree, envDir } = generateProject(turbo);
+    for (const path of ["packages/db/src/index.ts", "packages/db/src/schema.ts", "packages/db/src/auth-schema.ts", "packages/db/drizzle.config.ts", "packages/db/tsup.config.ts"]) {
+      expect(tree.has(path), path).toBe(true);
+    }
+    expect([...tree.keys()].some((path) => path.startsWith("apps/web/src/db/"))).toBe(false);
+    expect(JSON.parse(tree.get("packages/db/package.json") ?? "").name).toBe("@repo/db");
+    expect(JSON.parse(tree.get("apps/web/package.json") ?? "").dependencies["@repo/db"]).toBe("workspace:*");
+    expect(JSON.parse(tree.get("apps/api/package.json") ?? "").dependencies["@repo/db"]).toBe("workspace:*");
+    expect(tree.get("apps/web/src/lib/auth.ts")).toContain('import { db } from "@repo/db";');
+    expect(tree.get("packages/db/drizzle.config.ts")).toContain('process.loadEnvFile("../../.env")');
+    // One .env for every app, at the root.
+    expect(envDir).toBe("");
+    expect(tree.get(".env.example")).toContain("API_URL=http://localhost:4000");
+  });
+
+  it("npm links the workspace package with a plain range (it has no workspace: protocol)", () => {
+    const { tree } = generateProject({ ...turbo, packageManager: "npm" });
+    expect(JSON.parse(tree.get("apps/api/package.json") ?? "").dependencies["@repo/db"]).toBe("*");
+  });
+
+  it("compose: the API reaches the database by service name, the web app reaches the API", () => {
+    const compose = generateProject(turbo).tree.get("compose.yaml") ?? "";
+    expect(compose).toMatchSnapshot();
+    expect(compose).toContain("API_URL: http://api:4000");
+    expect(compose.match(/DATABASE_URL: postgres:\/\/postgres:postgres@db:5432\/app/g)?.length).toBe(3); // app, api, migrate
+    expect(compose).toContain("working_dir: /app/packages/db");
+  });
+
+  it("SQLite: every app opens the same file at the root", () => {
+    const { tree } = generateProject({ ...turbo, database: "sqlite-drizzle" });
+    expect(tree.get(".env.example")).toContain("DATABASE_URL=file:../../local.db");
+    expect(tree.get("compose.yaml")).toContain("- sqlite:/app/data");
+  });
+
+  it("an API without a database reports plain health and doesn't depend on @repo/db", () => {
+    const { tree } = generateProject({ ...turbo, database: "none", auth: "none" });
+    expect(tree.get("apps/api/src/health.ts")).not.toContain("@repo/db");
+    expect(JSON.parse(tree.get("apps/api/package.json") ?? "").dependencies["@repo/db"]).toBeUndefined();
+    expect([...tree.keys()].some((path) => path.startsWith("packages/"))).toBe(false);
+  });
+
+  it("a change to the root .env invalidates turbo's build cache (task inputs are relative to each package)", () => {
+    const turboJson = JSON.parse(generateProject(turbo).tree.get("turbo.json") ?? "");
+    expect(turboJson.tasks.build.inputs).toContain("$TURBO_ROOT$/.env*");
+  });
+
+  it("dev rebuilds @repo/db on change, without cleaning the dist/ the running apps import", () => {
+    const { tree } = generateProject(turbo);
+    expect(JSON.parse(tree.get("packages/db/package.json") ?? "").scripts.dev).toBe("tsup --watch");
+    expect(tree.get("packages/db/tsup.config.ts")).toContain("clean: !options.watch");
+  });
+
+  it("README points at packages/db and the root .env, never at the single-app paths", () => {
+    for (const database of ["postgres-drizzle", "sqlite-drizzle"] as const) {
+      const readme = generateProject({ ...turbo, database }).tree.get("README.md") ?? "";
+      expect(readme, database).toContain("`packages/db/src/schema.ts`");
+      expect(readme, database).not.toContain("`src/db/schema.ts`");
+      expect(readme, database).not.toContain("web app's `.env`");
+    }
+    expect(generateProject(turbo).tree.get("README.md")).toContain("in the root `.env`");
+  });
+});

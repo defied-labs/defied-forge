@@ -146,6 +146,12 @@ describe("generate", () => {
     expect(run([host, db], { ...config, database: "none", auth: "none" }).tree.get("compose.yml")).toBe("services:\n");
   });
 
+  it("computes env vars from the config when `env` is a function", () => {
+    const db: Module = { id: "db", when: () => true, implements: () => [], env: (c) => [{ key: "URL", example: c.layout === "turborepo" ? "deep" : "flat", description: "u" }] };
+    expect(run([db]).tree.get(".env.example")).toContain("URL=flat");
+    expect(run([db], { ...config, layout: "turborepo" }).tree.get(".env.example")).toContain("URL=deep");
+  });
+
   it("returns env vars and next steps of the selected modules, in module order", () => {
     const a: Module = {
       id: "a",
@@ -166,33 +172,37 @@ describe("generate", () => {
       id: "app",
       when: () => true,
       implements: () => [],
-      files: { root: { "README.md": "r" }, web: { "src/page.tsx": "w" }, api: { "src/index.ts": "a" } },
+      files: { root: { "README.md": "r" }, web: { "src/page.tsx": "w" }, api: { "src/index.ts": "a" }, db: { "src/db.ts": "d" } },
       packageJson: (c) => ({
         root: { scripts: { build: c.layout === "turborepo" ? "turbo run build" : "next build" } },
         web: { dependencies: ["next"] },
         api: { dependencies: ["react"] },
+        db: { devDependencies: ["typescript"] },
       }),
       env: [{ key: "A", example: "1", description: "a" }],
     };
     const single = generate({ config, modules: [app], versions });
-    expect([...single.tree.keys()]).toEqual([".env.example", "README.md", "package.json", "src/index.ts", "src/page.tsx"]);
+    expect([...single.tree.keys()]).toEqual([".env.example", "README.md", "package.json", "src/db.ts", "src/index.ts", "src/page.tsx"]);
     expect(JSON.parse(single.tree.get("package.json") ?? "")).toMatchObject({ name: "shop", dependencies: { next: "16.4.6", react: "19.3.1" } });
     expect(single.envDir).toBe("");
 
     const turbo = generate({ config: { ...config, layout: "turborepo" }, modules: [app], versions });
     expect([...turbo.tree.keys()]).toEqual([
+      ".env.example",
       "README.md",
       "apps/api/package.json",
       "apps/api/src/index.ts",
-      "apps/web/.env.example",
       "apps/web/package.json",
       "apps/web/src/page.tsx",
       "package.json",
+      "packages/db/package.json",
+      "packages/db/src/db.ts",
     ]);
     expect(JSON.parse(turbo.tree.get("package.json") ?? "")).toEqual({ name: "shop", version: "0.1.0", private: true, scripts: { build: "turbo run build" } });
     expect(JSON.parse(turbo.tree.get("apps/web/package.json") ?? "").name).toBe("web");
     expect(JSON.parse(turbo.tree.get("apps/api/package.json") ?? "").name).toBe("api");
-    expect(turbo.envDir).toBe("apps/web/");
+    expect(JSON.parse(turbo.tree.get("packages/db/package.json") ?? "").name).toBe("@repo/db");
+    expect(turbo.envDir).toBe("");
   });
 
   it("refuses a template named package.json in any folder", () => {

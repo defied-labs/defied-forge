@@ -5,13 +5,13 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "inputs": ["$TURBO_DEFAULT$", ".env*"],
+      "inputs": ["$TURBO_DEFAULT$", ".env*", "$TURBO_ROOT$/.env*"],
       "outputs": [".next/**", "!.next/cache/**", "dist/**"]
     },
-    "check-types": { "dependsOn": ["^check-types"] },
+    "check-types": { "dependsOn": ["^build"] },
     "lint": {},
-    "test": {},
-    "dev": { "cache": false, "persistent": true },
+    "test": { "dependsOn": ["^build"] },
+    "dev": { "dependsOn": ["^build"], "cache": false, "persistent": true },
     "start": { "dependsOn": ["build"], "cache": false, "persistent": true },
     "db:push": { "cache": false },
     "db:generate": { "cache": false },

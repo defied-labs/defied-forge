@@ -11,6 +11,15 @@ const PACKAGE_MANAGER_FIELD: Readonly<Record<PackageManager, string>> = {
   bun: `bun@${BUN_VERSION}`,
 };
 
+/** next.config.ts in apps/web: Next only reads .env from its own folder, and the repository has one at the root. */
+const ROOT_ENV = `
+// One .env for the whole repository: every app loads it from the root (CI and Docker set the variables instead).
+try {
+  process.loadEnvFile(new URL("../../.env", import.meta.url));
+} catch {
+  // No .env file: use the environment as is.
+}`;
+
 function rootPackage(config: ProjectConfig): PackageFragment {
   const database = config.database !== "none";
   return {
@@ -28,7 +37,7 @@ function rootPackage(config: ProjectConfig): PackageFragment {
     fields: {
       packageManager: PACKAGE_MANAGER_FIELD[config.packageManager],
       // pnpm reads its workspaces from pnpm-workspace.yaml instead (layoutTurborepoPnpm).
-      ...(config.packageManager === "pnpm" ? {} : { workspaces: ["apps/*"] }),
+      ...(config.packageManager === "pnpm" ? {} : { workspaces: ["apps/*", "packages/*"] }),
     },
   };
 }
@@ -44,6 +53,7 @@ export const layoutTurborepo: Module = {
   files: { root: TEMPLATE_FILES["layout-turborepo"] },
   packageJson: (config) => ({ root: rootPackage(config) }),
   slots: {
+    "next-config-preamble": ROOT_ENV,
     gitignore: "# Turborepo cache\n.turbo",
     "home-included": '"Turborepo monorepo (apps/*)",',
     "readme-sections": README_TURBOREPO,

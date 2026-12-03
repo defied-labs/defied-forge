@@ -68,6 +68,8 @@ const webDir = config.layout === "turborepo" ? "apps/web" : "";
 /** A separate API server (apps/api) and its built entry point, when the backend runs on its own. */
 const apiEntry = config.layout === "turborepo" ? { hono: "dist/index.js", nestjs: "dist/main.js", next: undefined }[config.backend] : undefined;
 let apiServer: ChildProcess | undefined;
+/** GET /health on the API server: it reports the shared database when the stack has one. */
+const expectedApiHealth = config.database === "none" ? { ok: true } : { ok: true, database: "up" };
 
 function resolveStack(): { config: ProjectConfig; run: RunOptions } {
   const result = spawnSync(process.execPath, [BIN, "create", "app", "--yes", ...ARGS, "--dry-run"], { encoding: "utf8" });
@@ -121,8 +123,8 @@ describe(`${JSON.stringify(config)}: repository`, () => {
   it.runIf(run.git)("first commit has the lockfile (and .env.example), never a .env or a local database, at any depth", () => {
     const files = spawnSync("git", ["ls-files"], { cwd: app, encoding: "utf8", env: env() }).stdout.split("\n");
     expect(files).toContain(pm.lockfile);
-    const example = webDir ? `${webDir}/.env.example` : ".env.example";
-    if (existsSync(join(app, example))) expect(files).toContain(example);
+    // One .env.example at the root in every layout: Turborepo apps load the root .env.
+    if (existsSync(join(app, ".env.example"))) expect(files).toContain(".env.example");
     expect(files.filter((file) => /(^|\/)\.env$|(^|\/)local\.db/.test(file))).toEqual([]);
   });
 
@@ -175,12 +177,14 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
     // The CI check builds in its own clone, so this folder needs its own production build.
     const build = runScript("build");
     if (build.code !== 0) throw new Error(`build failed:\n${build.output}`);
+    // The API server first: the web app calls it (API_URL) while rendering its home page.
+    const apiUrl = apiEntry === undefined ? undefined : await startApi();
     const port = await freePort();
     base = `http://127.0.0.1:${port}`;
-    // node + next's bin directly (no shell), so kill() stops the server on every OS. Secrets come from .env.
+    // node + next's bin directly (no shell), so kill() stops the server on every OS. Secrets come from the root .env.
     server = spawn(process.execPath, [nextBin(), "start", "--port", String(port)], {
       cwd: join(app, webDir),
-      env: env({ BETTER_AUTH_URL: base }),
+      env: env({ BETTER_AUTH_URL: base, ...(apiUrl ? { API_URL: apiUrl } : {}) }),
       stdio: ["ignore", "pipe", "pipe"],
     });
     let log = "";
@@ -212,23 +216,16 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
     expect(await response.json()).toEqual({ ok: true });
   });
 
-  it.runIf(apiEntry !== undefined)(`the ${config.backend} server in apps/api starts and answers GET /health`, async () => {
-    const port = await freePort();
-    apiServer = spawn(process.execPath, [apiEntry ?? ""], { cwd: join(app, "apps/api"), env: env({ PORT: String(port) }), stdio: ["ignore", "pipe", "pipe"] });
-    let log = "";
-    apiServer.stdout?.on("data", (chunk: Buffer) => {
-      log += chunk.toString();
-    });
-    apiServer.stderr?.on("data", (chunk: Buffer) => {
-      log += chunk.toString();
-    });
-    try {
-      const body = await waitForPage(`http://127.0.0.1:${port}/health`, 60_000);
-      expect(JSON.parse(body)).toEqual({ ok: true });
-    } catch (error) {
-      throw new Error(`${(error as Error).message}\napi output:\n${log}`);
-    }
-  }, 2 * MINUTES);
+  it.runIf(apiEntry !== undefined)(`the ${config.backend} server in apps/api reports itself (and the shared database) healthy`, async () => {
+    const response = await fetch(`${apiBase}/health`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(expectedApiHealth);
+  });
+
+  it.runIf(apiEntry !== undefined)("the web app reaches the API server (API_URL) and shows it up on the home page", async () => {
+    const home = await (await fetch(`${base}/`)).text();
+    expect(home).toContain('data-api-status="up"');
+  });
 
   it.runIf(hasAuth)("signs up, signs in, reads the session and shows it on the home page", async () => {
     const email = `forge-${randomBytes(4).toString("hex")}@example.com`;
@@ -263,6 +260,28 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
   }, 5 * MINUTES);
 });
 
+let apiBase = "";
+
+/** Starts the built API server (apps/api) on a free port; it loads the root .env itself, like in development. */
+async function startApi(): Promise<string> {
+  const port = await freePort();
+  apiBase = `http://127.0.0.1:${port}`;
+  apiServer = spawn(process.execPath, [apiEntry ?? ""], { cwd: join(app, "apps/api"), env: env({ PORT: String(port) }), stdio: ["ignore", "pipe", "pipe"] });
+  let log = "";
+  apiServer.stdout?.on("data", (chunk: Buffer) => {
+    log += chunk.toString();
+  });
+  apiServer.stderr?.on("data", (chunk: Buffer) => {
+    log += chunk.toString();
+  });
+  try {
+    await waitForPage(`${apiBase}/health`, 60_000);
+  } catch (error) {
+    throw new Error(`${(error as Error).message}\napi output:\n${log}`);
+  }
+  return apiBase;
+}
+
 describe.runIf(hasDocker && !SKIP_DOCKER)(`${JSON.stringify(config)}: Docker`, () => {
   it("`docker compose up --build` from a cold start serves the app on :3000, with no secret in the image", async () => {
     // Exactly what the README says to run, with the template's own 3000:3000 mapping and a wiped database.
@@ -285,7 +304,9 @@ ${exec("docker", ["compose", "logs", "--no-color", "--tail", "60"]).output}`);
       expect(signUp.status, await signUp.clone().text()).toBe(200);
     }
     if (apiEntry !== undefined) {
-      expect(JSON.parse(await waitForPage("http://localhost:4000/health", 2 * MINUTES))).toEqual({ ok: true });
+      // Container to container: the API reaches db by service name, the web app reaches the API as http://api:4000.
+      expect(JSON.parse(await waitForPage("http://localhost:4000/health", 2 * MINUTES))).toEqual(expectedApiHealth);
+      expect(await (await fetch(`${base}/`)).text()).toContain('data-api-status="up"');
     }
     // No .env (secrets) and no local database (accounts, sessions) anywhere under /app, in the web or API image.
     for (const service of apiEntry === undefined ? ["app"] : ["app", "api"]) {

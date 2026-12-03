@@ -5,6 +5,16 @@ import { PACKAGE_MANAGERS } from "../package-managers";
 import { README_DATABASE } from "../readme";
 import { addonDocker } from "./addons";
 import { authBetterAuth } from "./auth-better-auth";
+import { composeDatabase } from "./db-compose";
+import { databaseFiles, databasePackageJson, usesDbPackage } from "./db-package";
+
+/** drizzle-kit scripts, wherever drizzle.config.ts lives (the app, or packages/db). */
+export const DB_SCRIPTS = {
+  "db:push": "drizzle-kit push",
+  "db:generate": "drizzle-kit generate",
+  "db:migrate": "drizzle-kit migrate",
+  "db:studio": "drizzle-kit studio",
+};
 
 /** Local development database (compose service below). Credentials are for local use only. */
 const LOCAL_URL = "postgres://postgres:postgres@localhost:5432/app";
@@ -37,28 +47,22 @@ ${workingDir}  command: ${migrateCommand}
     db:
       condition: service_healthy`;
 
-const COMPOSE_APP = `environment:
-  DATABASE_URL: postgres://postgres:postgres@db:5432/app
-depends_on:
-  db:
-    condition: service_healthy
-  migrate:
-    condition: service_completed_successfully`;
-
-/** In the monorepo the schema push runs inside apps/web, where drizzle.config.ts lives. */
-export const migrateWorkingDir = (config: ProjectConfig) => (config.layout === "turborepo" ? "  working_dir: /app/apps/web\n" : "");
+/** In the monorepo the schema push runs inside packages/db, where drizzle.config.ts lives. */
+export const migrateWorkingDir = (config: ProjectConfig) => (usesDbPackage(config) ? "  working_dir: /app/packages/db\n" : "");
 
 /** Slot fills that depend on which other modules are selected (filling an undeclared slot is an error). */
 function slots(config: ProjectConfig): Record<string, string> {
   const fills: Record<string, string> = {
-    "home-included": '"Drizzle ORM on PostgreSQL (src/db)",',
-    "readme-sections": README_DATABASE(addonDocker.when(config)),
+    "home-included": usesDbPackage(config) ? '"Drizzle ORM on PostgreSQL (packages/db)",' : '"Drizzle ORM on PostgreSQL (src/db)",',
+    "readme-sections": README_DATABASE(addonDocker.when(config), usesDbPackage(config)),
   };
   // schema.ts must export something: Better Auth's tables, or an empty module until you add yours.
   if (!authBetterAuth.when(config)) fills["schema-exports"] = "export {};";
-  if (addonDocker.when(config)) {
+  const compose = composeDatabase(config);
+  if (addonDocker.when(config) && compose) {
     fills["compose-services"] = composeService(PACKAGE_MANAGERS[config.packageManager].composeRun("db:push", "--force"), migrateWorkingDir(config));
-    fills["compose-app"] = COMPOSE_APP;
+    fills["compose-app-env"] = compose.environment;
+    fills["compose-app"] = compose.rest;
     fills["compose-volumes"] = "volumes:\n  pgdata:";
   }
   return fills;
@@ -76,19 +80,9 @@ export const dbPostgresDrizzle: Module = {
   id: "db/postgres-drizzle",
   when: (config) => config.database === "postgres-drizzle",
   implements: () => ["database:postgres-drizzle"],
-  files: { web: TEMPLATE_FILES["db-postgres-drizzle"] },
-  packageJson: {
-    web: {
-      scripts: {
-        "db:push": "drizzle-kit push",
-        "db:generate": "drizzle-kit generate",
-        "db:migrate": "drizzle-kit migrate",
-        "db:studio": "drizzle-kit studio",
-      },
-      dependencies: ["drizzle-orm", "pg"],
-      devDependencies: ["drizzle-kit", "@types/pg"],
-    },
-  },
+  files: (config) => databaseFiles(config, TEMPLATE_FILES["db-postgres-drizzle"]),
+  packageJson: (config) =>
+    databasePackageJson(config, { scripts: DB_SCRIPTS, dependencies: ["drizzle-orm", "pg"], devDependencies: ["drizzle-kit", "@types/pg"] }),
   env: [{ key: "DATABASE_URL", example: LOCAL_URL, description: "Postgres connection string." }],
   slots,
   nextSteps,

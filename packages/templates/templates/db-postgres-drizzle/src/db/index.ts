@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import * as schema from "./schema";
@@ -9,3 +10,13 @@ const pool = globalForDb.forgePool ?? new Pool({ connectionString: process.env.D
 if (process.env.NODE_ENV !== "production") globalForDb.forgePool = pool;
 
 export const db = drizzle({ client: pool, schema });
+
+/** True when the database answers. Health checks use it. */
+export async function ping(): Promise<boolean> {
+  try {
+    await db.execute(sql`select 1`);
+    return true;
+  } catch {
+    return false;
+  }
+}

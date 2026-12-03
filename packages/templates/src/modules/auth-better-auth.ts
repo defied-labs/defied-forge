@@ -2,6 +2,17 @@ import type { Module } from "@defied-forge/generator";
 import type { ProjectConfig } from "@defied-forge/stack-config";
 import { TEMPLATE_FILES } from "../generated/files";
 import { README_AUTH } from "../readme";
+import { inDatabase, usesDbPackage } from "./db-package";
+
+/**
+ * Where auth.ts imports the database from. Separate slots because Biome sorts `@repo/db` (a package) before
+ * `better-auth`, and `@/db` (the app's alias) after it.
+ */
+function databaseImports(config: ProjectConfig): Record<string, string> {
+  return usesDbPackage(config)
+    ? { "auth-db-imports-first": 'import { db } from "@repo/db";\nimport * as schema from "@repo/db/schema";' }
+    : { "auth-db-imports": 'import { db } from "@/db";\nimport * as schema from "@/db/schema";' };
+}
 
 /** Better Auth's Drizzle provider for each database it can run on. */
 const PROVIDER: Partial<Record<ProjectConfig["database"], string>> = { "postgres-drizzle": "pg", "sqlite-drizzle": "sqlite" };
@@ -16,7 +27,8 @@ export const authBetterAuth: Module = {
   when: (config) => config.auth === "better-auth" && PROVIDER[config.database] !== undefined,
   implements: () => ["auth:better-auth"],
   files: { web: TEMPLATE_FILES["auth-better-auth"] },
-  packageJson: { web: { dependencies: ["better-auth"] } },
+  // drizzle-orm: the adapter's peer, resolved from the web app (in a Turborepo the drivers live in @repo/db).
+  packageJson: (config) => ({ web: { dependencies: ["better-auth", ...(usesDbPackage(config) ? ["drizzle-orm"] : [])] } }),
   env: [
     {
       key: "BETTER_AUTH_SECRET",
@@ -41,6 +53,7 @@ export const authBetterAuth: Module = {
     },
   ],
   slots: (config) => ({
+    ...databaseImports(config),
     "auth-database": `database: drizzleAdapter(db, { provider: "${PROVIDER[config.database]}", schema }),`,
     "schema-exports": 'export * from "./auth-schema";',
     "home-imports": 'import { AuthStatus } from "@/components/auth/auth-status";',
@@ -55,7 +68,7 @@ export const authSchemaPg: Module = {
   id: "auth/better-auth-schema-pg",
   when: (config) => authBetterAuth.when(config) && config.database === "postgres-drizzle",
   implements: () => [],
-  files: { web: TEMPLATE_FILES["auth-schema-pg"] },
+  files: (config) => inDatabase(config, TEMPLATE_FILES["auth-schema-pg"]),
 };
 
 /** Better Auth's tables for SQLite (sqlite-core: integer-backed booleans and timestamps). */
@@ -63,5 +76,5 @@ export const authSchemaSqlite: Module = {
   id: "auth/better-auth-schema-sqlite",
   when: (config) => authBetterAuth.when(config) && config.database === "sqlite-drizzle",
   implements: () => [],
-  files: { web: TEMPLATE_FILES["auth-schema-sqlite"] },
+  files: (config) => inDatabase(config, TEMPLATE_FILES["auth-schema-sqlite"]),
 };

@@ -8,8 +8,12 @@ services:
     ports:
       - "3000:3000"
     env_file:
-      - path: __envFile__
+      - path: .env
         required: false
+    # Inside the stack, services reach each other by name (db, api), not localhost.
+    environment:
+      NODE_ENV: production
+      # forge:slot compose-app-env
     # forge:slot compose-app
   # forge:slot compose-services
 # forge:slot compose-volumes

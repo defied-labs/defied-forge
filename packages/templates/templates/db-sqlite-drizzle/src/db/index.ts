@@ -1,4 +1,5 @@
 import { createClient } from "@libsql/client";
+import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import * as schema from "./schema";
 
@@ -24,3 +25,13 @@ export const db = new Proxy({} as Db, {
     return typeof value === "function" ? value.bind(globalForDb.forgeDb) : value;
   },
 });
+
+/** True when the database answers. Health checks use it. */
+export async function ping(): Promise<boolean> {
+  try {
+    await db.run(sql`select 1`);
+    return true;
+  } catch {
+    return false;
+  }
+}
