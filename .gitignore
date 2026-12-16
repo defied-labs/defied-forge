@@ -53,4 +53,9 @@ temp
 .bts/recovery
 
 # Other
-plan.release
+.release
+
+# Serena (MCP code navigation): local cache and memories
+.serena/
+plan
+

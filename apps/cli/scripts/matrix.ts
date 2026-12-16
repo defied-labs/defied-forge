@@ -99,6 +99,19 @@ export function stackFlags(config: ProjectConfig): string {
   return createArgs(config).slice(2).join(" ");
 }
 
+/**
+ * One stack's run: the build test only. pack.e2e doesn't depend on the stack (CI's generate-build job runs it), and it
+ * rebuilds dist/ (tsup empties it first), which once deleted the CLI under the next stack's `forge create`.
+ */
+export const STACK_TEST_ARGS = [
+  "exec",
+  "vitest",
+  "run",
+  "--config",
+  "vitest.build.config.ts",
+  "test/build.e2e.test.ts",
+];
+
 function shardOf(set: MatrixSet, shard: number): ProjectConfig[] {
   return matrixConfigs(set).filter((_config, index) => index % SHARDS[set] === shard);
 }
@@ -120,7 +133,7 @@ function runShard(set: MatrixSet, shard: number): string[] {
   for (const config of shardOf(set, shard)) {
     const flags = stackFlags(config);
     console.log(`\n=== ${set} shard ${shard}: forge create app ${flags}`);
-    const result = spawnSync("pnpm", ["exec", "vitest", "run", "--config", "vitest.build.config.ts"], {
+    const result = spawnSync("pnpm", STACK_TEST_ARGS, {
       cwd: cliDir,
       stdio: "inherit",
       env: { ...process.env, FORGE_BUILD_ARGS: flags },

@@ -3,7 +3,8 @@ import { fileURLToPath } from "node:url";
 import { LINTERS, PACKAGE_MANAGERS, projectConfigSchema } from "@defied-forge/stack-config";
 import { BUN_VERSION } from "@defied-forge/templates";
 import { describe, expect, it } from "vitest";
-import { matrixConfigs, SHARDS, stackFlags } from "../scripts/matrix.js";
+import { matrixConfigs, SHARDS, STACK_TEST_ARGS, stackFlags } from "../scripts/matrix.js";
+import buildConfig from "../vitest.build.config.js";
 
 const stackKey = (config: { layout: string; backend: string; database: string; auth: string }) =>
   [config.layout, config.backend, config.database, config.auth].join("/");
@@ -49,5 +50,12 @@ describe("build matrix", () => {
       "utf8",
     );
     expect(workflow).toContain(`bun-version: ${BUN_VERSION}`);
+  });
+
+  it("never runs a test that rebuilds dist/ next to a stack's forge create", () => {
+    // Each stack runs the build test alone; pack.e2e (which rebuilds dist/) is CI's generate-build job.
+    expect(STACK_TEST_ARGS.at(-1)).toBe("test/build.e2e.test.ts");
+    // And when both run together (test:build), never at the same time.
+    expect(buildConfig.test?.fileParallelism).toBe(false);
   });
 });
