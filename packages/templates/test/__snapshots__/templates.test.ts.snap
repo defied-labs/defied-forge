@@ -1370,17 +1370,22 @@ export function useAuthForm(mode: AuthMode) {
     const password = String(form.get("password") ?? "");
     setPending(true);
     setError(null);
-    const { error: failure } =
-      mode === "sign-up"
-        ? await authClient.signUp.email({ name: String(form.get("name") ?? ""), email, password })
-        : await authClient.signIn.email({ email, password });
-    setPending(false);
-    if (failure) {
-      setError(failure.message ?? "Something went wrong. Try again.");
-      return;
+    try {
+      const { error: failure } =
+        mode === "sign-up"
+          ? await authClient.signUp.email({ name: String(form.get("name") ?? ""), email, password })
+          : await authClient.signIn.email({ email, password });
+      if (failure) {
+        setError(failure.message ?? "Something went wrong. Try again.");
+        return;
+      }
+      router.push("/");
+      router.refresh();
+    } catch {
+      setError("Couldn't reach the server. Check your connection and try again."); // The request never completed.
+    } finally {
+      setPending(false);
     }
-    router.push("/");
-    router.refresh();
   };
 
   return { copy: COPY[mode], error, pending, onSocial, onSubmit };
@@ -1989,6 +1994,1724 @@ exports[`golden: the default stack > produces exactly this file list 1`] = `
   "src/lib/oauth.ts",
   "src/lib/site.test.ts",
   "src/lib/site.ts",
+  "tsconfig.json",
+  "vitest.config.ts",
+]
+`;
+
+exports[`golden: the default stack with shadcn/ui > every generated file's contents (except shadcn's components, covered by the snapshot test) 1`] = `
+{
+  ".dockerignore": "**/node_modules
+**/.next
+**/.turbo
+**/dist
+# Local databases hold real accounts and sessions.
+**/local.db*
+.git
+# Secrets never go into the image (Next copies .env* into .next/standalone): pass them at runtime.
+**/.env*
+!**/.env.example
+npm-debug.log*
+pnpm-debug.log*
+",
+  ".env.example": "# Postgres connection string.
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/app
+
+# Signs sessions and cookies. Generate one with \`openssl rand -base64 32\`; never commit the real value.
+BETTER_AUTH_SECRET=
+
+# Public URL of the app (Better Auth's base URL). Required in production, with https.
+BETTER_AUTH_URL=http://localhost:3000
+
+# Header holding the real client IP for rate limiting, set by your proxy/CDN (e.g. cf-connecting-ip). Empty: x-forwarded-for.
+AUTH_IP_HEADER=
+
+# Comma-separated IPs/CIDRs of proxies that append to x-forwarded-for (e.g. your load balancer). Empty: none.
+TRUSTED_PROXIES=
+
+# GitHub sign-in (optional, with GITHUB_CLIENT_SECRET). Create an OAuth app at https://github.com/settings/developers; callback URL: http://localhost:3000/api/auth/callback/github.
+GITHUB_CLIENT_ID=
+
+# GitHub OAuth client secret. Never commit the real value.
+GITHUB_CLIENT_SECRET=
+
+# Google sign-in (optional, with GOOGLE_CLIENT_SECRET). Create an OAuth app at https://console.cloud.google.com/apis/credentials; callback URL: http://localhost:3000/api/auth/callback/google.
+GOOGLE_CLIENT_ID=
+
+# Google OAuth client secret. Never commit the real value.
+GOOGLE_CLIENT_SECRET=
+",
+  ".gitattributes": "# LF everywhere, so Windows checkouts don't flood diffs or break shell scripts.
+* text=auto eol=lf
+",
+  ".github/workflows/ci.yml": "name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Least privilege: the workflow only reads the repository.
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Lint, type check, test, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Reads the pnpm version from package.json "packageManager".
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Once pnpm-lock.yaml is committed, CI installs exactly what you tested locally.
+      - name: Install
+        run: if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else pnpm install --no-frozen-lockfile; fi
+      - name: Lint
+        run: pnpm lint
+      - name: Type check
+        run: pnpm check-types
+      - name: Test
+        run: pnpm test
+      - name: Build
+        run: pnpm build
+",
+  ".gitignore": "# dependencies
+node_modules/
+
+# Next.js and compiled servers
+.next/
+out/
+dist/
+next-env.d.ts
+*.tsbuildinfo
+
+# env files hold secrets (.env, .env.local, .env.production...); .env.example is the committed template
+.env*
+!.env.example
+
+# logs and OS files
+npm-debug.log*
+pnpm-debug.log*
+.DS_Store
+",
+  "Dockerfile": "# syntax=docker/dockerfile:1
+# Production image: Next.js standalone output on Node 22, running as a non-root user.
+
+FROM node:22-alpine AS base
+ENV NEXT_TELEMETRY_DISABLED=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN corepack enable
+WORKDIR /app
+
+FROM base AS deps
+# Installs from the lockfile once it's committed; before that, dependencies resolve fresh.
+COPY package.json pnpm-lock.yaml* ./
+RUN if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else pnpm install --no-frozen-lockfile; fi
+
+FROM base AS build
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+RUN pnpm build
+
+FROM node:22-alpine AS runner
+WORKDIR /app
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
+RUN addgroup -S -g 1001 nodejs && adduser -S -u 1001 -G nodejs nextjs
+COPY --from=build --chown=nextjs:nodejs /app/public ./public
+COPY --from=build --chown=nextjs:nodejs /app/.next/standalone ./
+COPY --from=build --chown=nextjs:nodejs /app/.next/static ./.next/static
+USER nextjs
+EXPOSE 3000
+CMD ["node", "server.js"]
+",
+  "README.md": "# shop
+
+Created with Defied Forge. \`forge.json\` records the stack it was generated from.
+
+## Develop
+
+Install dependencies with the package manager you chose, then:
+
+| Script        | What it does                                  |
+| ------------- | --------------------------------------------- |
+| \`dev\`         | Start the dev server on http://localhost:3000 |
+| \`build\`       | Production build                              |
+| \`start\`       | Serve the production build                    |
+| \`check-types\` | Generate route types and run the type checker |
+
+## UI
+
+Components live in \`src/components/ui\` as source: they are yours to edit. They come from
+[shadcn/ui](https://ui.shadcn.com) (Radix primitives); add more with \`npx shadcn add <name>\`, which also updates
+\`src/app/globals.css\` (the theme) and \`components.json\`. Import each from its file, e.g. \`@/components/ui/button\`.
+
+## Database
+
+PostgreSQL through Drizzle ORM. Tables live in \`src/db\`: export new ones from \`src/db/schema.ts\`.
+
+Start a local Postgres with \`docker compose up -d db\` (it matches \`DATABASE_URL\` in the web app's \`.env\`).
+
+- \`db:migrate\` applies the migrations in \`drizzle/\` (the first one ships with the project). In production run it
+  before starting a new version; with Docker, compose's \`migrate\` service runs it before the app starts.
+- \`db:generate\` writes a new migration to \`drizzle/\` after you change the schema; commit it.
+- \`db:push\` applies the schema directly, without migrations: for prototyping on a throwaway database only. Don't mix
+  it with \`db:migrate\` on the same database (the migration then finds its tables already there).
+- \`db:studio\` opens a data browser.
+
+## Authentication
+
+Better Auth with email and password: \`/sign-up\`, \`/sign-in\`, and the session on the home page.
+Server code reads the session with \`getAuth().api.getSession({ headers })\` from \`src/lib/auth.ts\`;
+client components use \`authClient\` from \`src/lib/auth-client.ts\`.
+
+### Sign in with GitHub or Google
+
+Both are wired in and off until configured: set a provider's client ID and secret in \`.env\` and restart, and its
+"Continue with" button appears on \`/sign-in\` and \`/sign-up\`.
+
+- GitHub: New OAuth App at https://github.com/settings/developers. Callback URL:
+  \`http://localhost:3000/api/auth/callback/github\`. Set \`GITHUB_CLIENT_ID\` and \`GITHUB_CLIENT_SECRET\`.
+- Google: OAuth client ID (Web application) at https://console.cloud.google.com/apis/credentials. Authorized redirect
+  URI: \`http://localhost:3000/api/auth/callback/google\`. Set \`GOOGLE_CLIENT_ID\` and \`GOOGLE_CLIENT_SECRET\`.
+
+An account created with email and password is not linked to a GitHub/Google sign-in with the same email: emails
+aren't verified, so linking would hand the account to whoever registered the address first. Add email verification
+before relaxing \`accountLinking\` in \`src/lib/auth.ts\`.
+
+In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`). Other providers Better Auth supports
+(Discord, Microsoft...) follow the same pattern in \`src/lib/oauth.ts\`.
+
+### Deploying
+
+- \`BETTER_AUTH_SECRET\`: \`.env\` has a random one for this machine. Use a different one in production
+  (\`openssl rand -base64 32\`), set in your platform's environment, never in the image or the repository.
+- \`BETTER_AUTH_URL\`: the public \`https://\` URL. The app refuses to start in production without it, and requests
+  from any other origin are rejected.
+- Sign-in is rate limited per client IP. Behind a proxy or CDN, tell Better Auth where the real IP is, or every
+  visitor shares one limit: \`AUTH_IP_HEADER\` (e.g. \`cf-connecting-ip\` on Cloudflare) or \`TRUSTED_PROXIES\`
+  (your load balancer's addresses). Without a proxy, clients can spoof \`x-forwarded-for\`: put one in front in production.
+
+## Lint and format
+
+Biome: \`lint\` checks, \`format\` fixes. shadcn/ui's files (\`src/components/ui\`, \`src/lib/utils.ts\`, \`src/app/globals.css\`, \`components.json\`) are
+excluded: \`shadcn add\` writes them in its own style.
+
+## Docker
+
+\`docker compose up --build\` runs everything locally: the app, its services and a one-shot step that creates the
+tables. \`docker build .\` produces the production image (Next.js standalone output, non-root user). Secrets are never
+baked in: pass the variables listed in \`.env.example\` at runtime. Don't deploy a \`.next/standalone\` built on your
+machine: Next copies your \`.env\` into it.
+
+## CI
+
+\`.github/workflows/ci.yml\` runs lint, type check, tests and build on every push to \`main\` and every pull request.
+Commit \`pnpm-lock.yaml\` so CI installs exactly what you tested.
+
+## Tests
+
+Vitest: \`test\` runs the suite once, \`test:watch\` reruns on change. Tests live next to the code as \`*.test.ts\`.
+
+## License
+
+The generated code belongs to you, with no restrictions (MIT-0). Defied Forge claims no rights over it.
+",
+  "biome.json": "{
+  "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
+  "files": {
+    "includes": [
+      "**",
+      "!**/.next",
+      "!**/.turbo",
+      "!**/dist",
+      "!**/next-env.d.ts",
+      "!**/drizzle/meta",
+      "!**/src/components/ui",
+      "!**/components.json",
+      "!**/src/lib/utils.ts",
+      "!**/src/app/globals.css",
+      "!forge.json"
+    ]
+  },
+  "formatter": { "enabled": true, "indentStyle": "space", "lineWidth": 120 },
+  "linter": { "enabled": true },
+  "assist": { "actions": { "source": { "organizeImports": "on" } } }
+}
+",
+  "components.json": "{
+  "$schema": "https://ui.shadcn.com/schema.json",
+  "style": "new-york",
+  "rsc": true,
+  "tsx": true,
+  "tailwind": {
+    "config": "",
+    "css": "src/app/globals.css",
+    "baseColor": "neutral",
+    "cssVariables": true,
+    "prefix": ""
+  },
+  "iconLibrary": "lucide",
+  "rtl": false,
+  "aliases": {
+    "components": "@/components",
+    "utils": "@/lib/utils",
+    "ui": "@/components/ui",
+    "lib": "@/lib",
+    "hooks": "@/hooks"
+  },
+  "registries": {}
+}
+",
+  "compose.yaml": "# Local stack. \`docker compose up --build\` runs everything; data lives in named volumes
+# (\`docker compose down -v\` wipes it). The credentials below are for local development only.
+services:
+  app:
+    build:
+      context: .
+      target: runner
+    ports:
+      - "3000:3000"
+    env_file:
+      - path: .env
+        required: false
+    # Inside the stack, services reach each other by name (db, api), not localhost.
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://postgres:postgres@db:5432/app
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: app
+    ports:
+      # Local machine only: the app container reaches it as db:5432 without this.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d app"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+  # One-shot: creates/updates the tables before the app starts (development schema sync).
+  migrate:
+    build:
+      context: .
+      target: build
+    command: ["pnpm", "db:migrate"]
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@db:5432/app
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  pgdata:
+",
+  "drizzle.config.ts": "import { defineConfig } from "drizzle-kit";
+
+// drizzle-kit doesn't read .env by itself. In CI and Docker the variables come from the environment.
+try {
+  process.loadEnvFile(".env");
+} catch {
+  // No .env file: use the environment as is.
+}
+
+const url = process.env.DATABASE_URL;
+if (!url) throw new Error("DATABASE_URL is not set: copy .env.example to .env, or export it.");
+
+export default defineConfig({
+  dialect: "postgresql",
+  schema: "./src/db/schema.ts",
+  out: "./drizzle",
+  dbCredentials: { url },
+});
+",
+  "drizzle/0000_init.sql": "CREATE TABLE "account" (
+	"id" text PRIMARY KEY NOT NULL,
+	"account_id" text NOT NULL,
+	"provider_id" text NOT NULL,
+	"user_id" text NOT NULL,
+	"access_token" text,
+	"refresh_token" text,
+	"id_token" text,
+	"access_token_expires_at" timestamp,
+	"refresh_token_expires_at" timestamp,
+	"scope" text,
+	"password" text,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	"updated_at" timestamp DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "rate_limit" (
+	"id" text PRIMARY KEY NOT NULL,
+	"key" text NOT NULL,
+	"count" integer NOT NULL,
+	"last_request" bigint NOT NULL,
+	CONSTRAINT "rate_limit_key_unique" UNIQUE("key")
+);
+--> statement-breakpoint
+CREATE TABLE "session" (
+	"id" text PRIMARY KEY NOT NULL,
+	"expires_at" timestamp NOT NULL,
+	"token" text NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	"updated_at" timestamp DEFAULT now() NOT NULL,
+	"ip_address" text,
+	"user_agent" text,
+	"user_id" text NOT NULL,
+	CONSTRAINT "session_token_unique" UNIQUE("token")
+);
+--> statement-breakpoint
+CREATE TABLE "user" (
+	"id" text PRIMARY KEY NOT NULL,
+	"name" text NOT NULL,
+	"email" text NOT NULL,
+	"email_verified" boolean DEFAULT false NOT NULL,
+	"image" text,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	"updated_at" timestamp DEFAULT now() NOT NULL,
+	CONSTRAINT "user_email_unique" UNIQUE("email")
+);
+--> statement-breakpoint
+CREATE TABLE "verification" (
+	"id" text PRIMARY KEY NOT NULL,
+	"identifier" text NOT NULL,
+	"value" text NOT NULL,
+	"expires_at" timestamp NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	"updated_at" timestamp DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+ALTER TABLE "account" ADD CONSTRAINT "account_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "session" ADD CONSTRAINT "session_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "account_user_id_idx" ON "account" USING btree ("user_id");--> statement-breakpoint
+CREATE INDEX "session_user_id_idx" ON "session" USING btree ("user_id");--> statement-breakpoint
+CREATE INDEX "verification_identifier_idx" ON "verification" USING btree ("identifier");",
+  "drizzle/meta/0000_snapshot.json": "{
+  "id": "48f05954-bb5e-43b2-b90f-21fe402d385d",
+  "prevId": "00000000-0000-0000-0000-000000000000",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.account": {
+      "name": "account",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider_id": {
+          "name": "provider_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "access_token": {
+          "name": "access_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "refresh_token": {
+          "name": "refresh_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "id_token": {
+          "name": "id_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "access_token_expires_at": {
+          "name": "access_token_expires_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "refresh_token_expires_at": {
+          "name": "refresh_token_expires_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "scope": {
+          "name": "scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "password": {
+          "name": "password",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "account_user_id_idx": {
+          "name": "account_user_id_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "account_user_id_user_id_fk": {
+          "name": "account_user_id_user_id_fk",
+          "tableFrom": "account",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.rate_limit": {
+      "name": "rate_limit",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "count": {
+          "name": "count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_request": {
+          "name": "last_request",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "rate_limit_key_unique": {
+          "name": "rate_limit_key_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "key"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.session": {
+      "name": "session",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token": {
+          "name": "token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "ip_address": {
+          "name": "ip_address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "user_agent": {
+          "name": "user_agent",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "session_user_id_idx": {
+          "name": "session_user_id_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "session_user_id_user_id_fk": {
+          "name": "session_user_id_user_id_fk",
+          "tableFrom": "session",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "session_token_unique": {
+          "name": "session_token_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "token"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.user": {
+      "name": "user",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "email_verified": {
+          "name": "email_verified",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "image": {
+          "name": "image",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "user_email_unique": {
+          "name": "user_email_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "email"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.verification": {
+      "name": "verification",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "identifier": {
+          "name": "identifier",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "value": {
+          "name": "value",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "verification_identifier_idx": {
+          "name": "verification_identifier_idx",
+          "columns": [
+            {
+              "expression": "identifier",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {},
+  "schemas": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}",
+  "drizzle/meta/_journal.json": "{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1796307229826,
+      "tag": "0000_init",
+      "breakpoints": true
+    }
+  ]
+}",
+  "next.config.ts": "import type { NextConfig } from "next";
+
+const nextConfig: NextConfig = {
+  // Type-safe <Link href>: a typo in a route fails \`check-types\` instead of shipping a 404.
+  typedRoutes: true,
+  // Self-contained server in .next/standalone, used by the Dockerfile.
+  output: "standalone",
+};
+
+export default nextConfig;
+",
+  "package.json": "{
+  "name": "shop",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "packageManager": "pnpm@10.34.9",
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  },
+  "type": "module",
+  "scripts": {
+    "build": "next build",
+    "check-types": "next typegen && tsc --noEmit",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "db:push": "drizzle-kit push",
+    "db:studio": "drizzle-kit studio",
+    "dev": "next dev",
+    "format": "biome check --write .",
+    "lint": "biome check .",
+    "start": "next start",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "better-auth": "1.7.29",
+    "class-variance-authority": "0.7.1",
+    "cn": "0.5.2",
+    "drizzle-orm": "0.45.4",
+    "lucide-react": "1.87.0",
+    "next": "16.4.6",
+    "next-themes": "0.4.6",
+    "pg": "8.23.1",
+    "radix-ui": "1.8.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "sonner": "2.0.8"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "22.20.7",
+    "@types/pg": "8.23.1",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "drizzle-kit": "0.31.11",
+    "shadcn": "4.24.0",
+    "tailwindcss": "4.3.5",
+    "tw-animate-css": "1.4.0",
+    "typescript": "5.9.3",
+    "vite": "8.4.0",
+    "vitest": "5.1.2"
+  }
+}
+",
+  "postcss.config.mjs": "const config = {
+  plugins: ["@tailwindcss/postcss"],
+};
+
+export default config;
+",
+  "public/robots.txt": "User-agent: *
+Allow: /
+",
+  "src/app/(auth)/sign-in/page.tsx": "import type { Metadata } from "next";
+import { connection } from "next/server";
+import { AuthForm } from "@/components/auth/auth-form";
+import { enabledProviders } from "@/lib/oauth";
+
+export const metadata: Metadata = { title: "Sign in" };
+
+export default async function SignInPage() {
+  // Per request, not at build time: which OAuth providers are on depends on the runtime environment.
+  await connection();
+  return <AuthForm mode="sign-in" providers={enabledProviders()} />;
+}
+",
+  "src/app/(auth)/sign-up/page.tsx": "import type { Metadata } from "next";
+import { connection } from "next/server";
+import { AuthForm } from "@/components/auth/auth-form";
+import { enabledProviders } from "@/lib/oauth";
+
+export const metadata: Metadata = { title: "Create an account" };
+
+export default async function SignUpPage() {
+  // Per request, not at build time: which OAuth providers are on depends on the runtime environment.
+  await connection();
+  return <AuthForm mode="sign-up" providers={enabledProviders()} />;
+}
+",
+  "src/app/api/auth/[...all]/route.ts": "import { toNextJsHandler } from "better-auth/next-js";
+import { getAuth } from "@/lib/auth";
+
+// Every Better Auth endpoint: /api/auth/sign-up/email, /api/auth/sign-in/email, /api/auth/get-session...
+export function GET(request: Request) {
+  return toNextJsHandler(getAuth()).GET(request);
+}
+
+export function POST(request: Request) {
+  return toNextJsHandler(getAuth()).POST(request);
+}
+",
+  "src/app/api/health/route.ts": "// Route handlers are the API: one route.ts per endpoint under src/app/api.
+export function GET() {
+  return Response.json({ ok: true });
+}
+",
+  "src/app/globals.css": "@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+    --radius-sm: calc(var(--radius) * 0.6);
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-2xl: calc(var(--radius) * 1.8);
+    --radius-3xl: calc(var(--radius) * 2.2);
+    --radius-4xl: calc(var(--radius) * 2.6);
+    --color-background: var(--background);
+    --color-foreground: var(--foreground);
+    --color-card: var(--card);
+    --color-card-foreground: var(--card-foreground);
+    --color-popover: var(--popover);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-primary: var(--primary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-secondary: var(--secondary);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-muted: var(--muted);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-accent: var(--accent);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-destructive: var(--destructive);
+    --color-border: var(--border);
+    --color-input: var(--input);
+    --color-ring: var(--ring);
+    --color-chart-1: var(--chart-1);
+    --color-chart-2: var(--chart-2);
+    --color-chart-3: var(--chart-3);
+    --color-chart-4: var(--chart-4);
+    --color-chart-5: var(--chart-5);
+    --color-sidebar: var(--sidebar);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-ring: var(--sidebar-ring);
+}
+
+:root {
+    --radius: 0.625rem;
+    --background: oklch(1 0 0);
+    --foreground: oklch(0.145 0 0);
+    --card: oklch(1 0 0);
+    --card-foreground: oklch(0.145 0 0);
+    --popover: oklch(1 0 0);
+    --popover-foreground: oklch(0.145 0 0);
+    --primary: oklch(0.205 0 0);
+    --primary-foreground: oklch(0.985 0 0);
+    --secondary: oklch(0.97 0 0);
+    --secondary-foreground: oklch(0.205 0 0);
+    --muted: oklch(0.97 0 0);
+    --muted-foreground: oklch(0.556 0 0);
+    --accent: oklch(0.97 0 0);
+    --accent-foreground: oklch(0.205 0 0);
+    --destructive: oklch(0.577 0.245 27.325);
+    --border: oklch(0.922 0 0);
+    --input: oklch(0.922 0 0);
+    --ring: oklch(0.708 0 0);
+    --chart-1: oklch(0.87 0 0);
+    --chart-2: oklch(0.556 0 0);
+    --chart-3: oklch(0.439 0 0);
+    --chart-4: oklch(0.371 0 0);
+    --chart-5: oklch(0.269 0 0);
+    --sidebar: oklch(0.985 0 0);
+    --sidebar-foreground: oklch(0.145 0 0);
+    --sidebar-primary: oklch(0.205 0 0);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.97 0 0);
+    --sidebar-accent-foreground: oklch(0.205 0 0);
+    --sidebar-border: oklch(0.922 0 0);
+    --sidebar-ring: oklch(0.708 0 0);
+}
+
+.dark {
+    --background: oklch(0.145 0 0);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.205 0 0);
+    --card-foreground: oklch(0.985 0 0);
+    --popover: oklch(0.205 0 0);
+    --popover-foreground: oklch(0.985 0 0);
+    --primary: oklch(0.922 0 0);
+    --primary-foreground: oklch(0.205 0 0);
+    --secondary: oklch(0.269 0 0);
+    --secondary-foreground: oklch(0.985 0 0);
+    --muted: oklch(0.269 0 0);
+    --muted-foreground: oklch(0.708 0 0);
+    --accent: oklch(0.269 0 0);
+    --accent-foreground: oklch(0.985 0 0);
+    --destructive: oklch(0.704 0.191 22.216);
+    --border: oklch(1 0 0 / 10%);
+    --input: oklch(1 0 0 / 15%);
+    --ring: oklch(0.556 0 0);
+    --chart-1: oklch(0.87 0 0);
+    --chart-2: oklch(0.556 0 0);
+    --chart-3: oklch(0.439 0 0);
+    --chart-4: oklch(0.371 0 0);
+    --chart-5: oklch(0.269 0 0);
+    --sidebar: oklch(0.205 0 0);
+    --sidebar-foreground: oklch(0.985 0 0);
+    --sidebar-primary: oklch(0.488 0.243 264.376);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.269 0 0);
+    --sidebar-accent-foreground: oklch(0.985 0 0);
+    --sidebar-border: oklch(1 0 0 / 10%);
+    --sidebar-ring: oklch(0.556 0 0);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+    }
+  body {
+    @apply bg-background text-foreground;
+    }
+}",
+  "src/app/layout.tsx": "import type { Metadata } from "next";
+import { ThemeProvider } from "next-themes";
+import type { ReactNode } from "react";
+import { Toaster } from "@/components/ui/sonner";
+import { SITE_NAME } from "@/lib/site";
+import "./globals.css";
+
+export const metadata: Metadata = {
+  title: SITE_NAME,
+  description: "Created with Defied Forge",
+};
+
+export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
+  return (
+    // next-themes sets the "dark" class on <html> before React hydrates: the warning it would cause is expected.
+    <html lang="en" suppressHydrationWarning>
+      <body className="min-h-dvh bg-background text-foreground antialiased">
+        {/* Follows the system theme (light/dark in globals.css); call useTheme().setTheme to add a toggle. */}
+        <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+          {children}
+          <Toaster />
+        </ThemeProvider>
+      </body>
+    </html>
+  );
+}
+",
+  "src/app/page.tsx": "import { AuthStatus } from "@/components/auth/auth-status";
+import { ToastDemo } from "@/components/toast-demo";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { SITE_NAME } from "@/lib/site";
+
+const INCLUDED = [
+  "Next.js App Router with TypeScript",
+  "Tailwind CSS v4",
+  "shadcn/ui components in src/components/ui",
+  "API: Next.js route handlers (src/app/api)",
+  "Drizzle ORM on PostgreSQL (src/db)",
+  "Better Auth: email and password, GitHub and Google when configured",
+  "Biome lint and format",
+  "Dockerfile and compose.yaml",
+  "GitHub Actions CI",
+  "Vitest unit tests",
+];
+
+export default function Home() {
+  return (
+    <main className="mx-auto flex min-h-dvh max-w-2xl flex-col justify-center px-4 py-12">
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            <h1 className="text-2xl">{SITE_NAME}</h1>
+          </CardTitle>
+          <CardDescription>
+            Created with Defied Forge. Edit <code className="font-mono">src/app/page.tsx</code> to get started.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <ul className="flex list-disc flex-col gap-1 pl-5 text-muted-foreground text-sm">
+            {INCLUDED.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </CardContent>
+        <CardFooter className="flex flex-wrap items-center justify-between gap-4">
+          <ToastDemo />
+          <AuthStatus />
+        </CardFooter>
+      </Card>
+    </main>
+  );
+}
+",
+  "src/components/auth/auth-form.tsx": ""use client";
+
+import Link from "next/link";
+import { useId } from "react";
+import { type AuthFormProps, PROVIDER_LABELS, useAuthForm } from "@/components/auth/use-auth-form";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+
+export function AuthForm({ mode, providers }: AuthFormProps) {
+  const { copy, error, pending, onSocial, onSubmit } = useAuthForm(mode);
+  const invalid = error !== null;
+  // Unique per form: a page can hold two (a dialog and the page), and labels and the error must point at their own.
+  const id = useId();
+  const field = (name: string) => \`\${id}-\${name}\`;
+
+  return (
+    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-4 py-12">
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            <h1 className="text-2xl">{copy.title}</h1>
+          </CardTitle>
+          <CardDescription>{copy.description}</CardDescription>
+        </CardHeader>
+        {providers.length > 0 ? (
+          <CardContent className="flex flex-col gap-2">
+            {providers.map((provider) => (
+              <Button
+                key={provider}
+                type="button"
+                variant="outline"
+                disabled={pending}
+                onClick={() => onSocial(provider)}
+              >
+                Continue with {PROVIDER_LABELS[provider]}
+              </Button>
+            ))}
+            <p className="text-center text-muted-foreground text-sm">or with your email</p>
+          </CardContent>
+        ) : null}
+        <form onSubmit={onSubmit} className="flex flex-col gap-6">
+          <CardContent className="flex flex-col gap-4">
+            {mode === "sign-up" ? (
+              <div className="flex flex-col gap-2">
+                <Label htmlFor={field("name")}>Name</Label>
+                <Input id={field("name")} name="name" autoComplete="name" required />
+              </div>
+            ) : null}
+            <div className="flex flex-col gap-2">
+              <Label htmlFor={field("email")}>Email</Label>
+              <Input id={field("email")} name="email" type="email" autoComplete="email" required />
+            </div>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor={field("password")}>Password</Label>
+              <Input
+                id={field("password")}
+                name="password"
+                type="password"
+                autoComplete={mode === "sign-up" ? "new-password" : "current-password"}
+                minLength={8}
+                required
+                aria-invalid={invalid}
+                aria-describedby={invalid ? field("password-error") : undefined}
+              />
+              {invalid ? (
+                <p id={field("password-error")} role="alert" className="text-destructive text-sm">
+                  {error}
+                </p>
+              ) : null}
+            </div>
+          </CardContent>
+          <CardFooter className="flex flex-wrap items-center justify-between gap-4">
+            <Button type="submit" disabled={pending} aria-busy={pending}>
+              {copy.submit}
+            </Button>
+            <p className="text-muted-foreground text-sm">
+              {copy.switchText}{" "}
+              <Link href={copy.switchHref} className="text-primary underline underline-offset-4">
+                {copy.switchLabel}
+              </Link>
+            </p>
+          </CardFooter>
+        </form>
+      </Card>
+    </main>
+  );
+}
+",
+  "src/components/auth/auth-status.tsx": "import { headers } from "next/headers";
+import Link from "next/link";
+import { SignOutButton } from "@/components/auth/sign-out-button";
+import { getAuth } from "@/lib/auth";
+
+/** Server Component: who is signed in, read from the session cookie on each request. */
+export async function AuthStatus() {
+  // headers() first: during \`next build\` it stops prerendering here, before Better Auth is created.
+  const requestHeaders = await headers();
+  const session = await getAuth().api.getSession({ headers: requestHeaders });
+  if (!session) {
+    return (
+      <p className="text-muted-foreground text-sm">
+        <Link href="/sign-in" className="text-primary underline underline-offset-4">
+          Sign in
+        </Link>{" "}
+        or{" "}
+        <Link href="/sign-up" className="text-primary underline underline-offset-4">
+          create an account
+        </Link>
+      </p>
+    );
+  }
+  return (
+    <div className="flex items-center gap-3">
+      <p className="text-sm">
+        Signed in as <strong>{session.user.email}</strong>
+      </p>
+      <SignOutButton />
+    </div>
+  );
+}
+",
+  "src/components/auth/sign-out-button.tsx": ""use client";
+
+import { useSignOut } from "@/components/auth/use-sign-out";
+import { Button } from "@/components/ui/button";
+
+export function SignOutButton() {
+  const { pending, signOut } = useSignOut();
+  return (
+    <Button variant="outline" size="sm" disabled={pending} aria-busy={pending} onClick={signOut}>
+      Sign out
+    </Button>
+  );
+}
+",
+  "src/components/auth/use-auth-form.ts": ""use client";
+
+import { useRouter } from "next/navigation";
+import { type FormEvent, useState } from "react";
+import { authClient } from "@/lib/auth-client";
+import type { OAuthProvider } from "@/lib/oauth";
+
+export const PROVIDER_LABELS: Record<OAuthProvider, string> = { github: "GitHub", google: "Google" };
+
+const COPY = {
+  "sign-in": {
+    title: "Sign in",
+    description: "Welcome back.",
+    submit: "Sign in",
+    switchText: "No account yet?",
+    switchLabel: "Create one",
+    switchHref: "/sign-up",
+  },
+  "sign-up": {
+    title: "Create an account",
+    description: "Email and password, stored in your own database.",
+    submit: "Create account",
+    switchText: "Already have an account?",
+    switchLabel: "Sign in",
+    switchHref: "/sign-in",
+  },
+} as const;
+
+export type AuthMode = keyof typeof COPY;
+
+export type AuthFormProps = Readonly<{
+  mode: AuthMode;
+  /** OAuth providers configured on the server (src/lib/oauth.ts); empty means email and password only. */
+  providers: readonly OAuthProvider[];
+}>;
+
+/** Everything the sign-in/up form does; auth-form.tsx only draws it with your UI library. */
+export function useAuthForm(mode: AuthMode) {
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+
+  // Sends the browser to the provider; it comes back to /api/auth/callback/<provider>, then to the home page.
+  const onSocial = async (provider: OAuthProvider) => {
+    setPending(true);
+    setError(null);
+    const fallback = \`Couldn't continue with \${PROVIDER_LABELS[provider]}. Try again.\`;
+    try {
+      const { error: failure } = await authClient.signIn.social({ provider, callbackURL: "/" });
+      // On success the browser is already leaving for the provider: stay pending.
+      if (!failure) return;
+      setError(failure.message ?? fallback);
+    } catch {
+      setError(fallback); // Network failure: the request never reached the server.
+    }
+    setPending(false);
+  };
+
+  const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const email = String(form.get("email") ?? "");
+    const password = String(form.get("password") ?? "");
+    setPending(true);
+    setError(null);
+    try {
+      const { error: failure } =
+        mode === "sign-up"
+          ? await authClient.signUp.email({ name: String(form.get("name") ?? ""), email, password })
+          : await authClient.signIn.email({ email, password });
+      if (failure) {
+        setError(failure.message ?? "Something went wrong. Try again.");
+        return;
+      }
+      router.push("/");
+      router.refresh();
+    } catch {
+      setError("Couldn't reach the server. Check your connection and try again."); // The request never completed.
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return { copy: COPY[mode], error, pending, onSocial, onSubmit };
+}
+",
+  "src/components/auth/use-sign-out.ts": ""use client";
+
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { authClient } from "@/lib/auth-client";
+
+/** Ends the session and re-renders the page; sign-out-button.tsx only draws the button. */
+export function useSignOut() {
+  const router = useRouter();
+  const [pending, setPending] = useState(false);
+  const signOut = async () => {
+    setPending(true);
+    await authClient.signOut();
+    router.refresh();
+    setPending(false);
+  };
+  return { pending, signOut };
+}
+",
+  "src/components/toast-demo.tsx": ""use client";
+
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+
+export function ToastDemo() {
+  return (
+    <Button
+      onClick={() => toast.success("shadcn/ui is wired", { description: "Components live in src/components/ui." })}
+    >
+      Show a toast
+    </Button>
+  );
+}
+",
+  "src/db/auth-schema.ts": "import { bigint, boolean, index, integer, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+
+// Better Auth's core tables (user, session, account, verification). Column names follow its
+// Drizzle generator; extend them through Better Auth's \`additionalFields\`, not by renaming.
+
+export const user = pgTable("user", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  email: text("email").notNull().unique(),
+  emailVerified: boolean("email_verified").notNull().default(false),
+  image: text("image"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at")
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => new Date()),
+});
+
+export const session = pgTable(
+  "session",
+  {
+    id: text("id").primaryKey(),
+    expiresAt: timestamp("expires_at").notNull(),
+    token: text("token").notNull().unique(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at")
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+    ipAddress: text("ip_address"),
+    userAgent: text("user_agent"),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+  },
+  (table) => [index("session_user_id_idx").on(table.userId)],
+);
+
+export const account = pgTable(
+  "account",
+  {
+    id: text("id").primaryKey(),
+    accountId: text("account_id").notNull(),
+    providerId: text("provider_id").notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    accessToken: text("access_token"),
+    refreshToken: text("refresh_token"),
+    idToken: text("id_token"),
+    accessTokenExpiresAt: timestamp("access_token_expires_at"),
+    refreshTokenExpiresAt: timestamp("refresh_token_expires_at"),
+    scope: text("scope"),
+    password: text("password"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at")
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [index("account_user_id_idx").on(table.userId)],
+);
+
+export const verification = pgTable(
+  "verification",
+  {
+    id: text("id").primaryKey(),
+    identifier: text("identifier").notNull(),
+    value: text("value").notNull(),
+    expiresAt: timestamp("expires_at").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at")
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [index("verification_identifier_idx").on(table.identifier)],
+);
+
+// Rate limiting counters (Better Auth \`rateLimit.storage: "database"\`): they survive restarts and are shared by every
+// instance of the app, unlike the in-memory default.
+export const rateLimit = pgTable("rate_limit", {
+  id: text("id").primaryKey(),
+  key: text("key").notNull().unique(),
+  count: integer("count").notNull(),
+  lastRequest: bigint("last_request", { mode: "number" }).notNull(),
+});
+",
+  "src/db/index.ts": "import { sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { Pool } from "pg";
+import * as schema from "./schema";
+
+// One pool per server process, reused across dev hot reloads. It connects on the
+// first query, so \`next build\` and \`docker build\` never need a database.
+const globalForDb = globalThis as typeof globalThis & { forgePool?: Pool };
+const pool = globalForDb.forgePool ?? new Pool({ connectionString: process.env.DATABASE_URL });
+if (process.env.NODE_ENV !== "production") globalForDb.forgePool = pool;
+
+export const db = drizzle({ client: pool, schema });
+
+/** True when the database answers. Health checks use it. */
+export async function ping(): Promise<boolean> {
+  try {
+    await db.execute(sql\`select 1\`);
+    return true;
+  } catch (error) {
+    // Logged, not thrown: health checks report "down", the reason (refused, auth, missing database) is in the server log.
+    console.error("Database ping failed:", error instanceof Error ? error.message : error);
+    return false;
+  }
+}
+",
+  "src/db/schema.ts": "// Every Drizzle table, re-exported here: drizzle-kit reads this file and \`db\` gets typed queries from it.
+// Add your tables in their own files and export them below.
+export * from "./auth-schema";
+",
+  "src/lib/auth-client.ts": "import { createAuthClient } from "better-auth/react";
+
+// Same origin as the app, so no baseURL is needed.
+export const authClient = createAuthClient();
+",
+  "src/lib/auth.ts": "import { betterAuth } from "better-auth";
+import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { nextCookies } from "better-auth/next-js";
+import { db } from "@/db";
+import * as schema from "@/db/schema";
+import { socialProviders } from "./oauth";
+
+const list = (value: string | undefined) => {
+  const items = (value ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+  return items.length > 0 ? items : undefined;
+};
+
+// BETTER_AUTH_SECRET and BETTER_AUTH_URL are read from the environment (.env locally).
+function createAuth() {
+  if (process.env.NODE_ENV === "production" && !process.env.BETTER_AUTH_URL) {
+    throw new Error("BETTER_AUTH_URL is not set: use the app's public URL (https://...) in production.");
+  }
+  return betterAuth({
+    database: drizzleAdapter(db, { provider: "pg", schema }),
+    emailAndPassword: { enabled: true },
+    // GitHub/Google, each only when its client ID and secret are set (src/lib/oauth.ts).
+    socialProviders: socialProviders(),
+    // Email sign-ups aren't verified, so a GitHub/Google sign-in with the same email must never be linked to them
+    // automatically: whoever registered that email with a password would get the account. Better Auth's default, pinned.
+    account: { accountLinking: { requireLocalEmailVerified: true } },
+    // Counters in the database (rate_limit table), not in memory: limits survive restarts and hold across instances.
+    rateLimit: { storage: "database" },
+    advanced: {
+      // Rate limiting keys on the client IP. Which header holds it depends on where the app runs:
+      // see "Deploying" in the README before going live behind a proxy or CDN.
+      ipAddress: {
+        ipAddressHeaders: list(process.env.AUTH_IP_HEADER),
+        trustedProxies: list(process.env.TRUSTED_PROXIES),
+      },
+    },
+    // Keep last: lets Server Actions set the session cookie.
+    plugins: [nextCookies()],
+  });
+}
+
+export type Auth = ReturnType<typeof createAuth>;
+
+let instance: Auth | undefined;
+
+/**
+ * The Better Auth instance, created on first use. \`next build\` and \`docker build\` import this
+ * module without secrets; creating it lazily keeps Better Auth's production secret check
+ * (it refuses to run without BETTER_AUTH_SECRET) at request time, where it belongs.
+ */
+export function getAuth(): Auth {
+  instance ??= createAuth();
+  return instance;
+}
+",
+  "src/lib/oauth.ts": "/**
+ * OAuth sign-in. GitHub and Google are wired in, each enabled only when both its client ID and secret are set
+ * (see "Sign in with GitHub or Google" in the README). Without them the app offers email and password only.
+ */
+export type OAuthProvider = "github" | "google";
+
+type Credentials = { clientId: string; clientSecret: string };
+
+function credentials(clientId: string | undefined, clientSecret: string | undefined): Credentials | undefined {
+  return clientId && clientSecret ? { clientId, clientSecret } : undefined;
+}
+
+/** Read per call, at request time: the build has no secrets, and changing .env needs only a restart. */
+function configured(): Partial<Record<OAuthProvider, Credentials>> {
+  const providers = {
+    github: credentials(process.env.GITHUB_CLIENT_ID, process.env.GITHUB_CLIENT_SECRET),
+    google: credentials(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET),
+  };
+  return Object.fromEntries(Object.entries(providers).filter(([, value]) => value !== undefined));
+}
+
+/** Better Auth's \`socialProviders\`: only the configured ones. */
+export const socialProviders = configured;
+
+/** The providers to offer on the sign-in and sign-up pages. */
+export function enabledProviders(): OAuthProvider[] {
+  return Object.keys(configured()) as OAuthProvider[];
+}
+",
+  "src/lib/site.test.ts": "import { describe, expect, it } from "vitest";
+import packageJson from "../../package.json";
+import { SITE_NAME } from "./site";
+
+// An example to copy: tests live next to the code they test, as *.test.ts(x).
+describe("SITE_NAME", () => {
+  it("comes from package.json, so renaming the app is a one-line change", () => {
+    expect(SITE_NAME).toBe(packageJson.name);
+  });
+});
+",
+  "src/lib/site.ts": "import packageJson from "../../package.json";
+
+/** The project name lives in the repository's package.json only: rename the app there. */
+export const SITE_NAME = packageJson.name;
+",
+  "src/lib/utils.ts": "export { cn } from "cn"
+",
+  "tsconfig.json": "{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["dom", "dom.iterable", "esnext"],
+    "allowJs": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "jsx": "react-jsx",
+    "incremental": true,
+    "plugins": [{ "name": "next" }],
+    "paths": { "@/*": ["./src/*"] }
+  },
+  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts", ".next/dev/types/**/*.ts"],
+  "exclude": ["node_modules"]
+}
+",
+  "vitest.config.ts": "import { fileURLToPath } from "node:url";
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  // Same "@/..." imports as the app (tsconfig paths).
+  resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
+  test: { include: ["src/**/*.test.{ts,tsx}"] },
+});
+",
+}
+`;
+
+exports[`golden: the default stack with shadcn/ui > produces exactly this file list 1`] = `
+[
+  ".dockerignore",
+  ".env.example",
+  ".gitattributes",
+  ".github/workflows/ci.yml",
+  ".gitignore",
+  "Dockerfile",
+  "README.md",
+  "biome.json",
+  "components.json",
+  "compose.yaml",
+  "drizzle.config.ts",
+  "drizzle/0000_init.sql",
+  "drizzle/meta/0000_snapshot.json",
+  "drizzle/meta/_journal.json",
+  "next.config.ts",
+  "package.json",
+  "postcss.config.mjs",
+  "public/robots.txt",
+  "src/app/(auth)/sign-in/page.tsx",
+  "src/app/(auth)/sign-up/page.tsx",
+  "src/app/api/auth/[...all]/route.ts",
+  "src/app/api/health/route.ts",
+  "src/app/globals.css",
+  "src/app/layout.tsx",
+  "src/app/page.tsx",
+  "src/components/auth/auth-form.tsx",
+  "src/components/auth/auth-status.tsx",
+  "src/components/auth/sign-out-button.tsx",
+  "src/components/auth/use-auth-form.ts",
+  "src/components/auth/use-sign-out.ts",
+  "src/components/toast-demo.tsx",
+  "src/components/ui/button.tsx",
+  "src/components/ui/card.tsx",
+  "src/components/ui/input.tsx",
+  "src/components/ui/label.tsx",
+  "src/components/ui/sonner.tsx",
+  "src/db/auth-schema.ts",
+  "src/db/index.ts",
+  "src/db/schema.ts",
+  "src/lib/auth-client.ts",
+  "src/lib/auth.ts",
+  "src/lib/oauth.ts",
+  "src/lib/site.test.ts",
+  "src/lib/site.ts",
+  "src/lib/utils.ts",
   "tsconfig.json",
   "vitest.config.ts",
 ]

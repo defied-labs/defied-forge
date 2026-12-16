@@ -22,6 +22,7 @@ import { collectTemplateFiles, renderFilesModule } from "../src/embed";
 import { TEMPLATE_FILES } from "../src/generated/files";
 import { MIGRATION_DIALECTS, type MigrationDialect, migrationInputHash } from "../src/migrations";
 import MIGRATIONS_LOCK from "../src/migrations.lock.json";
+import { UI_GENERATED_PATHS } from "../src/ui";
 
 /** `forge create shop --yes`. */
 const DEFAULT_STACK: ProjectConfig = { name: "shop", ...DEFAULTS, addons: [...DEFAULTS.addons] };
@@ -110,6 +111,68 @@ describe("golden: the default stack", () => {
     expect(tree.get(".gitignore")).toMatch(/^!\.env\.example$/m);
     expect(tree.get(".dockerignore")).toMatch(/^\*\*\/\.env\*$/m);
     expect(tree.get("README.md")).toContain("MIT-0");
+  });
+});
+
+describe("golden: the default stack with shadcn/ui", () => {
+  const config: ProjectConfig = { ...DEFAULT_STACK, ui: "shadcn" };
+  const { tree, modules, pending } = generateProject(config);
+
+  it("selects the same modules as the default, with ui/shadcn instead of ui/prism", () => {
+    const prism = generateProject(DEFAULT_STACK).modules;
+    expect(modules).toEqual(prism.map((id) => (id === "ui/prism" ? "ui/shadcn" : id)));
+    expect(pending).toEqual([]);
+  });
+
+  it("produces exactly this file list", () => {
+    expect([...tree.keys()]).toMatchSnapshot();
+  });
+
+  it("every generated file's contents (except shadcn's components, covered by the snapshot test)", () => {
+    const own = [...tree].filter(([path]) => !/^src\/components\/ui\/[a-z-]+\.tsx$/.test(path));
+    expect(Object.fromEntries(own)).toMatchSnapshot();
+  });
+
+  it("dark mode follows the system: ThemeProvider sets the class globals.css's dark variant reads", () => {
+    const layout = tree.get("src/app/layout.tsx") ?? "";
+    expect(layout).toContain('<ThemeProvider attribute="class" defaultTheme="system" enableSystem');
+    expect(layout).toContain('<html lang="en" suppressHydrationWarning>');
+    // The Toaster reads the theme through next-themes' useTheme, so it must sit inside the provider.
+    expect(layout.indexOf("<Toaster />")).toBeGreaterThan(layout.indexOf("<ThemeProvider"));
+    expect(layout.indexOf("<Toaster />")).toBeLessThan(layout.indexOf("</ThemeProvider>"));
+    const css = tree.get("src/app/globals.css") ?? "";
+    expect(css).toContain("@custom-variant dark (&:is(.dark *));");
+    expect(css).toMatch(/^\.dark \{/m);
+  });
+
+  it("ESLint, Prettier and Biome skip the same CLI-written files", () => {
+    const eslint = generateProject({ ...config, lint: "eslint" }).tree;
+    const eslintConfig = eslint.get("eslint.config.mjs") ?? "";
+    const prettierIgnore = eslint.get(".prettierignore") ?? "";
+    const biome = tree.get("biome.json") ?? "";
+    for (const path of UI_GENERATED_PATHS.shadcn) {
+      expect(eslintConfig, path).toContain(`"${path}/**",`);
+      expect(prettierIgnore, path).toContain(`**/${path}`);
+      expect(biome, path).toContain(`"!**/${path}",`);
+    }
+  });
+
+  it("the README tells Turborepo users to run the shadcn CLI in apps/web", () => {
+    const note = "run these commands from there (`cd apps/web`)";
+    expect(tree.get("README.md")).not.toContain(note);
+    const turbo = generateProject({ ...config, layout: "turborepo" }).tree;
+    expect(turbo.get("README.md")).toContain(note);
+  });
+
+  it("ships no Prism: no package, token, import or class", () => {
+    const pkg = JSON.parse(tree.get("package.json") ?? "{}") as Record<string, Record<string, string>>;
+    const deps = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies });
+    expect(deps.filter((name) => name.includes("prism"))).toEqual([]);
+    const withPrism = [...tree]
+      .filter(([path]) => /\.(tsx?|css|json)$/.test(path) && path !== "forge.json")
+      .filter(([, content]) => /prism/i.test(content))
+      .map(([path]) => path);
+    expect(withPrism).toEqual([]);
   });
 });
 

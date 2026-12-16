@@ -9,5 +9,10 @@ export default defineConfig([
   // Formatting is Prettier's job: turn off the stylistic rules that would fight it.
   prettier,
   // UI components are your UI library's CLI output (prism sync, shadcn add); build output isn't yours to lint.
-  globalIgnores([".next/**", "out/**", "next-env.d.ts", "src/components/ui/**"]),
+  globalIgnores([
+    ".next/**",
+    "out/**",
+    "next-env.d.ts",
+    // forge:slot eslint-ui-ignores
+  ]),
 ]);

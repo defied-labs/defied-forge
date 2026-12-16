@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useId } from "react";
 import { type AuthFormProps, PROVIDER_LABELS, useAuthForm } from "@/components/auth/use-auth-form";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,6 +11,9 @@ import { Label } from "@/components/ui/label";
 export function AuthForm({ mode, providers }: AuthFormProps) {
   const { copy, error, pending, onSocial, onSubmit } = useAuthForm(mode);
   const invalid = error !== null;
+  // Unique per form: a page can hold two (a dialog and the page), and labels and the error must point at their own.
+  const id = useId();
+  const field = (name: string) => `${id}-${name}`;
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-4 py-12">
@@ -40,28 +44,28 @@ export function AuthForm({ mode, providers }: AuthFormProps) {
           <CardContent className="flex flex-col gap-4">
             {mode === "sign-up" ? (
               <div className="flex flex-col gap-2">
-                <Label htmlFor="name">Name</Label>
-                <Input id="name" name="name" autoComplete="name" required />
+                <Label htmlFor={field("name")}>Name</Label>
+                <Input id={field("name")} name="name" autoComplete="name" required />
               </div>
             ) : null}
             <div className="flex flex-col gap-2">
-              <Label htmlFor="email">Email</Label>
-              <Input id="email" name="email" type="email" autoComplete="email" required />
+              <Label htmlFor={field("email")}>Email</Label>
+              <Input id={field("email")} name="email" type="email" autoComplete="email" required />
             </div>
             <div className="flex flex-col gap-2">
-              <Label htmlFor="password">Password</Label>
+              <Label htmlFor={field("password")}>Password</Label>
               <Input
-                id="password"
+                id={field("password")}
                 name="password"
                 type="password"
                 autoComplete={mode === "sign-up" ? "new-password" : "current-password"}
                 minLength={8}
                 required
                 aria-invalid={invalid}
-                aria-describedby={invalid ? "password-error" : undefined}
+                aria-describedby={invalid ? field("password-error") : undefined}
               />
               {invalid ? (
-                <p id="password-error" role="alert" className="text-destructive text-sm">
+                <p id={field("password-error")} role="alert" className="text-destructive text-sm">
                   {error}
                 </p>
               ) : null}

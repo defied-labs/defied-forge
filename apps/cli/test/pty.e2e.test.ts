@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,6 +14,7 @@ const ESC = "\x1b";
 const CTRL_C = "\x03";
 const ENTER = "\r";
 const LEFT = "\x1b[D";
+const DOWN = "\x1b[B";
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: strips terminal escape sequences.
 const stripAnsi = (text: string) => text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\x1b[()][0-9A-B]/g, "");
@@ -34,9 +35,9 @@ type Session = { pty: IPty; output: () => string; exited: Promise<number>; cwd: 
 
 let session: Session | undefined;
 
-function start(): Session {
+function start(flags: readonly string[] = []): Session {
   const cwd = mkdtempSync(join(tmpdir(), "forge-pty-"));
-  const pty = spawn(process.execPath, [CLI, "create", "app"], {
+  const pty = spawn(process.execPath, [CLI, "create", "app", ...flags], {
     cwd,
     cols: 120,
     rows: 40,
@@ -124,4 +125,22 @@ describe("forge create in a real terminal", () => {
     current.pty.write(CTRL_C);
     await expectCancelled(current);
   }, 30_000);
+
+  it("the UI library step picks shadcn/ui with the arrow keys and writes it to forge.json", async () => {
+    // Every other answer comes from flags, so the wizard asks only the UI library.
+    const flags = ["--layout", "single", "--backend", "next", "--db", "none", "--auth", "none", "--addons", "none"];
+    session = start([...flags, "--lint", "none", "--pm", "pnpm", "--no-git", "--no-install"]);
+    const current = session;
+    await waitFor(current, "UI library");
+    current.pty.write(DOWN);
+    current.pty.write(ENTER);
+    await waitFor(current, "Your project");
+    expect(current.output()).toContain("shadcn/ui");
+    current.pty.write("y");
+    const code = await current.exited;
+    expect(code, current.output()).toBe(0);
+    const forgeJson = JSON.parse(readFileSync(join(current.cwd, "app", "forge.json"), "utf8"));
+    expect(forgeJson.ui).toBe("shadcn");
+    expect(readdirSync(join(current.cwd, "app", "src", "components", "ui"))).toContain("button.tsx");
+  }, 60_000);
 });

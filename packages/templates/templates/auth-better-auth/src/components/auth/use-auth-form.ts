@@ -63,17 +63,22 @@ export function useAuthForm(mode: AuthMode) {
     const password = String(form.get("password") ?? "");
     setPending(true);
     setError(null);
-    const { error: failure } =
-      mode === "sign-up"
-        ? await authClient.signUp.email({ name: String(form.get("name") ?? ""), email, password })
-        : await authClient.signIn.email({ email, password });
-    setPending(false);
-    if (failure) {
-      setError(failure.message ?? "Something went wrong. Try again.");
-      return;
+    try {
+      const { error: failure } =
+        mode === "sign-up"
+          ? await authClient.signUp.email({ name: String(form.get("name") ?? ""), email, password })
+          : await authClient.signIn.email({ email, password });
+      if (failure) {
+        setError(failure.message ?? "Something went wrong. Try again.");
+        return;
+      }
+      router.push("/");
+      router.refresh();
+    } catch {
+      setError("Couldn't reach the server. Check your connection and try again."); // The request never completed.
+    } finally {
+      setPending(false);
     }
-    router.push("/");
-    router.refresh();
   };
 
   return { copy: COPY[mode], error, pending, onSocial, onSubmit };

@@ -53,6 +53,8 @@ export const lintEslint: Module = {
   slots: (config) => ({
     "home-included": '"ESLint (Next.js rules) and Prettier",',
     "readme-sections": README_ESLINT(config.ui),
+    // Relative to the web app's eslint.config.mjs; each path as a file and as a folder.
+    "eslint-ui-ignores": UI_GENERATED_PATHS[config.ui].map((path) => `"${path}",\n"${path}/**",`).join("\n"),
     "prettier-ui-ignores": UI_GENERATED_PATHS[config.ui].map((path) => `**/${path}`).join("\n"),
   }),
 };

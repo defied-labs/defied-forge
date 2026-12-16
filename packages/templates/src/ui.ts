@@ -1,5 +1,5 @@
 import type { Files } from "@defied-forge/generator";
-import type { UiLibrary } from "@defied-forge/stack-config";
+import type { ProjectConfig, UiLibrary } from "@defied-forge/stack-config";
 import { TEMPLATE_FILES } from "./generated/files";
 
 /**
@@ -35,3 +35,12 @@ export const UI_LINT_NOTE: Readonly<Record<UiLibrary, string>> = {
   shadcn:
     "shadcn/ui's files (`src/components/ui`, `src/lib/utils.ts`, `src/app/globals.css`, `components.json`) are\nexcluded: `shadcn add` writes them in its own style.",
 };
+
+/**
+ * The README's UI section. In a Turborepo the library's CLI must run in apps/web: from the root it finds no
+ * components.json / prism.json and starts a new project there.
+ */
+export function readmeUi(config: ProjectConfig, intro: string): string {
+  if (config.layout !== "turborepo") return intro;
+  return `${intro}\n\nIn this monorepo the components are in \`apps/web\`: run these commands from there (\`cd apps/web\`).`;
+}

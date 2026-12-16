@@ -14,10 +14,11 @@ Requires Node.js 22 or later.
 
 ## What you get
 
-- Next.js App Router, TypeScript, Tailwind CSS v4 and [Defied Prism](https://www.npmjs.com/package/@defied/prism-cli)
-  components as source in `src/components/ui`
+- Next.js App Router, TypeScript, Tailwind CSS v4, and UI components as source in `src/components/ui`:
+  [Defied Prism](https://www.npmjs.com/package/@defied/prism-cli) (default) or [shadcn/ui](https://ui.shadcn.com)
 - A database: Postgres or SQLite through Drizzle ORM
-- Authentication: Better Auth with email and password (sign-up and sign-in pages included)
+- Authentication: Better Auth with email and password (sign-up and sign-in pages included), plus GitHub and Google
+  sign-in once their OAuth credentials are set
 - An API: Next.js route handlers, Hono, or NestJS (in a Turborepo)
 - Addons: Docker (`docker compose up --build` runs everything), GitHub Actions CI, Vitest
 - Lint and format: Biome, or ESLint + Prettier
