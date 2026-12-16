@@ -133,6 +133,8 @@ describe("forge create in a real terminal", () => {
     const current = session;
     await waitFor(current, "UI library");
     current.pty.write(DOWN);
+    // Enter only once the selection has moved: sent together, Ink can read both keys as one chunk and drop the Enter.
+    await waitFor(current, "❯ shadcn/ui");
     current.pty.write(ENTER);
     await waitFor(current, "Your project");
     expect(current.output()).toContain("shadcn/ui");

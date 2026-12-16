@@ -59,3 +59,6 @@ temp
 .serena/
 plan
 
+
+# Vitest JSON reports written by local tooling (rtk)
+.vitest/
