@@ -59,11 +59,38 @@ async function waitFor(current: Session, text: string, timeout = 20_000): Promis
   }
 }
 
-/** Output of the wizard, ready for keys: its key hints are on screen. */
+/** The banner's tagline, typed out by its animation: once it is complete, Ink has long since taken the keyboard. */
+const TAGLINE = "Build production-ready applications in minutes.";
+
+/**
+ * The wizard, ready for keys. Waiting for the first frame is not enough: until Ink puts the terminal in raw mode, the
+ * line discipline turns Enter's \r into \n, which Ink doesn't read as Enter (seen on GitHub's runners, not locally).
+ */
+async function ready(current: Session): Promise<Session> {
+  await waitFor(current, TAGLINE);
+  await waitFor(current, "cancel");
+  return current;
+}
+
 async function atFirstStep(): Promise<Session> {
   session = start();
-  await waitFor(session, "cancel");
-  return session;
+  return ready(session);
+}
+
+/**
+ * Presses `key` until `text` appears in the output that follows, at most 3 times. A press is repeated only when the
+ * screen hasn't moved on in 3 s, so it can't be applied twice; a key lost before raw mode is sent again.
+ */
+async function press(current: Session, key: string, text: string): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    const before = current.output().length;
+    current.pty.write(key);
+    const deadline = Date.now() + 3_000;
+    while (!current.output().slice(before).includes(text) && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    if (current.output().slice(before).includes(text)) return;
+    if (attempt === 3) throw new Error(`"${text}" never appeared after 3 presses. Output so far:\n${current.output()}`);
+  }
 }
 
 async function expectCancelled(current: Session): Promise<void> {
@@ -104,11 +131,9 @@ describe("forge create in a real terminal", () => {
 
   it("← goes back to the previous step, with the earlier choice marked", async () => {
     const current = await atFirstStep();
-    current.pty.write(ENTER); // Layout: Single app
-    await waitFor(current, "2/10");
+    await press(current, ENTER, "2/10"); // Layout: Single app
     const before = current.output().length;
-    current.pty.write(LEFT);
-    await waitFor(current, "(previous)");
+    await press(current, LEFT, "(previous)");
     expect(current.output().slice(before)).toContain("1/10 · Layout");
     current.pty.write(ESC);
     await expectCancelled(current);
@@ -116,12 +141,8 @@ describe("forge create in a real terminal", () => {
 
   it("Ctrl+C after answering a step still writes nothing", async () => {
     const current = await atFirstStep();
-    const before = current.output().length;
-    current.pty.write(ENTER);
-    // The next step renders (the screen changes) before Ctrl+C.
-    const deadline = Date.now() + 10_000;
-    while (current.output().length === before && Date.now() < deadline)
-      await new Promise((resolve) => setTimeout(resolve, 50));
+    // The next step renders before Ctrl+C.
+    await press(current, ENTER, "2/10");
     current.pty.write(CTRL_C);
     await expectCancelled(current);
   }, 30_000);
@@ -130,13 +151,11 @@ describe("forge create in a real terminal", () => {
     // Every other answer comes from flags, so the wizard asks only the UI library.
     const flags = ["--layout", "single", "--backend", "next", "--db", "none", "--auth", "none", "--addons", "none"];
     session = start([...flags, "--lint", "none", "--pm", "pnpm", "--no-git", "--no-install"]);
-    const current = session;
-    await waitFor(current, "UI library");
-    current.pty.write(DOWN);
-    // Enter only once the selection has moved: sent together, Ink can read both keys as one chunk and drop the Enter.
-    await waitFor(current, "❯ shadcn/ui");
-    current.pty.write(ENTER);
-    await waitFor(current, "Your project");
+    const current = await ready(session);
+    expect(current.output()).toContain("UI library");
+    // One key at a time, each confirmed on screen: sent together, Ink can read them as one chunk and drop the Enter.
+    await press(current, DOWN, "❯ shadcn/ui");
+    await press(current, ENTER, "Your project");
     expect(current.output()).toContain("shadcn/ui");
     current.pty.write("y");
     const code = await current.exited;
