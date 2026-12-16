@@ -59,6 +59,9 @@ jobs:
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
+          # No dependency cache in the job that can publish: a cache written by another workflow must never reach it.
+          # setup-node >= 5 enables it by itself when package.json has "packageManager" (ignored by v4).
+          package-manager-cache: false
       # Trusted publishing needs npm >= 11.5.1; Node 22 ships npm 10.
       - run: npm install --global npm@11.13.0
       # Only for the changesets CLI: no dependency install scripts run in the job that can publish.
