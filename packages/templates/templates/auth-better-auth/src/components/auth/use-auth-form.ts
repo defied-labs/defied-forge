@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import type { OAuthProvider } from "@/lib/oauth";
 
@@ -38,48 +38,60 @@ export type AuthFormProps = Readonly<{
 export function useAuthForm(mode: AuthMode) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
+  // What is running: an email sign-in/up or an OAuth redirect. The forms mark that button busy, disable the others.
+  const [busy, setBusy] = useState<"email" | OAuthProvider | null>(null);
+  // One request at a time for the whole form. The busy button stays focusable (not disabled), so
+  // Enter or a second click, even during an OAuth redirect, must be ignored here.
+  const running = useRef(false);
 
   // Sends the browser to the provider; it comes back to /api/auth/callback/<provider>, then to the home page.
   const onSocial = async (provider: OAuthProvider) => {
-    setPending(true);
+    if (running.current) return;
+    running.current = true;
+    setBusy(provider);
     setError(null);
     const fallback = `Couldn't continue with ${PROVIDER_LABELS[provider]}. Try again.`;
     try {
       const { error: failure } = await authClient.signIn.social({ provider, callbackURL: "/" });
-      // On success the browser is already leaving for the provider: stay pending.
-      if (!failure) return;
+      // On success the browser is already leaving for the provider: stay busy.
+      if (!failure) {
+        return;
+      }
       setError(failure.message ?? fallback);
     } catch {
       setError(fallback); // Network failure: the request never reached the server.
     }
-    setPending(false);
+    running.current = false;
+    setBusy(null);
   };
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (running.current) return;
+    running.current = true;
     const form = new FormData(event.currentTarget);
     const email = String(form.get("email") ?? "");
     const password = String(form.get("password") ?? "");
-    setPending(true);
+    setBusy("email");
     setError(null);
     try {
       const { error: failure } =
         mode === "sign-up"
           ? await authClient.signUp.email({ name: String(form.get("name") ?? ""), email, password })
           : await authClient.signIn.email({ email, password });
-      if (failure) {
-        setError(failure.message ?? "Something went wrong. Try again.");
+      // Signed in: the page is leaving for "/", so stay busy (a second submit would sign in or sign up again).
+      if (!failure) {
+        router.push("/");
+        router.refresh();
         return;
       }
-      router.push("/");
-      router.refresh();
+      setError(failure.message ?? "Something went wrong. Try again.");
     } catch {
       setError("Couldn't reach the server. Check your connection and try again."); // The request never completed.
-    } finally {
-      setPending(false);
     }
+    running.current = false;
+    setBusy(null);
   };
 
-  return { copy: COPY[mode], error, pending, onSocial, onSubmit };
+  return { copy: COPY[mode], error, busy, onSocial, onSubmit };
 }

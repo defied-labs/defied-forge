@@ -24,9 +24,14 @@ export type PackageManagerProfile = Readonly<{
 const ifLockfile = (lockfile: string, frozen: string, fresh: string) =>
   `if [ -f ${lockfile} ]; then ${frozen}; else ${fresh}; fi`;
 
-const SETUP_NODE = `- uses: actions/setup-node@v4
+// Same commits as this repository's workflows: Dependabot bumps those, and test/templates.test.ts then fails until these
+// pins (and templates/addon-github-actions) are updated to match.
+const SETUP_NODE = `- uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
   with:
-    node-version: 22`;
+    node-version: 22
+    # setup-node >= 5 caches npm by itself when package.json names it in "packageManager" (Turborepo always does),
+    # and fails without a lockfile: projects created without --install have none until the first install.
+    package-manager-cache: false`;
 
 const json = (parts: string[]) => `[${parts.map((part) => JSON.stringify(part)).join(", ")}]`;
 
@@ -37,7 +42,7 @@ export const PACKAGE_MANAGERS: Readonly<Record<PackageManager, PackageManagerPro
     run: "pnpm",
     dockerSetup: "RUN corepack enable",
     ciSetup: `# Reads the pnpm version from package.json "packageManager".
-- uses: pnpm/action-setup@v4
+- uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 ${SETUP_NODE}`,
     composeRun: (script, ...args) => json(["pnpm", script, ...args]),
     shellRun: (script, ...args) => ["pnpm", script, ...args].join(" "),
@@ -63,7 +68,7 @@ ${SETUP_NODE}`,
     // Bun installs and runs scripts; Next itself still runs on Node, which the image already has.
     dockerSetup: `RUN npm install --global bun@${BUN_VERSION}`,
     ciSetup: `${SETUP_NODE}
-- uses: oven-sh/setup-bun@v2
+- uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
   with:
     bun-version: ${BUN_VERSION}`,
     composeRun: (script, ...args) => json(["bun", "run", script, ...args]),

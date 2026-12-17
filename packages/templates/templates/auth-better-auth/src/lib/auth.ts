@@ -19,6 +19,13 @@ function createAuth() {
     throw new Error("BETTER_AUTH_URL is not set: use the app's public URL (https://...) in production.");
   }
   return betterAuth({
+    // Development: the port `next dev` is serving on (Next sets PORT, also when 3000 was taken and it picked another),
+    // so `dev --port 3101` signs in while .env still says :3000. Only that port: a page on another localhost port
+    // (another app, a mail catcher) must not be able to sign you in or out.
+    // In production only BETTER_AUTH_URL's origin is: Next inlines NODE_ENV at build time, so built code always reads
+    // "production", whatever the environment says when `next start`, server.js or the Docker image runs it.
+    trustedOrigins:
+      process.env.NODE_ENV === "production" || !process.env.PORT ? [] : [`http://localhost:${process.env.PORT}`],
     // forge:slot auth-database
     emailAndPassword: { enabled: true },
     // GitHub/Google, each only when its client ID and secret are set (src/lib/oauth.ts).

@@ -227,12 +227,16 @@ jobs:
     name: Lint, type check, test, build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # Actions are pinned to commit SHAs (a tag can be moved). Dependabot, if you enable it, updates SHA and comment together.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Reads the pnpm version from package.json "packageManager".
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+          # setup-node >= 5 caches npm by itself when package.json names it in "packageManager" (Turborepo always does),
+          # and fails without a lockfile: projects created without --install have none until the first install.
+          package-manager-cache: false
       # Once pnpm-lock.yaml is committed, CI installs exactly what you tested locally.
       - name: Install
         run: if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else pnpm install --no-frozen-lockfile; fi
@@ -1192,7 +1196,7 @@ import {
 } from "@/components/ui";
 
 export function AuthForm({ mode, providers }: AuthFormProps) {
-  const { copy, error, pending, onSocial, onSubmit } = useAuthForm(mode);
+  const { copy, error, busy, onSocial, onSubmit } = useAuthForm(mode);
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-prism-4 py-prism-12">
@@ -1208,7 +1212,8 @@ export function AuthForm({ mode, providers }: AuthFormProps) {
                 key={provider}
                 type="button"
                 variant="outline"
-                disabled={pending}
+                loading={busy === provider}
+                disabled={busy !== null && busy !== provider}
                 onClick={() => onSocial(provider)}
               >
                 Continue with {PROVIDER_LABELS[provider]}
@@ -1241,8 +1246,9 @@ export function AuthForm({ mode, providers }: AuthFormProps) {
               {error ? <FieldError>{error}</FieldError> : null}
             </Field>
           </CardContent>
-          <CardFooter className="flex flex-wrap items-center justify-between gap-prism-4">
-            <Button type="submit" loading={pending}>
+          {/* Stacked: a spinner appearing in the button must not reflow the footer (and move the centred card). */}
+          <CardFooter className="flex flex-col items-start gap-prism-4">
+            <Button type="submit" loading={busy === "email"} disabled={busy !== null && busy !== "email"}>
               {copy.submit}
             </Button>
             <p className="text-prism-sm text-prism-muted-fg">
@@ -1282,8 +1288,8 @@ export async function AuthStatus() {
     );
   }
   return (
-    <div className="flex items-center gap-prism-3">
-      <p className="text-prism-sm">
+    <div className="flex flex-wrap items-center gap-prism-3">
+      <p className="min-w-0 break-all text-prism-sm">
         Signed in as <strong>{session.user.email}</strong>
       </p>
       <SignOutButton />
@@ -1294,10 +1300,12 @@ export async function AuthStatus() {
   "src/components/auth/sign-out-button.tsx": ""use client";
 
 import { useSignOut } from "@/components/auth/use-sign-out";
-import { Button } from "@/components/ui";
+import { Button, toast } from "@/components/ui";
 
 export function SignOutButton() {
-  const { pending, signOut } = useSignOut();
+  const { pending, signOut } = useSignOut((message) =>
+    toast({ status: "danger", title: "Couldn't sign out", description: message }),
+  );
   return (
     <Button variant="outline" size="sm" loading={pending} onClick={signOut}>
       Sign out
@@ -1308,7 +1316,7 @@ export function SignOutButton() {
   "src/components/auth/use-auth-form.ts": ""use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import type { OAuthProvider } from "@/lib/oauth";
 
@@ -1345,67 +1353,93 @@ export type AuthFormProps = Readonly<{
 export function useAuthForm(mode: AuthMode) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
+  // What is running: an email sign-in/up or an OAuth redirect. The forms mark that button busy, disable the others.
+  const [busy, setBusy] = useState<"email" | OAuthProvider | null>(null);
+  // One request at a time for the whole form. The busy button stays focusable (not disabled), so
+  // Enter or a second click, even during an OAuth redirect, must be ignored here.
+  const running = useRef(false);
 
   // Sends the browser to the provider; it comes back to /api/auth/callback/<provider>, then to the home page.
   const onSocial = async (provider: OAuthProvider) => {
-    setPending(true);
+    if (running.current) return;
+    running.current = true;
+    setBusy(provider);
     setError(null);
     const fallback = \`Couldn't continue with \${PROVIDER_LABELS[provider]}. Try again.\`;
     try {
       const { error: failure } = await authClient.signIn.social({ provider, callbackURL: "/" });
-      // On success the browser is already leaving for the provider: stay pending.
-      if (!failure) return;
+      // On success the browser is already leaving for the provider: stay busy.
+      if (!failure) {
+        return;
+      }
       setError(failure.message ?? fallback);
     } catch {
       setError(fallback); // Network failure: the request never reached the server.
     }
-    setPending(false);
+    running.current = false;
+    setBusy(null);
   };
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (running.current) return;
+    running.current = true;
     const form = new FormData(event.currentTarget);
     const email = String(form.get("email") ?? "");
     const password = String(form.get("password") ?? "");
-    setPending(true);
+    setBusy("email");
     setError(null);
     try {
       const { error: failure } =
         mode === "sign-up"
           ? await authClient.signUp.email({ name: String(form.get("name") ?? ""), email, password })
           : await authClient.signIn.email({ email, password });
-      if (failure) {
-        setError(failure.message ?? "Something went wrong. Try again.");
+      // Signed in: the page is leaving for "/", so stay busy (a second submit would sign in or sign up again).
+      if (!failure) {
+        router.push("/");
+        router.refresh();
         return;
       }
-      router.push("/");
-      router.refresh();
+      setError(failure.message ?? "Something went wrong. Try again.");
     } catch {
       setError("Couldn't reach the server. Check your connection and try again."); // The request never completed.
-    } finally {
-      setPending(false);
     }
+    running.current = false;
+    setBusy(null);
   };
 
-  return { copy: COPY[mode], error, pending, onSocial, onSubmit };
+  return { copy: COPY[mode], error, busy, onSocial, onSubmit };
 }
 ",
   "src/components/auth/use-sign-out.ts": ""use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 
-/** Ends the session and re-renders the page; sign-out-button.tsx only draws the button. */
-export function useSignOut() {
+/**
+ * Ends the session and re-renders the page; sign-out-button.tsx only draws the button and shows \`onError\`'s message
+ * with your UI library's toast.
+ */
+export function useSignOut(onError: (message: string) => void) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
+  // The button stays focusable while pending (not disabled), so a second click must be ignored here.
+  const running = useRef(false);
   const signOut = async () => {
+    if (running.current) return;
+    running.current = true;
     setPending(true);
-    await authClient.signOut();
-    router.refresh();
-    setPending(false);
+    try {
+      const { error } = await authClient.signOut();
+      if (error) onError(error.message ?? "Couldn't sign out. Try again.");
+      else router.refresh();
+    } catch {
+      onError("Couldn't reach the server. Check your connection and try again."); // The request never completed.
+    } finally {
+      running.current = false;
+      setPending(false);
+    }
   };
   return { pending, signOut };
 }
@@ -1584,6 +1618,13 @@ function createAuth() {
     throw new Error("BETTER_AUTH_URL is not set: use the app's public URL (https://...) in production.");
   }
   return betterAuth({
+    // Development: the port \`next dev\` is serving on (Next sets PORT, also when 3000 was taken and it picked another),
+    // so \`dev --port 3101\` signs in while .env still says :3000. Only that port: a page on another localhost port
+    // (another app, a mail catcher) must not be able to sign you in or out.
+    // In production only BETTER_AUTH_URL's origin is: Next inlines NODE_ENV at build time, so built code always reads
+    // "production", whatever the environment says when \`next start\`, server.js or the Docker image runs it.
+    trustedOrigins:
+      process.env.NODE_ENV === "production" || !process.env.PORT ? [] : [\`http://localhost:\${process.env.PORT}\`],
     database: drizzleAdapter(db, { provider: "pg", schema }),
     emailAndPassword: { enabled: true },
     // GitHub/Google, each only when its client ID and secret are set (src/lib/oauth.ts).
@@ -1746,12 +1787,16 @@ jobs:
     name: Lint, type check, test, build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # Actions are pinned to commit SHAs (a tag can be moved). Dependabot, if you enable it, updates SHA and comment together.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Reads the pnpm version from package.json "packageManager".
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+          # setup-node >= 5 caches npm by itself when package.json names it in "packageManager" (Turborepo always does),
+          # and fails without a lockfile: projects created without --install have none until the first install.
+          package-manager-cache: false
       # Once pnpm-lock.yaml is committed, CI installs exactly what you tested locally.
       - name: Install
         run: if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else pnpm install --no-frozen-lockfile; fi
@@ -2060,12 +2105,16 @@ jobs:
     name: Lint, type check, test, build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # Actions are pinned to commit SHAs (a tag can be moved). Dependabot, if you enable it, updates SHA and comment together.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Reads the pnpm version from package.json "packageManager".
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+          # setup-node >= 5 caches npm by itself when package.json names it in "packageManager" (Turborepo always does),
+          # and fails without a lockfile: projects created without --install have none until the first install.
+          package-manager-cache: false
       # Once pnpm-lock.yaml is committed, CI installs exactly what you tested locally.
       - name: Install
         run: if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else pnpm install --no-frozen-lockfile; fi
@@ -2195,8 +2244,8 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
 
 ## Lint and format
 
-Biome: \`lint\` checks, \`format\` fixes. shadcn/ui's files (\`src/components/ui\`, \`src/lib/utils.ts\`, \`src/app/globals.css\`, \`components.json\`) are
-excluded: \`shadcn add\` writes them in its own style.
+Biome: \`lint\` checks, \`format\` fixes. shadcn/ui's files (\`src/components/ui\`, \`src/lib/utils.ts\`, \`src/app/globals.css\`, \`components.json\`,
+\`src/hooks/use-mobile.ts\`) are excluded: \`shadcn add\` writes them in its own style.
 
 ## Docker
 
@@ -2232,6 +2281,7 @@ The generated code belongs to you, with no restrictions (MIT-0). Defied Forge cl
       "!**/components.json",
       "!**/src/lib/utils.ts",
       "!**/src/app/globals.css",
+      "!**/src/hooks/use-mobile.ts",
       "!forge.json"
     ]
   },
@@ -3095,7 +3145,17 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
         {/* Follows the system theme (light/dark in globals.css); call useTheme().setTheme to add a toggle. */}
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
           {children}
-          <Toaster />
+          {/* sonner's light rich colors are just under WCAG AA (4.35:1 error, 4.26:1 success): darker text in light
+              mode, its own values restated for dark (the class overrides the theme's variable either way). */}
+          <Toaster
+            richColors
+            toastOptions={{
+              classNames: {
+                error: "[--error-text:hsl(360,100%,40%)] dark:[--error-text:hsl(358,100%,81%)]",
+                success: "[--success-text:hsl(140,100%,22%)] dark:[--success-text:hsl(150,86%,65%)]",
+              },
+            }}
+          />
         </ThemeProvider>
       </body>
     </html>
@@ -3150,6 +3210,7 @@ export default function Home() {
 ",
   "src/components/auth/auth-form.tsx": ""use client";
 
+import { LoaderCircleIcon } from "lucide-react";
 import Link from "next/link";
 import { useId } from "react";
 import { type AuthFormProps, PROVIDER_LABELS, useAuthForm } from "@/components/auth/use-auth-form";
@@ -3159,7 +3220,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 export function AuthForm({ mode, providers }: AuthFormProps) {
-  const { copy, error, pending, onSocial, onSubmit } = useAuthForm(mode);
+  const { copy, error, busy, onSocial, onSubmit } = useAuthForm(mode);
   const invalid = error !== null;
   // Unique per form: a page can hold two (a dialog and the page), and labels and the error must point at their own.
   const id = useId();
@@ -3181,9 +3242,13 @@ export function AuthForm({ mode, providers }: AuthFormProps) {
                 key={provider}
                 type="button"
                 variant="outline"
-                disabled={pending}
+                aria-busy={busy === provider || undefined}
+                aria-disabled={busy === provider || undefined}
+                disabled={busy !== null && busy !== provider}
+                className="aria-busy:cursor-wait aria-busy:hover:bg-background aria-busy:hover:text-foreground dark:aria-busy:hover:bg-input/30"
                 onClick={() => onSocial(provider)}
               >
+                {busy === provider ? <LoaderCircleIcon className="animate-spin" aria-hidden="true" /> : null}
                 Continue with {PROVIDER_LABELS[provider]}
               </Button>
             ))}
@@ -3221,8 +3286,17 @@ export function AuthForm({ mode, providers }: AuthFormProps) {
               ) : null}
             </div>
           </CardContent>
-          <CardFooter className="flex flex-wrap items-center justify-between gap-4">
-            <Button type="submit" disabled={pending} aria-busy={pending}>
+          {/* Stacked: a spinner appearing in the button must not reflow the footer (and move the centred card). */}
+          <CardFooter className="flex flex-col items-start gap-4">
+            {/* Busy: still focusable (aria-disabled, not disabled), so keyboard focus stays here. */}
+            <Button
+              type="submit"
+              aria-busy={busy === "email" || undefined}
+              aria-disabled={busy === "email" || undefined}
+              disabled={busy !== null && busy !== "email"}
+              className="aria-busy:cursor-wait aria-busy:hover:bg-primary"
+            >
+              {busy === "email" ? <LoaderCircleIcon className="animate-spin" aria-hidden="true" /> : null}
               {copy.submit}
             </Button>
             <p className="text-muted-foreground text-sm">
@@ -3262,8 +3336,8 @@ export async function AuthStatus() {
     );
   }
   return (
-    <div className="flex items-center gap-3">
-      <p className="text-sm">
+    <div className="flex flex-wrap items-center gap-3">
+      <p className="min-w-0 break-all text-sm">
         Signed in as <strong>{session.user.email}</strong>
       </p>
       <SignOutButton />
@@ -3273,13 +3347,25 @@ export async function AuthStatus() {
 ",
   "src/components/auth/sign-out-button.tsx": ""use client";
 
+import { LoaderCircleIcon } from "lucide-react";
+import { toast } from "sonner";
 import { useSignOut } from "@/components/auth/use-sign-out";
 import { Button } from "@/components/ui/button";
 
 export function SignOutButton() {
-  const { pending, signOut } = useSignOut();
+  const { pending, signOut } = useSignOut((message) => toast.error("Couldn't sign out", { description: message }));
   return (
-    <Button variant="outline" size="sm" disabled={pending} aria-busy={pending} onClick={signOut}>
+    // Pending: busy but still focusable (aria-disabled, not disabled), so keyboard focus stays on the button.
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      aria-busy={pending || undefined}
+      aria-disabled={pending || undefined}
+      className="aria-busy:cursor-wait aria-busy:hover:bg-background aria-busy:hover:text-foreground dark:aria-busy:hover:bg-input/30"
+      onClick={signOut}
+    >
+      {pending ? <LoaderCircleIcon className="animate-spin" aria-hidden="true" /> : null}
       Sign out
     </Button>
   );
@@ -3288,7 +3374,7 @@ export function SignOutButton() {
   "src/components/auth/use-auth-form.ts": ""use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import type { OAuthProvider } from "@/lib/oauth";
 
@@ -3325,67 +3411,93 @@ export type AuthFormProps = Readonly<{
 export function useAuthForm(mode: AuthMode) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
+  // What is running: an email sign-in/up or an OAuth redirect. The forms mark that button busy, disable the others.
+  const [busy, setBusy] = useState<"email" | OAuthProvider | null>(null);
+  // One request at a time for the whole form. The busy button stays focusable (not disabled), so
+  // Enter or a second click, even during an OAuth redirect, must be ignored here.
+  const running = useRef(false);
 
   // Sends the browser to the provider; it comes back to /api/auth/callback/<provider>, then to the home page.
   const onSocial = async (provider: OAuthProvider) => {
-    setPending(true);
+    if (running.current) return;
+    running.current = true;
+    setBusy(provider);
     setError(null);
     const fallback = \`Couldn't continue with \${PROVIDER_LABELS[provider]}. Try again.\`;
     try {
       const { error: failure } = await authClient.signIn.social({ provider, callbackURL: "/" });
-      // On success the browser is already leaving for the provider: stay pending.
-      if (!failure) return;
+      // On success the browser is already leaving for the provider: stay busy.
+      if (!failure) {
+        return;
+      }
       setError(failure.message ?? fallback);
     } catch {
       setError(fallback); // Network failure: the request never reached the server.
     }
-    setPending(false);
+    running.current = false;
+    setBusy(null);
   };
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (running.current) return;
+    running.current = true;
     const form = new FormData(event.currentTarget);
     const email = String(form.get("email") ?? "");
     const password = String(form.get("password") ?? "");
-    setPending(true);
+    setBusy("email");
     setError(null);
     try {
       const { error: failure } =
         mode === "sign-up"
           ? await authClient.signUp.email({ name: String(form.get("name") ?? ""), email, password })
           : await authClient.signIn.email({ email, password });
-      if (failure) {
-        setError(failure.message ?? "Something went wrong. Try again.");
+      // Signed in: the page is leaving for "/", so stay busy (a second submit would sign in or sign up again).
+      if (!failure) {
+        router.push("/");
+        router.refresh();
         return;
       }
-      router.push("/");
-      router.refresh();
+      setError(failure.message ?? "Something went wrong. Try again.");
     } catch {
       setError("Couldn't reach the server. Check your connection and try again."); // The request never completed.
-    } finally {
-      setPending(false);
     }
+    running.current = false;
+    setBusy(null);
   };
 
-  return { copy: COPY[mode], error, pending, onSocial, onSubmit };
+  return { copy: COPY[mode], error, busy, onSocial, onSubmit };
 }
 ",
   "src/components/auth/use-sign-out.ts": ""use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 
-/** Ends the session and re-renders the page; sign-out-button.tsx only draws the button. */
-export function useSignOut() {
+/**
+ * Ends the session and re-renders the page; sign-out-button.tsx only draws the button and shows \`onError\`'s message
+ * with your UI library's toast.
+ */
+export function useSignOut(onError: (message: string) => void) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
+  // The button stays focusable while pending (not disabled), so a second click must be ignored here.
+  const running = useRef(false);
   const signOut = async () => {
+    if (running.current) return;
+    running.current = true;
     setPending(true);
-    await authClient.signOut();
-    router.refresh();
-    setPending(false);
+    try {
+      const { error } = await authClient.signOut();
+      if (error) onError(error.message ?? "Couldn't sign out. Try again.");
+      else router.refresh();
+    } catch {
+      onError("Couldn't reach the server. Check your connection and try again."); // The request never completed.
+    } finally {
+      running.current = false;
+      setPending(false);
+    }
   };
   return { pending, signOut };
 }
@@ -3548,6 +3660,13 @@ function createAuth() {
     throw new Error("BETTER_AUTH_URL is not set: use the app's public URL (https://...) in production.");
   }
   return betterAuth({
+    // Development: the port \`next dev\` is serving on (Next sets PORT, also when 3000 was taken and it picked another),
+    // so \`dev --port 3101\` signs in while .env still says :3000. Only that port: a page on another localhost port
+    // (another app, a mail catcher) must not be able to sign you in or out.
+    // In production only BETTER_AUTH_URL's origin is: Next inlines NODE_ENV at build time, so built code always reads
+    // "production", whatever the environment says when \`next start\`, server.js or the Docker image runs it.
+    trustedOrigins:
+      process.env.NODE_ENV === "production" || !process.env.PORT ? [] : [\`http://localhost:\${process.env.PORT}\`],
     database: drizzleAdapter(db, { provider: "pg", schema }),
     emailAndPassword: { enabled: true },
     // GitHub/Google, each only when its client ID and secret are set (src/lib/oauth.ts).

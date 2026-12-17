@@ -17,7 +17,7 @@ import {
 } from "@/components/ui";
 
 export function AuthForm({ mode, providers }: AuthFormProps) {
-  const { copy, error, pending, onSocial, onSubmit } = useAuthForm(mode);
+  const { copy, error, busy, onSocial, onSubmit } = useAuthForm(mode);
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-prism-4 py-prism-12">
@@ -33,7 +33,8 @@ export function AuthForm({ mode, providers }: AuthFormProps) {
                 key={provider}
                 type="button"
                 variant="outline"
-                disabled={pending}
+                loading={busy === provider}
+                disabled={busy !== null && busy !== provider}
                 onClick={() => onSocial(provider)}
               >
                 Continue with {PROVIDER_LABELS[provider]}
@@ -66,8 +67,9 @@ export function AuthForm({ mode, providers }: AuthFormProps) {
               {error ? <FieldError>{error}</FieldError> : null}
             </Field>
           </CardContent>
-          <CardFooter className="flex flex-wrap items-center justify-between gap-prism-4">
-            <Button type="submit" loading={pending}>
+          {/* Stacked: a spinner appearing in the button must not reflow the footer (and move the centred card). */}
+          <CardFooter className="flex flex-col items-start gap-prism-4">
+            <Button type="submit" loading={busy === "email"} disabled={busy !== null && busy !== "email"}>
               {copy.submit}
             </Button>
             <p className="text-prism-sm text-prism-muted-fg">

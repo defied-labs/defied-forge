@@ -14,6 +14,7 @@ jobs:
     name: Lint, type check, test, build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # Actions are pinned to commit SHAs (a tag can be moved). Dependabot, if you enable it, updates SHA and comment together.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # forge:slot ci-setup
       # forge:slot ci-steps

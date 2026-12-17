@@ -1,5 +1,5 @@
 import type { Files } from "@defied-forge/generator";
-import { UI_LIBRARIES } from "@defied-forge/stack-config";
+import { UI_LIBRARIES, type UiLibrary } from "@defied-forge/stack-config";
 import { describe, expect, it } from "vitest";
 import { TEMPLATE_FILES } from "../src/generated/files";
 import { UI_GENERATED_PATHS, UI_LAYERS } from "../src/ui";
@@ -89,17 +89,127 @@ describe("auth form", () => {
       .map((name) => name.trim()) ?? [];
 
   it("the hook returns what the forms draw", () => {
-    expect(returned).toEqual(["copy: COPY[mode]", "error", "pending", "onSocial", "onSubmit"]);
+    expect(returned).toEqual(["copy: COPY[mode]", "error", "busy", "onSocial", "onSubmit"]);
   });
 
   it.each(UI_LIBRARIES)("%s draws every value the hook returns, and a button per OAuth provider", (ui) => {
     const form = UI_LAYERS[ui].auth["src/components/auth/auth-form.tsx"] ?? "";
-    for (const name of ["copy", "error", "pending", "onSocial", "onSubmit"]) {
-      expect(form, name).toMatch(new RegExp(`\\b${name}\\b[^]*\\b${name}\\b`)); // destructured, then used
+    for (const name of ["copy", "error", "busy", "onSocial", "onSubmit"]) {
+      expect(form, name).toMatch(new RegExp(`\\b${name}\\b[\\s\\S]*\\b${name}\\b`)); // destructured, then used
     }
     expect(form).toContain("providers.map((provider)");
     expect(form).toContain("onSocial(provider)");
     expect(form).toContain("Continue with {PROVIDER_LABELS[provider]}");
+  });
+
+  // The button that started a request says so (aria-busy + a spinner) and stays focusable: `disabled` would drop
+  // keyboard focus to <body>. The other buttons are disabled (focus isn't on them; Enter can't submit during a
+  // redirect). Prism's Button does busy + focusable for `loading`; shadcn's (CLI-owned) gets it by hand.
+  /** The `disabled` prop, not `aria-disabled` (`\b` would match after its `-`). */
+  const DISABLED = /(?<![\w-])disabled=/g;
+  const busyMarkers = (ui: UiLibrary, when: string): readonly string[] =>
+    ui === "prism"
+      ? [`loading={${when}}`]
+      : [`aria-busy={${when} || undefined}`, `aria-disabled={${when} || undefined}`, "<LoaderCircleIcon"];
+  const FORM_BUTTONS = [
+    { name: "submit", pattern: /<Button(?=[^>]*type="submit")[\s\S]*?<\/Button>/, key: '"email"' },
+    // Up to its own </Button>: its props contain `=>`, so a `[^>]*` lookahead would stop early.
+    {
+      name: "OAuth provider",
+      pattern: /<Button\b(?:(?!<\/Button>)[\s\S])*?onSocial\(provider\)[\s\S]*?<\/Button>/,
+      key: "provider",
+    },
+  ];
+
+  it.each(UI_LIBRARIES)("%s: the busy form button stays focusable, the others are disabled", (ui) => {
+    const form = UI_LAYERS[ui].auth["src/components/auth/auth-form.tsx"] ?? "";
+    for (const { name, pattern, key } of FORM_BUTTONS) {
+      const button = pattern.exec(form)?.[0] ?? "";
+      expect(button, name).not.toBe("");
+      for (const marker of busyMarkers(ui, `busy === ${key}`)) expect(button, name).toContain(marker);
+      expect(button, name).toContain(`disabled={busy !== null && busy !== ${key}}`);
+      expect(button.match(DISABLED), name).toHaveLength(1);
+    }
+  });
+
+  it.each(UI_LIBRARIES)("%s: sign-out shows a loading state, stays focusable, and toasts its errors", (ui) => {
+    const source = UI_LAYERS[ui].auth["src/components/auth/sign-out-button.tsx"] ?? "";
+    const button = /<Button(?=[^>]*onClick=)[\s\S]*?<\/Button>/.exec(source)?.[0] ?? "";
+    for (const marker of busyMarkers(ui, "pending")) expect(button).toContain(marker);
+    expect(button.match(DISABLED)).toBeNull();
+    expect(source).toMatch(/useSignOut\(\(message\) =>\s*toast/);
+  });
+
+  it("the sign-out hook reports a refused request and a network failure, and only refreshes on success", () => {
+    const hook = TEMPLATE_FILES["auth-better-auth"]["src/components/auth/use-sign-out.ts"];
+    expect(hook).toContain("export function useSignOut(onError: (message: string) => void)");
+    expect(hook).toMatch(/const \{ error \} = await authClient\.signOut\(\);\s*if \(error\) onError\(/);
+    expect(hook).toMatch(/\} catch \{\s*onError\(/);
+    expect(hook).toMatch(/else router\.refresh\(\);/);
+  });
+
+  // One guard for the whole form: Enter during an OAuth redirect must not also start an email sign-in.
+  it.each([
+    ["src/components/auth/use-auth-form.ts", "onSubmit", true],
+    ["src/components/auth/use-auth-form.ts", "onSocial", true],
+    ["src/components/auth/use-sign-out.ts", "signOut", false],
+  ] as const)(
+    "%s: %s is ignored while any request of the hook is running (the button is no longer disabled)",
+    (file, handler, leavesOnSuccess) => {
+      const hook = TEMPLATE_FILES["auth-better-auth"][file];
+      expect(hook.match(/useRef\(false\)/g)).toHaveLength(1);
+      const body = new RegExp(`const ${handler} = async[\\s\\S]*?\\n  \\};`).exec(hook)?.[0] ?? "";
+      expect(body).toMatch(
+        /^\s*(?:event\.preventDefault\(\);\s*)?if \(running\.current\) return;\s*running\.current = true;/m,
+      );
+      const release = body.lastIndexOf("running.current = false;");
+      expect(release).toBeGreaterThan(0);
+      // On success the page is leaving (provider redirect, or "/"): stay busy until it has, so nothing is sent twice.
+      if (leavesOnSuccess) {
+        const success = body.indexOf("if (!failure) {");
+        expect(success).toBeGreaterThan(0);
+        expect(body.indexOf("return;", success)).toBeLessThan(release);
+      } else expect(body).toMatch(/finally \{[^}]*running\.current = false;/);
+    },
+  );
+});
+
+describe("auth layout (visual review, 17/12)", () => {
+  it.each(UI_LIBRARIES)("%s: the form footer is stacked, so a spinner in the submit button can't reflow it", (ui) => {
+    const form = UI_LAYERS[ui].auth["src/components/auth/auth-form.tsx"] ?? "";
+    const footer = /<CardFooter className="([^"]*)"/.exec(form)?.[1] ?? "";
+    expect(footer.split(" ")).toContain("flex-col");
+    expect(footer).not.toMatch(/\bflex-wrap\b|\bjustify-between\b/);
+  });
+
+  it.each(UI_LIBRARIES)("%s: the signed-in row wraps and breaks a long email (320px screens)", (ui) => {
+    const status = UI_LAYERS[ui].auth["src/components/auth/auth-status.tsx"] ?? "";
+    expect(status).toMatch(
+      /<div className="flex flex-wrap items-center [^"]*">\s*<p className="[^"]*\bmin-w-0\b[^"]*\bbreak-all\b/,
+    );
+  });
+
+  it("shadcn: Sign out is a plain button (shadcn's Button has no default type, so it would submit a form)", () => {
+    const button = UI_LAYERS.shadcn.auth["src/components/auth/sign-out-button.tsx"] ?? "";
+    expect(button).toMatch(/<Button\s+type="button"/);
+  });
+
+  it("shadcn: busy buttons keep their idle background on hover (they must not look clickable)", () => {
+    const form = UI_LAYERS.shadcn.auth["src/components/auth/auth-form.tsx"] ?? "";
+    const signOut = UI_LAYERS.shadcn.auth["src/components/auth/sign-out-button.tsx"] ?? "";
+    expect(/<Button(?=[^>]*type="submit")[^>]*>/.exec(form)?.[0]).toContain("aria-busy:hover:bg-primary");
+    for (const source of [form.slice(form.indexOf("providers.map")), signOut]) {
+      expect(source).toContain("aria-busy:hover:bg-background");
+      expect(source).toContain("dark:aria-busy:hover:bg-input/30");
+    }
+  });
+
+  it("shadcn: toasts use sonner's rich colors, with light-mode error/success text darkened to WCAG AA", () => {
+    const layout = UI_LAYERS.shadcn.app["src/app/layout.tsx"] ?? "";
+    expect(layout).toMatch(/<Toaster\s+richColors\b/);
+    // sonner 2's light defaults (hsl(360 100% 45%), hsl(140 100% 27%)) are 4.35:1 and 4.26:1 on their backgrounds.
+    expect(layout).toContain("[--error-text:hsl(360,100%,40%)] dark:[--error-text:hsl(358,100%,81%)]");
+    expect(layout).toContain("[--success-text:hsl(140,100%,22%)] dark:[--success-text:hsl(150,86%,65%)]");
   });
 });
 

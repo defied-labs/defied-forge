@@ -57,7 +57,7 @@ temp
 
 # Serena (MCP code navigation): local cache and memories
 .serena/
-plan
+plan/
 
 
 # Vitest JSON reports written by local tooling (rtk)

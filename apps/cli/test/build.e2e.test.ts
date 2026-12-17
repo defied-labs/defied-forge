@@ -24,7 +24,7 @@ const MINUTES = 60_000;
 const SKIP_DOCKER = process.env.FORGE_SKIP_DOCKER === "1";
 const FAKE_GITHUB = { GITHUB_CLIENT_ID: "forge-test-client", GITHUB_CLIENT_SECRET: "forge-test-secret" };
 const ARGS = (process.env.FORGE_BUILD_ARGS ?? "").split(/\s+/).filter(Boolean);
-const SECRET_VARS = ["BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "DATABASE_URL"];
+const SECRET_VARS = ["BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "BETTER_AUTH_TRUSTED_ORIGINS", "DATABASE_URL"];
 /**
  * Vitest mirrors Vite's env into process.env (BASE_URL="/", MODE, DEV, PROD, SSR, NODE_ENV=test).
  * None of them exist on a developer's machine or on GitHub, and Better Auth's client reads BASE_URL,
@@ -336,6 +336,78 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
     },
   );
 
+  it.runIf(hasAuth)(
+    "production trusts only BETTER_AUTH_URL: a localhost origin on another port is refused",
+    async () => {
+      const response = await authPost(
+        base,
+        "sign-up/email",
+        {
+          name: "Forge Test",
+          email: `forge-${randomBytes(4).toString("hex")}@example.com`,
+          password: "long password 1",
+        },
+        { origin: "http://localhost:3101", "x-forwarded-for": "203.0.113.250" },
+      );
+      expect(response.status).toBe(403);
+      expect(await response.text()).toContain("Invalid origin");
+    },
+  );
+
+  it.runIf(hasAuth)(
+    "development: `dev --port` on a port other than BETTER_AUTH_URL's signs up; any other origin is still refused",
+    async () => {
+      // The user's case: .env says http://localhost:3000 and the app runs elsewhere (3000 taken, `dev --port 3101`).
+      expect(readFileSync(join(app, ".env"), "utf8")).toMatch(/^BETTER_AUTH_URL=http:\/\/localhost:3000$/m);
+      const port = await freePort();
+      expect(port).not.toBe(3000);
+      const devBase = `http://127.0.0.1:${port}`;
+      const dev = spawn(process.execPath, [nextBin(), "dev", "--port", String(port)], {
+        cwd: join(app, webDir),
+        env: env(),
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let log = "";
+      const append = (chunk: Buffer) => {
+        log += chunk.toString();
+      };
+      dev.stdout?.on("data", append);
+      dev.stderr?.on("data", append);
+      const signUp = (origin: string) =>
+        authPost(
+          devBase,
+          "sign-up/email",
+          {
+            name: "Forge Dev",
+            email: `forge-${randomBytes(4).toString("hex")}@example.com`,
+            password: "long password 1",
+          },
+          { origin },
+        );
+      try {
+        await waitForPage(`${devBase}/api/auth/ok`, 3 * MINUTES).catch((error: Error) => {
+          throw new Error(`${error.message}\nnext dev output:\n${log}`);
+        });
+        const local = await signUp(`http://localhost:${port}`);
+        expect(local.status, `${await local.clone().text()}\nnext dev output:\n${log}`).toBe(200);
+        // Only the dev server's own origin: not a foreign host, not a host that merely starts with "localhost", and
+        // not another localhost port (a page there must not be able to sign you in or out).
+        for (const origin of [
+          `http://evil.example:${port}`,
+          `http://localhost.evil.example:${port}`,
+          `http://localhost:${port + 1}`,
+        ]) {
+          const foreign = await signUp(origin);
+          expect(foreign.status, origin).toBe(403);
+          expect(await foreign.text(), origin).toContain("Invalid origin");
+        }
+      } finally {
+        await stopProcessTree(dev);
+      }
+    },
+    6 * MINUTES,
+  );
+
   afterAll(async () => {
     await stopServer();
     await stopProcess(apiServer);
@@ -499,6 +571,14 @@ async function stopProcess(running: ChildProcess | undefined): Promise<void> {
   const exited = new Promise((resolve) => running.once("exit", resolve));
   running.kill();
   await exited;
+}
+
+/** `next dev` runs the server in a child process: on Windows kill() would orphan it (port and folder stay locked). */
+async function stopProcessTree(running: ChildProcess): Promise<void> {
+  if (process.platform === "win32" && running.pid !== undefined && running.exitCode === null) {
+    spawnSync("taskkill", ["/pid", String(running.pid), "/T", "/F"], { stdio: "ignore" });
+  }
+  await stopProcess(running);
 }
 
 function portIsFree(port: number): Promise<boolean> {

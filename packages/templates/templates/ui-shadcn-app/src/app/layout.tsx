@@ -18,7 +18,17 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
         {/* Follows the system theme (light/dark in globals.css); call useTheme().setTheme to add a toggle. */}
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
           {children}
-          <Toaster />
+          {/* sonner's light rich colors are just under WCAG AA (4.35:1 error, 4.26:1 success): darker text in light
+              mode, its own values restated for dark (the class overrides the theme's variable either way). */}
+          <Toaster
+            richColors
+            toastOptions={{
+              classNames: {
+                error: "[--error-text:hsl(360,100%,40%)] dark:[--error-text:hsl(358,100%,81%)]",
+                success: "[--success-text:hsl(140,100%,22%)] dark:[--success-text:hsl(150,86%,65%)]",
+              },
+            }}
+          />
         </ThemeProvider>
       </body>
     </html>

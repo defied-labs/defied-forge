@@ -26,14 +26,22 @@ export const UI_LAYERS: Readonly<Record<UiLibrary, Readonly<{ app: Files; auth: 
  */
 export const UI_GENERATED_PATHS: Readonly<Record<UiLibrary, readonly string[]>> = {
   prism: ["src/components/ui", "prism.json"],
-  shadcn: ["src/components/ui", "components.json", "src/lib/utils.ts", "src/app/globals.css"],
+  // src/hooks/use-mobile.ts: the only hook in shadcn's registry (`shadcn add sidebar` writes it). The rest of src/hooks
+  // stays linted: that is where users' own hooks go.
+  shadcn: [
+    "src/components/ui",
+    "components.json",
+    "src/lib/utils.ts",
+    "src/app/globals.css",
+    "src/hooks/use-mobile.ts",
+  ],
 };
 
 /** "Prism's components in `src/components/ui` are excluded (...)": the lint READMEs' last sentence. */
 export const UI_LINT_NOTE: Readonly<Record<UiLibrary, string>> = {
   prism: "Prism's components in `src/components/ui` are excluded (`prism sync` rewrites them).",
   shadcn:
-    "shadcn/ui's files (`src/components/ui`, `src/lib/utils.ts`, `src/app/globals.css`, `components.json`) are\nexcluded: `shadcn add` writes them in its own style.",
+    "shadcn/ui's files (`src/components/ui`, `src/lib/utils.ts`, `src/app/globals.css`, `components.json`,\n`src/hooks/use-mobile.ts`) are excluded: `shadcn add` writes them in its own style.",
 };
 
 /**

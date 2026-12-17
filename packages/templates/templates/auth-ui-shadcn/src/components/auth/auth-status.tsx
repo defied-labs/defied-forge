@@ -22,8 +22,8 @@ export async function AuthStatus() {
     );
   }
   return (
-    <div className="flex items-center gap-3">
-      <p className="text-sm">
+    <div className="flex flex-wrap items-center gap-3">
+      <p className="min-w-0 break-all text-sm">
         Signed in as <strong>{session.user.email}</strong>
       </p>
       <SignOutButton />

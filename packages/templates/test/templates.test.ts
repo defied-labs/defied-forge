@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { requiredSelections } from "@defied-forge/generator";
 import {
@@ -138,8 +139,8 @@ describe("golden: the default stack with shadcn/ui", () => {
     expect(layout).toContain('<ThemeProvider attribute="class" defaultTheme="system" enableSystem');
     expect(layout).toContain('<html lang="en" suppressHydrationWarning>');
     // The Toaster reads the theme through next-themes' useTheme, so it must sit inside the provider.
-    expect(layout.indexOf("<Toaster />")).toBeGreaterThan(layout.indexOf("<ThemeProvider"));
-    expect(layout.indexOf("<Toaster />")).toBeLessThan(layout.indexOf("</ThemeProvider>"));
+    expect(layout.indexOf("<Toaster")).toBeGreaterThan(layout.indexOf("<ThemeProvider"));
+    expect(layout.indexOf("<Toaster")).toBeLessThan(layout.indexOf("</ThemeProvider>"));
     const css = tree.get("src/app/globals.css") ?? "";
     expect(css).toContain("@custom-variant dark (&:is(.dark *));");
     expect(css).toMatch(/^\.dark \{/m);
@@ -155,6 +156,16 @@ describe("golden: the default stack with shadcn/ui", () => {
       expect(prettierIgnore, path).toContain(`**/${path}`);
       expect(biome, path).toContain(`"!**/${path}",`);
     }
+  });
+
+  it("lint skips the hook `shadcn add sidebar` writes, but not the rest of src/hooks (the user's own hooks)", () => {
+    const eslint = generateProject({ ...config, lint: "eslint" }).tree;
+    const biome = tree.get("biome.json") ?? "";
+    expect(biome).toContain('"!**/src/hooks/use-mobile.ts",');
+    expect(eslint.get(".prettierignore")).toMatch(/^\*\*\/src\/hooks\/use-mobile\.ts$/m);
+    expect(eslint.get("eslint.config.mjs")).toContain('"src/hooks/use-mobile.ts",');
+    expect(biome).not.toMatch(/"!\*\*\/src\/hooks"/);
+    expect(eslint.get(".prettierignore")).not.toMatch(/^\*\*\/src\/hooks\/?$/m);
   });
 
   it("the README tells Turborepo users to run the shadcn CLI in apps/web", () => {
@@ -567,4 +578,49 @@ describe("Turborepo: web, API and the shared database", () => {
     }
     expect(generateProject(turbo).tree.get("README.md")).toContain("in the root `.env`");
   });
+});
+
+describe("GitHub Actions in generated projects", () => {
+  // This repository's own workflows: Dependabot keeps them current, and generated projects use the same commits.
+  const workflows = fileURLToPath(new URL("../../../.github/workflows", import.meta.url));
+  const repoPins = new Map(
+    readdirSync(workflows)
+      .flatMap((file) => [...readFileSync(join(workflows, file), "utf8").matchAll(/uses: ([\w./-]+)@([0-9a-f]{40})/g)])
+      .map((match) => [match[1] ?? "", match[2] ?? ""]),
+  );
+
+  it.each(PACKAGE_MANAGERS)(
+    "%s: every action is pinned to a full commit SHA with its version, like this repo's",
+    (pm) => {
+      const ci =
+        generateProject({ ...DEFAULT_STACK, packageManager: pm, addons: ["github-actions"] }).tree.get(
+          ".github/workflows/ci.yml",
+        ) ?? "";
+      const uses = [...ci.matchAll(/uses: (\S+)(.*)$/gm)];
+      expect(uses.length).toBeGreaterThanOrEqual(2);
+      for (const [, ref = "", comment = ""] of uses) {
+        const [action = "", sha = ""] = ref.split("@");
+        expect(sha, ref).toMatch(/^[0-9a-f]{40}$/);
+        expect(comment, ref).toMatch(/^ # v\d+(\.\d+){0,2}$/);
+        expect(repoPins.get(action), `${action}: pin it to the commit this repository's workflows use`).toBe(sha);
+      }
+    },
+  );
+});
+
+describe("setup-node in generated CI", () => {
+  // setup-node >= 5 turns on its npm cache by itself when package.json has "packageManager": "npm@...", and fails the
+  // job when there is no lockfile yet (projects created without --install). Turborepo projects always set the field.
+  it.each(PACKAGE_MANAGERS.flatMap((pm) => (["single", "turborepo"] as const).map((layout) => [pm, layout] as const)))(
+    "%s / %s: the automatic package-manager cache is off",
+    (pm, layout) => {
+      const ci =
+        generateProject({ ...DEFAULT_STACK, packageManager: pm, layout, addons: ["github-actions"] }).tree.get(
+          ".github/workflows/ci.yml",
+        ) ?? "";
+      const step = /- uses: actions\/setup-node@\S+.*\n((?: {8,}.*\n)*)/.exec(ci)?.[1] ?? "";
+      expect(ci).toContain("actions/setup-node@");
+      expect(step).toMatch(/^ +package-manager-cache: false$/m);
+    },
+  );
 });

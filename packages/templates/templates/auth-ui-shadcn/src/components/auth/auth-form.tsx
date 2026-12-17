@@ -1,5 +1,6 @@
 "use client";
 
+import { LoaderCircleIcon } from "lucide-react";
 import Link from "next/link";
 import { useId } from "react";
 import { type AuthFormProps, PROVIDER_LABELS, useAuthForm } from "@/components/auth/use-auth-form";
@@ -9,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 export function AuthForm({ mode, providers }: AuthFormProps) {
-  const { copy, error, pending, onSocial, onSubmit } = useAuthForm(mode);
+  const { copy, error, busy, onSocial, onSubmit } = useAuthForm(mode);
   const invalid = error !== null;
   // Unique per form: a page can hold two (a dialog and the page), and labels and the error must point at their own.
   const id = useId();
@@ -31,9 +32,13 @@ export function AuthForm({ mode, providers }: AuthFormProps) {
                 key={provider}
                 type="button"
                 variant="outline"
-                disabled={pending}
+                aria-busy={busy === provider || undefined}
+                aria-disabled={busy === provider || undefined}
+                disabled={busy !== null && busy !== provider}
+                className="aria-busy:cursor-wait aria-busy:hover:bg-background aria-busy:hover:text-foreground dark:aria-busy:hover:bg-input/30"
                 onClick={() => onSocial(provider)}
               >
+                {busy === provider ? <LoaderCircleIcon className="animate-spin" aria-hidden="true" /> : null}
                 Continue with {PROVIDER_LABELS[provider]}
               </Button>
             ))}
@@ -71,8 +76,17 @@ export function AuthForm({ mode, providers }: AuthFormProps) {
               ) : null}
             </div>
           </CardContent>
-          <CardFooter className="flex flex-wrap items-center justify-between gap-4">
-            <Button type="submit" disabled={pending} aria-busy={pending}>
+          {/* Stacked: a spinner appearing in the button must not reflow the footer (and move the centred card). */}
+          <CardFooter className="flex flex-col items-start gap-4">
+            {/* Busy: still focusable (aria-disabled, not disabled), so keyboard focus stays here. */}
+            <Button
+              type="submit"
+              aria-busy={busy === "email" || undefined}
+              aria-disabled={busy === "email" || undefined}
+              disabled={busy !== null && busy !== "email"}
+              className="aria-busy:cursor-wait aria-busy:hover:bg-primary"
+            >
+              {busy === "email" ? <LoaderCircleIcon className="animate-spin" aria-hidden="true" /> : null}
               {copy.submit}
             </Button>
             <p className="text-muted-foreground text-sm">
