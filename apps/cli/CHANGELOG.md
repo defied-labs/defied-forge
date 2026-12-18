@@ -1,5 +1,16 @@
 # @defied/forge-cli
 
+## 0.1.1
+
+### Patch Changes
+
+- 6857520: Auth layout: the sign-in/up form footer is stacked (button, then the link to the other form), so the spinner no longer reflows it and moves the card. The signed-in row wraps and breaks long emails instead of overflowing on narrow screens. shadcn/ui: toasts use sonner's `richColors` (an error toast looks like one), busy buttons no longer change colour on hover, and Sign out is `type="button"`.
+- 6857520: GitHub Actions: the generated `ci.yml` pins every action to a commit SHA (with its version in a comment) and moves to the current majors: checkout v7, setup-node v7, pnpm/action-setup v6, setup-bun v2.2. setup-node's automatic cache is off, so the first CI run of a project created without `--install` (no lockfile yet) no longer fails.
+- 6857520: Better Auth: in development, sign-in works on the port `next dev` is actually serving on (`dev --port 3101`, or the port Next picks when 3000 is taken), not only on the one in `BETTER_AUTH_URL`. Other origins, including other localhost ports, are still refused, and production trusts only `BETTER_AUTH_URL`. OAuth providers still redirect back to `BETTER_AUTH_URL`: set it to the port you use for GitHub/Google sign-in.
+- 6857520: Auth form: the button you pressed shows a spinner and stays focusable (`aria-busy`) instead of being disabled, so keyboard focus no longer drops to the page; the other buttons are disabled meanwhile. One request at a time: a second submit, or Enter during a GitHub/Google redirect, is ignored, and after a successful sign-in the form stays busy until the page changes. Prism and shadcn/ui.
+- 6857520: shadcn/ui: `src/hooks/use-mobile.ts`, written by `shadcn add sidebar`, is excluded from lint and format like the other shadcn files. Your own hooks in `src/hooks` are still checked.
+- 6857520: Sign out: a failed sign-out (offline, or refused by the server) now shows an error toast instead of failing silently or throwing an unhandled error.
+
 ## 0.1.0
 
 ### Minor Changes
