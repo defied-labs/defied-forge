@@ -3,7 +3,7 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
 // forge:slot auth-db-imports
-import { assertAuthEnv, list } from "./auth-env";
+import { assertAuthEnv, devBaseURL, list } from "./auth-env";
 import { socialProviders } from "./oauth";
 
 // BETTER_AUTH_SECRET, BETTER_AUTH_URL and the client IP source are read from the environment (.env locally).
@@ -12,6 +12,9 @@ function createAuth() {
   // without instrumentation.
   assertAuthEnv();
   return betterAuth({
+    // Development: BETTER_AUTH_URL on the dev server's port, so OAuth callbacks come back to it (`dev --port 3101`).
+    // Production builds: undefined, Better Auth reads BETTER_AUTH_URL.
+    baseURL: devBaseURL(),
     // Development: the port `next dev` is serving on (Next sets PORT, also when 3000 was taken and it picked another),
     // so `dev --port 3101` signs in while .env still says :3000. Only that port: a page on another localhost port
     // (another app, a mail catcher) must not be able to sign you in or out.

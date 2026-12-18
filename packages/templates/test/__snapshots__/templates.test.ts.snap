@@ -349,6 +349,11 @@ Both are wired in and off until configured: set a provider's client ID and secre
 - Google: OAuth client ID (Web application) at https://console.cloud.google.com/apis/credentials. Authorized redirect
   URI: \`http://localhost:3000/api/auth/callback/google\`. Set \`GOOGLE_CLIENT_ID\` and \`GOOGLE_CLIENT_SECRET\`.
 
+On another port (\`dev --port 3101\`, or 3000 taken), GitHub and Google send you back to that port, so allow its
+callback URL too: the dev server prints the exact URLs when it starts. A GitHub OAuth App takes up to 10 callback
+URLs; Google wants each one listed. This follows the port only while \`BETTER_AUTH_URL\` is unset or still
+\`http://localhost:3000\`: a value you changed (port forwarding, \`https://localhost\`, a tunnel) is used as written.
+
 An account created with email and password is not linked to a GitHub/Google sign-in with the same email: emails
 aren't verified, so linking would hand the account to whoever registered the address first. Add email verification
 before relaxing \`accountLinking\` in \`src/lib/auth.ts\`.
@@ -378,6 +383,8 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
     seconds for everyone. Check the logs after deploying.
   - The local \`.env\` says \`x-forwarded-for\`: fine on this machine. On a server with nothing in front, any client can
     send a new fake one on every request and is never limited.
+- Never deploy a development build (\`next build --debug-prerender\`, or \`experimental.allowDevelopmentBuild\` in
+  \`next.config\`): it turns off every production check above.
 
 ## Lint and format
 
@@ -1612,15 +1619,19 @@ export * from "./auth-schema";
   "src/instrumentation.ts": "// Next calls register() once when the server starts. In production a missing or unusable auth setting stops
 // \`next start\` (and the standalone server.js) here, with the reason, instead of failing on the first page that uses auth.
 // Exiting is deliberate: Next only logs an error thrown here and keeps serving a broken app.
+// In development it says which OAuth callback URLs to allow when the dev server isn't on BETTER_AUTH_URL's port.
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
-    const { assertAuthEnv } = await import("./lib/auth-env");
+    const { assertAuthEnv, devOAuthNotice } = await import("./lib/auth-env");
+    const { enabledProviders } = await import("./lib/oauth");
     try {
       assertAuthEnv();
     } catch (error) {
       console.error(error instanceof Error ? error.message : error);
       process.exit(1);
     }
+    const notice = devOAuthNotice(enabledProviders());
+    if (notice) console.info(notice);
   }
 }
 ",
@@ -1741,13 +1752,50 @@ export function assertAuthEnv(): void {
   const problems = authEnvProblems();
   if (problems.length > 0) throw new Error(\`Auth can't run in production:\\n- \${problems.join("\\n- ")}\`);
 }
+
+// What the CLI writes in .env. Only these follow the dev server's port: a value someone changed (another port for
+// port forwarding or docker -p, https://localhost behind a TLS proxy, a tunnel) says where the browser reaches the app.
+const DEFAULT_LOCAL_URLS = new Set(["http://localhost:3000/", "http://127.0.0.1:3000/"]);
+
+/** The base URL Better Auth would read from the environment, in its order; empty when none is set. */
+function configuredBaseURL(env: NodeJS.ProcessEnv): string {
+  const baseURL = env.BASE_URL !== "/" ? env.BASE_URL : undefined;
+  return env.BETTER_AUTH_URL || env.NEXT_PUBLIC_BETTER_AUTH_URL || env.PUBLIC_BETTER_AUTH_URL || baseURL || "";
+}
+
+/**
+ * Better Auth's base URL in development: the dev server's port (Next sets PORT, also when 3000 was taken) when
+ * BETTER_AUTH_URL is unset or still what the CLI wrote, so GitHub/Google send you back to the server you are using.
+ * undefined: Better Auth reads BETTER_AUTH_URL itself, as it always does in production builds (NODE_ENV is inlined at
+ * build time).
+ */
+export function devBaseURL(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (process.env.NODE_ENV === "production" || !env.PORT) return undefined;
+  const configured = configuredBaseURL(env);
+  if (!configured) return \`http://localhost:\${env.PORT}\`;
+  if (!URL.canParse(configured)) return undefined;
+  const url = new URL(configured);
+  return DEFAULT_LOCAL_URLS.has(url.href) ? \`http://\${url.hostname}:\${env.PORT}\` : undefined;
+}
+
+/** The OAuth callback URLs to allow when the dev server isn't on BETTER_AUTH_URL's port; undefined when it is. */
+export function devOAuthNotice(providers: readonly string[], env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const base = devBaseURL(env);
+  // Only ever the CLI's default or nothing (devBaseURL leaves any other value alone): no credentials to print.
+  const configured = configuredBaseURL(env);
+  if (!base || providers.length === 0 || (configured && new URL(configured).href === \`\${base}/\`)) return undefined;
+  return [
+    \`OAuth sign-in comes back to this dev server (\${base}), not to BETTER_AUTH_URL (\${configured || "not set"}). Allow these callback URLs in each provider's settings:\`,
+    ...providers.map((provider) => \`- \${provider}: \${base}/api/auth/callback/\${provider}\`),
+  ].join("\\n");
+}
 ",
   "src/lib/auth.ts": "import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import { assertAuthEnv, list } from "./auth-env";
+import { assertAuthEnv, devBaseURL, list } from "./auth-env";
 import { socialProviders } from "./oauth";
 
 // BETTER_AUTH_SECRET, BETTER_AUTH_URL and the client IP source are read from the environment (.env locally).
@@ -1756,6 +1804,9 @@ function createAuth() {
   // without instrumentation.
   assertAuthEnv();
   return betterAuth({
+    // Development: BETTER_AUTH_URL on the dev server's port, so OAuth callbacks come back to it (\`dev --port 3101\`).
+    // Production builds: undefined, Better Auth reads BETTER_AUTH_URL.
+    baseURL: devBaseURL(),
     // Development: the port \`next dev\` is serving on (Next sets PORT, also when 3000 was taken and it picked another),
     // so \`dev --port 3101\` signs in while .env still says :3000. Only that port: a page on another localhost port
     // (another app, a mail catcher) must not be able to sign you in or out.
@@ -2375,6 +2426,11 @@ Both are wired in and off until configured: set a provider's client ID and secre
 - Google: OAuth client ID (Web application) at https://console.cloud.google.com/apis/credentials. Authorized redirect
   URI: \`http://localhost:3000/api/auth/callback/google\`. Set \`GOOGLE_CLIENT_ID\` and \`GOOGLE_CLIENT_SECRET\`.
 
+On another port (\`dev --port 3101\`, or 3000 taken), GitHub and Google send you back to that port, so allow its
+callback URL too: the dev server prints the exact URLs when it starts. A GitHub OAuth App takes up to 10 callback
+URLs; Google wants each one listed. This follows the port only while \`BETTER_AUTH_URL\` is unset or still
+\`http://localhost:3000\`: a value you changed (port forwarding, \`https://localhost\`, a tunnel) is used as written.
+
 An account created with email and password is not linked to a GitHub/Google sign-in with the same email: emails
 aren't verified, so linking would hand the account to whoever registered the address first. Add email verification
 before relaxing \`accountLinking\` in \`src/lib/auth.ts\`.
@@ -2404,6 +2460,8 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
     seconds for everyone. Check the logs after deploying.
   - The local \`.env\` says \`x-forwarded-for\`: fine on this machine. On a server with nothing in front, any client can
     send a new fake one on every request and is never limited.
+- Never deploy a development build (\`next build --debug-prerender\`, or \`experimental.allowDevelopmentBuild\` in
+  \`next.config\`): it turns off every production check above.
 
 ## Lint and format
 
@@ -3310,14 +3368,17 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
         {/* Follows the system theme (light/dark in globals.css); call useTheme().setTheme to add a toggle. */}
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
           {children}
-          {/* sonner's light rich colors are just under WCAG AA (4.35:1 error, 4.26:1 success): darker text in light
-              mode, its own values restated for dark (the class overrides the theme's variable either way). */}
+          {/* sonner's light rich colors are under WCAG AA (4.36:1 error, 4.29:1 success, 4.35:1 info, 3.07:1 warning):
+              darker text in light mode, its own values restated for dark (the class overrides the theme's variable
+              either way). */}
           <Toaster
             richColors
             toastOptions={{
               classNames: {
                 error: "[--error-text:hsl(360,100%,40%)] dark:[--error-text:hsl(358,100%,81%)]",
                 success: "[--success-text:hsl(140,100%,22%)] dark:[--success-text:hsl(150,86%,65%)]",
+                info: "[--info-text:hsl(210,92%,44%)] dark:[--info-text:hsl(216,87%,65%)]",
+                warning: "[--warning-text:hsl(31,92%,36%)] dark:[--warning-text:hsl(46,87%,65%)]",
               },
             }}
           />
@@ -3802,15 +3863,19 @@ export * from "./auth-schema";
   "src/instrumentation.ts": "// Next calls register() once when the server starts. In production a missing or unusable auth setting stops
 // \`next start\` (and the standalone server.js) here, with the reason, instead of failing on the first page that uses auth.
 // Exiting is deliberate: Next only logs an error thrown here and keeps serving a broken app.
+// In development it says which OAuth callback URLs to allow when the dev server isn't on BETTER_AUTH_URL's port.
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
-    const { assertAuthEnv } = await import("./lib/auth-env");
+    const { assertAuthEnv, devOAuthNotice } = await import("./lib/auth-env");
+    const { enabledProviders } = await import("./lib/oauth");
     try {
       assertAuthEnv();
     } catch (error) {
       console.error(error instanceof Error ? error.message : error);
       process.exit(1);
     }
+    const notice = devOAuthNotice(enabledProviders());
+    if (notice) console.info(notice);
   }
 }
 ",
@@ -3931,13 +3996,50 @@ export function assertAuthEnv(): void {
   const problems = authEnvProblems();
   if (problems.length > 0) throw new Error(\`Auth can't run in production:\\n- \${problems.join("\\n- ")}\`);
 }
+
+// What the CLI writes in .env. Only these follow the dev server's port: a value someone changed (another port for
+// port forwarding or docker -p, https://localhost behind a TLS proxy, a tunnel) says where the browser reaches the app.
+const DEFAULT_LOCAL_URLS = new Set(["http://localhost:3000/", "http://127.0.0.1:3000/"]);
+
+/** The base URL Better Auth would read from the environment, in its order; empty when none is set. */
+function configuredBaseURL(env: NodeJS.ProcessEnv): string {
+  const baseURL = env.BASE_URL !== "/" ? env.BASE_URL : undefined;
+  return env.BETTER_AUTH_URL || env.NEXT_PUBLIC_BETTER_AUTH_URL || env.PUBLIC_BETTER_AUTH_URL || baseURL || "";
+}
+
+/**
+ * Better Auth's base URL in development: the dev server's port (Next sets PORT, also when 3000 was taken) when
+ * BETTER_AUTH_URL is unset or still what the CLI wrote, so GitHub/Google send you back to the server you are using.
+ * undefined: Better Auth reads BETTER_AUTH_URL itself, as it always does in production builds (NODE_ENV is inlined at
+ * build time).
+ */
+export function devBaseURL(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (process.env.NODE_ENV === "production" || !env.PORT) return undefined;
+  const configured = configuredBaseURL(env);
+  if (!configured) return \`http://localhost:\${env.PORT}\`;
+  if (!URL.canParse(configured)) return undefined;
+  const url = new URL(configured);
+  return DEFAULT_LOCAL_URLS.has(url.href) ? \`http://\${url.hostname}:\${env.PORT}\` : undefined;
+}
+
+/** The OAuth callback URLs to allow when the dev server isn't on BETTER_AUTH_URL's port; undefined when it is. */
+export function devOAuthNotice(providers: readonly string[], env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const base = devBaseURL(env);
+  // Only ever the CLI's default or nothing (devBaseURL leaves any other value alone): no credentials to print.
+  const configured = configuredBaseURL(env);
+  if (!base || providers.length === 0 || (configured && new URL(configured).href === \`\${base}/\`)) return undefined;
+  return [
+    \`OAuth sign-in comes back to this dev server (\${base}), not to BETTER_AUTH_URL (\${configured || "not set"}). Allow these callback URLs in each provider's settings:\`,
+    ...providers.map((provider) => \`- \${provider}: \${base}/api/auth/callback/\${provider}\`),
+  ].join("\\n");
+}
 ",
   "src/lib/auth.ts": "import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import { assertAuthEnv, list } from "./auth-env";
+import { assertAuthEnv, devBaseURL, list } from "./auth-env";
 import { socialProviders } from "./oauth";
 
 // BETTER_AUTH_SECRET, BETTER_AUTH_URL and the client IP source are read from the environment (.env locally).
@@ -3946,6 +4048,9 @@ function createAuth() {
   // without instrumentation.
   assertAuthEnv();
   return betterAuth({
+    // Development: BETTER_AUTH_URL on the dev server's port, so OAuth callbacks come back to it (\`dev --port 3101\`).
+    // Production builds: undefined, Better Auth reads BETTER_AUTH_URL.
+    baseURL: devBaseURL(),
     // Development: the port \`next dev\` is serving on (Next sets PORT, also when 3000 was taken and it picked another),
     // so \`dev --port 3101\` signs in while .env still says :3000. Only that port: a page on another localhost port
     // (another app, a mail catcher) must not be able to sign you in or out.

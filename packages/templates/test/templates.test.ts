@@ -101,6 +101,9 @@ describe("golden: the default stack", () => {
     );
     const auth = tree.get("src/lib/auth.ts") ?? "";
     expect(auth).toMatch(/function createAuth\(\) \{[^}]*?assertAuthEnv\(\);\s*return betterAuth\(/);
+    // Development: OAuth callbacks follow the dev server's port (devBaseURL); the startup log says what to register.
+    expect(auth).toContain("baseURL: devBaseURL(),");
+    expect(tree.get("src/instrumentation.ts")).toMatch(/devOAuthNotice\(enabledProviders\(\)\)/);
     // Rate limiting follows the build-time NODE_ENV, like the checks: a runtime NODE_ENV can't turn it off.
     expect(auth).toContain('rateLimit: { enabled: process.env.NODE_ENV === "production", storage: "database" }');
     // Better Auth skips origin checks when TEST is set at runtime; pinned on in production builds.

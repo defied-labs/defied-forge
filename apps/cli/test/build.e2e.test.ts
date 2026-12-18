@@ -364,7 +364,7 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
       const devBase = `http://127.0.0.1:${port}`;
       const dev = spawn(process.execPath, [nextBin(), "dev", "--port", String(port)], {
         cwd: join(app, webDir),
-        env: env(),
+        env: env(FAKE_GITHUB),
         stdio: ["ignore", "pipe", "pipe"],
       });
       let log = "";
@@ -390,6 +390,18 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
         });
         const local = await signUp(`http://localhost:${port}`);
         expect(local.status, `${await local.clone().text()}\nnext dev output:\n${log}`).toBe(200);
+        // OAuth comes back to this dev server, not to BETTER_AUTH_URL's :3000, and the log says what to register.
+        const github = await authPost(
+          devBase,
+          "sign-in/social",
+          { provider: "github", callbackURL: "/" },
+          { origin: `http://localhost:${port}` },
+        );
+        expect(github.status, `${await github.clone().text()}\nnext dev output:\n${log}`).toBe(200);
+        const { url } = (await github.json()) as { url: string };
+        const callback = `http://localhost:${port}/api/auth/callback/github`;
+        expect(new URL(url).searchParams.get("redirect_uri")).toBe(callback);
+        expect(log).toContain(callback);
         // Only the dev server's own origin: not a foreign host, not a host that merely starts with "localhost", and
         // not another localhost port (a page there must not be able to sign you in or out).
         for (const origin of [
@@ -406,6 +418,33 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
       }
     },
     6 * MINUTES,
+  );
+
+  it.runIf(hasAuth)(
+    "production: OAuth callbacks use BETTER_AUTH_URL, whatever port the server runs on",
+    async () => {
+      const port = await freePort();
+      const configured = "http://localhost:3000";
+      const server = startNext(port, { BETTER_AUTH_URL: configured, ...FAKE_GITHUB });
+      try {
+        await waitForPage(`http://127.0.0.1:${port}/`, 60_000).catch((error: Error) => {
+          throw new Error(`${error.message}\nnext start output:\n${server.log()}`);
+        });
+        const github = await authPost(
+          `http://127.0.0.1:${port}`,
+          "sign-in/social",
+          { provider: "github", callbackURL: "/" },
+          { origin: configured },
+        );
+        expect(github.status, `${await github.clone().text()}\n${server.log()}`).toBe(200);
+        const { url } = (await github.json()) as { url: string };
+        expect(new URL(url).searchParams.get("redirect_uri")).toBe(`${configured}/api/auth/callback/github`);
+        expect(server.log()).not.toContain("/api/auth/callback/");
+      } finally {
+        await stopProcessTree(server.process);
+      }
+    },
+    3 * MINUTES,
   );
 
   it.runIf(hasAuth)(

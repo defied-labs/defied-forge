@@ -110,3 +110,40 @@ export function assertAuthEnv(): void {
   const problems = authEnvProblems();
   if (problems.length > 0) throw new Error(`Auth can't run in production:\n- ${problems.join("\n- ")}`);
 }
+
+// What the CLI writes in .env. Only these follow the dev server's port: a value someone changed (another port for
+// port forwarding or docker -p, https://localhost behind a TLS proxy, a tunnel) says where the browser reaches the app.
+const DEFAULT_LOCAL_URLS = new Set(["http://localhost:3000/", "http://127.0.0.1:3000/"]);
+
+/** The base URL Better Auth would read from the environment, in its order; empty when none is set. */
+function configuredBaseURL(env: NodeJS.ProcessEnv): string {
+  const baseURL = env.BASE_URL !== "/" ? env.BASE_URL : undefined;
+  return env.BETTER_AUTH_URL || env.NEXT_PUBLIC_BETTER_AUTH_URL || env.PUBLIC_BETTER_AUTH_URL || baseURL || "";
+}
+
+/**
+ * Better Auth's base URL in development: the dev server's port (Next sets PORT, also when 3000 was taken) when
+ * BETTER_AUTH_URL is unset or still what the CLI wrote, so GitHub/Google send you back to the server you are using.
+ * undefined: Better Auth reads BETTER_AUTH_URL itself, as it always does in production builds (NODE_ENV is inlined at
+ * build time).
+ */
+export function devBaseURL(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (process.env.NODE_ENV === "production" || !env.PORT) return undefined;
+  const configured = configuredBaseURL(env);
+  if (!configured) return `http://localhost:${env.PORT}`;
+  if (!URL.canParse(configured)) return undefined;
+  const url = new URL(configured);
+  return DEFAULT_LOCAL_URLS.has(url.href) ? `http://${url.hostname}:${env.PORT}` : undefined;
+}
+
+/** The OAuth callback URLs to allow when the dev server isn't on BETTER_AUTH_URL's port; undefined when it is. */
+export function devOAuthNotice(providers: readonly string[], env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const base = devBaseURL(env);
+  // Only ever the CLI's default or nothing (devBaseURL leaves any other value alone): no credentials to print.
+  const configured = configuredBaseURL(env);
+  if (!base || providers.length === 0 || (configured && new URL(configured).href === `${base}/`)) return undefined;
+  return [
+    `OAuth sign-in comes back to this dev server (${base}), not to BETTER_AUTH_URL (${configured || "not set"}). Allow these callback URLs in each provider's settings:`,
+    ...providers.map((provider) => `- ${provider}: ${base}/api/auth/callback/${provider}`),
+  ].join("\n");
+}

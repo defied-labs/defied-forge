@@ -73,6 +73,11 @@ Both are wired in and off until configured: set a provider's client ID and secre
 - Google: OAuth client ID (Web application) at https://console.cloud.google.com/apis/credentials. Authorized redirect
   URI: \`http://localhost:3000/api/auth/callback/google\`. Set \`GOOGLE_CLIENT_ID\` and \`GOOGLE_CLIENT_SECRET\`.
 
+On another port (\`dev --port 3101\`, or 3000 taken), GitHub and Google send you back to that port, so allow its
+callback URL too: the dev server prints the exact URLs when it starts. A GitHub OAuth App takes up to 10 callback
+URLs; Google wants each one listed. This follows the port only while \`BETTER_AUTH_URL\` is unset or still
+\`http://localhost:3000\`: a value you changed (port forwarding, \`https://localhost\`, a tunnel) is used as written.
+
 An account created with email and password is not linked to a GitHub/Google sign-in with the same email: emails
 aren't verified, so linking would hand the account to whoever registered the address first. Add email verification
 before relaxing \`accountLinking\` in \`src/lib/auth.ts\`.
@@ -102,6 +107,8 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
     seconds for everyone. Check the logs after deploying.
   - The local \`.env\` says \`x-forwarded-for\`: fine on this machine. On a server with nothing in front, any client can
     send a new fake one on every request and is never limited.
+- Never deploy a development build (\`next build --debug-prerender\`, or \`experimental.allowDevelopmentBuild\` in
+  \`next.config\`): it turns off every production check above.
 `;
 
 export const README_DOCKER = `
