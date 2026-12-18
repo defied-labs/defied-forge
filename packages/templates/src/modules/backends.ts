@@ -51,7 +51,7 @@ CMD ["node", "${entry}"]`,
     context: .
     target: api
   ports:
-    - "4000:4000"
+    - "127.0.0.1:4000:4000"
   env_file:
     - path: .env
       required: false

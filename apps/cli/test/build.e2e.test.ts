@@ -318,7 +318,7 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
   it.runIf(hasAuth)(
     "rate limiting blocks a burst of sign-ins and keeps its counters in the database (rate_limit)",
     async () => {
-      // A client IP of its own (Better Auth reads x-forwarded-for by default), so earlier tests don't share its counter.
+      // A client IP of its own (the local .env names x-forwarded-for), so earlier tests don't share its counter.
       const ip = `203.0.113.${1 + ((randomBytes(1)[0] ?? 0) % 254)}`;
       const statuses: number[] = [];
       for (let attempt = 0; attempt < 5; attempt++) {
@@ -406,6 +406,103 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
       }
     },
     6 * MINUTES,
+  );
+
+  it.runIf(hasAuth)(
+    "production with no usable client-IP source does not start: a spoofable x-forwarded-for is never the fallback",
+    async () => {
+      // The local .env names x-forwarded-for; a real deployment has nothing until someone chooses.
+      expect(readFileSync(join(app, ".env"), "utf8")).toMatch(/^AUTH_IP_HEADER=x-forwarded-for$/m);
+      // Empty values win over the .env file (Next only fills variables that aren't set). "*" is set but not an
+      // address: Better Auth would drop it with a warning and trust a single x-forwarded-for value again.
+      // The secrets: Better Auth refuses its public default only when NODE_ENV is "production" at runtime.
+      // Plain HTTP outside localhost: the session cookie would lose Secure.
+      for (const [overrides, reason] of [
+        [{ AUTH_IP_HEADER: "", TRUSTED_PROXIES: "" }, "AUTH_IP_HEADER or"],
+        [{ AUTH_IP_HEADER: "", TRUSTED_PROXIES: "*" }, "TRUSTED_PROXIES accepts"],
+        [{ BETTER_AUTH_SECRET: "", NODE_ENV: "staging" }, "BETTER_AUTH_SECRET"],
+        [{ BETTER_AUTH_SECRET: "better-auth-secret-12345678901234567890", NODE_ENV: "staging" }, "BETTER_AUTH_SECRET"],
+        [{ BETTER_AUTH_URL: "http://app.example.com" }, "BETTER_AUTH_URL must be"],
+      ] as const) {
+        const port = await freePort();
+        const server = startNext(port, { BETTER_AUTH_URL: `http://127.0.0.1:${port}`, ...overrides });
+        try {
+          const code = await exitCode(server.process, 60_000);
+          // Exited, and with an error: still "running" means it started anyway.
+          expect(
+            typeof code === "number" && code !== 0,
+            `${JSON.stringify(overrides)}: ${code}\nnext start output:\n${server.log()}`,
+          ).toBe(true);
+          expect(server.log()).toContain(reason);
+          expect(await portIsFree(port)).toBe(true);
+        } finally {
+          await stopProcessTree(server.process);
+        }
+      }
+    },
+    3 * MINUTES,
+  );
+
+  it.runIf(hasAuth)(
+    "TEST or NODE_ENV=test at runtime leaves the origin checks on: no cross-site sign-up, no foreign callbackURL",
+    async () => {
+      const port = await freePort();
+      const base = `http://127.0.0.1:${port}`;
+      // Better Auth's own default skips origin/CSRF checks whenever TEST is set (even "0") or NODE_ENV is "test".
+      const server = startNext(port, { BETTER_AUTH_URL: base, TEST: "0", NODE_ENV: "test" });
+      try {
+        await waitForPage(`${base}/`, 60_000).catch((error: Error) => {
+          throw new Error(`${error.message}\nnext start output:\n${server.log()}`);
+        });
+        const email = `forge-${randomBytes(4).toString("hex")}@example.com`;
+        const body = { name: "Forge Test", email, password: "long password 1" };
+        const foreign = await authPost(base, "sign-up/email", body, { origin: "https://evil.example" });
+        expect(foreign.status, `${await foreign.clone().text()}\n${server.log()}`).toBe(403);
+        const redirect = await authPost(base, "sign-up/email", { ...body, callbackURL: "https://evil.example/steal" });
+        expect(redirect.status, await redirect.clone().text()).toBe(403);
+        expect(await redirect.text()).toContain("Invalid callbackURL");
+      } finally {
+        await stopProcessTree(server.process);
+      }
+    },
+    3 * MINUTES,
+  );
+
+  it.runIf(hasAuth)(
+    "TRUSTED_PROXIES alone: each client behind the proxy has its own limit, whatever NODE_ENV says at runtime",
+    async () => {
+      const port = await freePort();
+      const proxied = `http://127.0.0.1:${port}`;
+      // NODE_ENV=staging at runtime used to turn Better Auth's rate limiting off (it read the runtime value).
+      const server = startNext(port, {
+        BETTER_AUTH_URL: proxied,
+        AUTH_IP_HEADER: "",
+        TRUSTED_PROXIES: "10.0.0.5",
+        NODE_ENV: "staging",
+      });
+      try {
+        await waitForPage(`${proxied}/`, 60_000).catch((error: Error) => {
+          throw new Error(`${error.message}\nnext start output:\n${server.log()}`);
+        });
+        // The proxy appends the address it saw: "<client>, 10.0.0.5" reaches the app.
+        const attempt = (client: string) =>
+          authPost(
+            proxied,
+            "sign-in/email",
+            { email: "nobody@example.com", password: "not the password" },
+            { "x-forwarded-for": `${client}, 10.0.0.5` },
+          );
+        const client = `198.51.100.${1 + ((randomBytes(1)[0] ?? 0) % 250)}`;
+        const statuses: number[] = [];
+        for (let i = 0; i < 5; i++) statuses.push((await attempt(client)).status);
+        expect(statuses, server.log()).toContain(429);
+        // Another client through the same proxy is not locked out by the first one.
+        expect((await attempt(`198.51.100.${(Number(client.split(".")[3]) % 250) + 2}`)).status).toBe(401);
+      } finally {
+        await stopProcessTree(server.process);
+      }
+    },
+    3 * MINUTES,
   );
 
   afterAll(async () => {
@@ -631,6 +728,34 @@ async function waitForPage(url: string, timeoutMs: number): Promise<string> {
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
   throw new Error(`${url} did not respond: ${String(last)}`);
+}
+
+/** A second `next start` of the built web app on `port`, with env overrides; its output is collected for messages. */
+function startNext(port: number, overrides: Record<string, string>): { process: ChildProcess; log: () => string } {
+  const child = spawn(process.execPath, [nextBin(), "start", "--port", String(port)], {
+    cwd: join(app, webDir),
+    env: env(overrides),
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let log = "";
+  const append = (chunk: Buffer) => {
+    log += chunk.toString();
+  };
+  child.stdout?.on("data", append);
+  child.stderr?.on("data", append);
+  return { process: child, log: () => log };
+}
+
+/** The process's exit code, or "running" if it is still up after `timeoutMs`. */
+function exitCode(child: ChildProcess, timeoutMs: number): Promise<number | null | "running"> {
+  if (child.exitCode !== null) return Promise.resolve(child.exitCode);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve("running"), timeoutMs);
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      resolve(code);
+    });
+  });
 }
 
 /** One value from the running stack's database: psql in the Postgres container, or libSQL from the project itself. */

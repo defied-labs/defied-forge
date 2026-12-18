@@ -54,32 +54,34 @@ export const authBetterAuth: Module = {
   files: (config) => ({ web: { ...TEMPLATE_FILES["auth-better-auth"], ...UI_LAYERS[config.ui].auth } }),
   // drizzle-orm: the adapter's peer, resolved from the web app (in a Turborepo the drivers live in @repo/db).
   packageJson: (config) => ({
-    web: { dependencies: ["better-auth", ...(usesDbPackage(config) ? ["drizzle-orm"] : [])] },
+    web: { dependencies: ["better-auth", "@better-auth/core", ...(usesDbPackage(config) ? ["drizzle-orm"] : [])] },
   }),
   env: [
     {
       key: "BETTER_AUTH_SECRET",
       example: "",
       description:
-        "Signs sessions and cookies. Generate one with `openssl rand -base64 32`; never commit the real value.",
+        "Signs sessions and cookies, at least 32 characters. Generate one with `openssl rand -base64 32`; never commit the real value.",
       local: "secret",
     },
     {
       key: "BETTER_AUTH_URL",
       example: "http://localhost:3000",
-      description: "Public URL of the app (Better Auth's base URL). Required in production, with https.",
+      description:
+        "Public URL of the app (Better Auth's base URL). Required in production, with https (http only for localhost).",
     },
     {
       key: "AUTH_IP_HEADER",
       example: "",
       description:
-        "Header holding the real client IP for rate limiting, set by your proxy/CDN (e.g. cf-connecting-ip). Empty: x-forwarded-for.",
+        "Header where your proxy/CDN puts the client IP, one address (e.g. cf-connecting-ip, x-real-ip), for rate limiting. In production this or TRUSTED_PROXIES is required (README, Deploying). The local .env says x-forwarded-for: fine on this machine, spoofable on a server with no proxy in front.",
+      local: { value: "x-forwarded-for" },
     },
     {
       key: "TRUSTED_PROXIES",
       example: "",
       description:
-        "Comma-separated IPs/CIDRs of proxies that append to x-forwarded-for (e.g. your load balancer). Empty: none.",
+        "Comma-separated IPs/CIDR ranges (at least /8 IPv4, /32 IPv6) of every proxy that appends to x-forwarded-for, CDN included. In production this or AUTH_IP_HEADER is required (README, Deploying).",
     },
     ...OAUTH_ENV,
   ],

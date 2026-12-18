@@ -83,21 +83,34 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
 ### Deploying
 
 - \`BETTER_AUTH_SECRET\`: \`.env\` has a random one for this machine. Use a different one in production
-  (\`openssl rand -base64 32\`), set in your platform's environment, never in the image or the repository.
-- \`BETTER_AUTH_URL\`: the public \`https://\` URL. The app refuses to start in production without it, and requests
-  from any other origin are rejected.
-- Sign-in is rate limited per client IP. Behind a proxy or CDN, tell Better Auth where the real IP is, or every
-  visitor shares one limit: \`AUTH_IP_HEADER\` (e.g. \`cf-connecting-ip\` on Cloudflare) or \`TRUSTED_PROXIES\`
-  (your load balancer's addresses). Without a proxy, clients can spoof \`x-forwarded-for\`: put one in front in production.
+  (\`openssl rand -base64 32\`), set in your platform's environment, never in the image or the repository. The app
+  refuses to start in production with a missing or short (under 32 characters) secret, or with
+  \`BETTER_AUTH_SECRETS\` set.
+- \`BETTER_AUTH_URL\`: the public \`https://\` URL (\`http://\` only for localhost). The app refuses to start in
+  production without it, and requests from any other origin are rejected.
+- Sign-in is rate limited per client IP, and in production the server won't start until you say where that IP comes
+  from. Pick what matches what is in front of the app:
+  - A proxy or CDN that puts the client IP, one address, in a header, and is the only way to reach the app:
+    \`AUTH_IP_HEADER\` with that header, e.g. \`cf-connecting-ip\` on Cloudflare (allow only Cloudflare's addresses to
+    reach the app, or anyone can send that header), \`x-real-ip\` set by your nginx. \`x-forwarded-for\` only if your
+    proxy replaces it with one address.
+  - Proxies that append to \`x-forwarded-for\`: \`TRUSTED_PROXIES\` with the addresses or CIDR ranges of every hop
+    between the internet and the app, CDN ranges included. Ranges must be at least /8 (IPv4) or /32 (IPv6), and
+    should be only your own proxies': an address anyone can rent (a public cloud range) could pick its own client IP.
+  - If Better Auth can't find one client IP (a hop missing from \`TRUSTED_PROXIES\`, or \`x-forwarded-for\` with several
+    addresses and no \`TRUSTED_PROXIES\`), it logs a warning once and every visitor shares one limit: 3 sign-ins per 10
+    seconds for everyone. Check the logs after deploying.
+  - The local \`.env\` says \`x-forwarded-for\`: fine on this machine. On a server with nothing in front, any client can
+    send a new fake one on every request and is never limited.
 `;
 
 export const README_DOCKER = `
 ## Docker
 
 \`docker compose up --build\` runs everything locally: the app, its services and a one-shot step that creates the
-tables. \`docker build .\` produces the production image (Next.js standalone output, non-root user). Secrets are never
-baked in: pass the variables listed in \`.env.example\` at runtime. Don't deploy a \`.next/standalone\` built on your
-machine: Next copies your \`.env\` into it.
+tables. Its ports listen on 127.0.0.1 only: it is a local stack, not a deployment. \`docker build .\` produces the
+production image (Next.js standalone output, non-root user). Secrets are never baked in: pass the variables listed in
+\`.env.example\` at runtime. Don't deploy a \`.next/standalone\` built on your machine: Next copies your \`.env\` into it.
 `;
 
 export const README_CI = (lockfile: string) => `

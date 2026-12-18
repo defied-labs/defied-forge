@@ -3,21 +3,14 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
 // forge:slot auth-db-imports
+import { assertAuthEnv, list } from "./auth-env";
 import { socialProviders } from "./oauth";
 
-const list = (value: string | undefined) => {
-  const items = (value ?? "")
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
-  return items.length > 0 ? items : undefined;
-};
-
-// BETTER_AUTH_SECRET and BETTER_AUTH_URL are read from the environment (.env locally).
+// BETTER_AUTH_SECRET, BETTER_AUTH_URL and the client IP source are read from the environment (.env locally).
 function createAuth() {
-  if (process.env.NODE_ENV === "production" && !process.env.BETTER_AUTH_URL) {
-    throw new Error("BETTER_AUTH_URL is not set: use the app's public URL (https://...) in production.");
-  }
+  // Production settings are checked when the server starts (src/instrumentation.ts); again here, in case it runs
+  // without instrumentation.
+  assertAuthEnv();
   return betterAuth({
     // Development: the port `next dev` is serving on (Next sets PORT, also when 3000 was taken and it picked another),
     // so `dev --port 3101` signs in while .env still says :3000. Only that port: a page on another localhost port
@@ -34,13 +27,21 @@ function createAuth() {
     // automatically: whoever registered that email with a password would get the account. Better Auth's default, pinned.
     account: { accountLinking: { requireLocalEmailVerified: true } },
     // Counters in the database (rate_limit table), not in memory: limits survive restarts and hold across instances.
-    rateLimit: { storage: "database" },
+    // On in every production build: Better Auth's own default reads NODE_ENV at runtime, so NODE_ENV=staging on
+    // `next start` would turn it off while the checks above (build-time NODE_ENV) still pass.
+    rateLimit: { enabled: process.env.NODE_ENV === "production", storage: "database" },
     advanced: {
-      // Rate limiting keys on the client IP. Which header holds it depends on where the app runs:
-      // see "Deploying" in the README before going live behind a proxy or CDN.
+      // Origin/CSRF checks and the callbackURL allow-list on in every production build: Better Auth's own default
+      // turns them off when TEST is set or NODE_ENV is "test" at runtime, which `next start` and server.js accept.
+      disableOriginCheck: process.env.NODE_ENV === "production" ? false : undefined,
+      // Rate limiting keys on the client IP. Which header holds it depends on what is in front of the app:
+      // see "Deploying" in the README (src/lib/auth-env.ts checks both values in production).
       ipAddress: {
         ipAddressHeaders: list(process.env.AUTH_IP_HEADER),
         trustedProxies: list(process.env.TRUSTED_PROXIES),
+        // One limit per IPv6 /48 (Better Auth's default is /64): a single customer often gets a whole /48, which
+        // would be 65,536 separate limits. Users in the same /48 (one company, one ISP site) share it.
+        ipv6Subnet: 48,
       },
     },
     // Keep last: lets Server Actions set the session cookie.

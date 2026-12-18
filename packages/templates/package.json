@@ -20,6 +20,7 @@
     "@defied-forge/stack-config": "workspace:*"
   },
   "devDependencies": {
+    "@better-auth/core": "1.7.29",
     "@defied-forge/config": "workspace:*",
     "@types/node": "^26.6.11",
     "typescript": "^6.0.3",

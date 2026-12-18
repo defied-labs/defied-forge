@@ -380,6 +380,16 @@ describe("project generation (built CLI)", () => {
     expect(committed).not.toContain(".env");
   });
 
+  it("names the client IP header only in the local .env: .env.example leaves it to whoever deploys", () => {
+    expect(defied("create", "ips", "--yes", "--no-git").code).toBe(0);
+    const local = readFileSync(join(cwd, "ips", ".env"), "utf8");
+    expect(local).toMatch(/^AUTH_IP_HEADER=x-forwarded-for$/m);
+    expect(local).toMatch(/^TRUSTED_PROXIES=$/m);
+    const example = readFileSync(join(cwd, "ips", ".env.example"), "utf8");
+    expect(example).toMatch(/^AUTH_IP_HEADER=$/m);
+    expect(example).toMatch(/^TRUSTED_PROXIES=$/m);
+  });
+
   it("initializes git with one commit containing every file", () => {
     const run = defied("create", "shop", "--yes", "--db", "none", "--addons", "none");
     expect(run.code).toBe(0);

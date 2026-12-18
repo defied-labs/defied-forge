@@ -30,6 +30,8 @@ export const VERSIONS = {
   "tw-animate-css": "1.4.0",
   "@biomejs/biome": "2.6.9",
   "better-auth": "1.7.29",
+  // Same version as better-auth: src/lib/auth-env.ts validates TRUSTED_PROXIES with its parser (a test checks they match).
+  "@better-auth/core": "1.7.29",
   "drizzle-orm": "0.45.4",
   "drizzle-kit": "0.31.11",
   pg: "8.23.1",

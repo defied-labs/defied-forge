@@ -91,6 +91,35 @@ describe("golden: the default stack", () => {
     expect(tree.get(".env.example")).toMatch(/^BETTER_AUTH_SECRET=$/m);
   });
 
+  it("requires the client IP source in production: x-forwarded-for only in the local .env, nothing in .env.example", () => {
+    expect(env.find((variable) => variable.key === "AUTH_IP_HEADER")?.local).toEqual({ value: "x-forwarded-for" });
+    expect(env.find((variable) => variable.key === "TRUSTED_PROXIES")?.local).toBeUndefined();
+    expect(tree.get(".env.example")).toMatch(/^AUTH_IP_HEADER=$/m);
+    // Checked when the server starts (instrumentation) and again when auth is first created.
+    expect(tree.get("src/instrumentation.ts")).toMatch(
+      /export async function register\(\)[\s\S]*assertAuthEnv\(\);[\s\S]*process\.exit\(1\)/,
+    );
+    const auth = tree.get("src/lib/auth.ts") ?? "";
+    expect(auth).toMatch(/function createAuth\(\) \{[^}]*?assertAuthEnv\(\);\s*return betterAuth\(/);
+    // Rate limiting follows the build-time NODE_ENV, like the checks: a runtime NODE_ENV can't turn it off.
+    expect(auth).toContain('rateLimit: { enabled: process.env.NODE_ENV === "production", storage: "database" }');
+    // Better Auth skips origin checks when TEST is set at runtime; pinned on in production builds.
+    expect(auth).toContain('disableOriginCheck: process.env.NODE_ENV === "production" ? false : undefined,');
+    expect(auth).toContain("ipv6Subnet: 48,");
+    expect(tree.get("README.md")).toContain("AUTH_IP_HEADER");
+    // src/lib/auth-env.ts validates TRUSTED_PROXIES with Better Auth's own parser.
+    const dependencies = JSON.parse(tree.get("package.json") ?? "").dependencies;
+    expect(dependencies["@better-auth/core"]).toBe(VERSIONS["@better-auth/core"]);
+    expect(tree.get("src/lib/auth-env.ts")).toContain('from "@better-auth/core/utils/ip"');
+  });
+
+  it("the Docker stack listens on this machine only: app and database on 127.0.0.1", () => {
+    const compose = tree.get("compose.yaml") ?? "";
+    expect(compose).toContain('- "127.0.0.1:3000:3000"');
+    expect(compose).toContain('- "127.0.0.1:5432:5432"');
+    expect(compose).not.toMatch(/- "\d+:\d+"/);
+  });
+
   it("tells the user to start Postgres and apply the migrations", () => {
     expect(nextSteps).toEqual([
       { command: "docker compose up -d db", note: "start Postgres" },
@@ -446,7 +475,9 @@ describe("production: migrations on deploy, rate limits in the database", () => 
   });
 
   it("Better Auth keeps its rate-limit counters in the database, with the table in both schemas", () => {
-    expect(generateProject(DEFAULT_STACK).tree.get("src/lib/auth.ts")).toContain('rateLimit: { storage: "database" }');
+    expect(generateProject(DEFAULT_STACK).tree.get("src/lib/auth.ts")).toContain(
+      'rateLimit: { enabled: process.env.NODE_ENV === "production", storage: "database" }',
+    );
     expect(generateProject(DEFAULT_STACK).tree.get("src/db/auth-schema.ts")).toContain('pgTable("rate_limit"');
     expect(
       generateProject({ ...DEFAULT_STACK, database: "sqlite-drizzle" }).tree.get("src/db/auth-schema.ts"),
@@ -534,6 +565,8 @@ describe("Turborepo: web, API and the shared database", () => {
     expect(compose).toContain("API_URL: http://api:4000");
     expect(compose.match(/DATABASE_URL: postgres:\/\/postgres:postgres@db:5432\/app/g)?.length).toBe(3); // app, api, migrate
     expect(compose).toContain("working_dir: /app/packages/db");
+    expect(compose).toContain('- "127.0.0.1:4000:4000"');
+    expect(compose).not.toMatch(/- "\d+:\d+"/);
   });
 
   it("SQLite: every app opens the same file at the root", () => {

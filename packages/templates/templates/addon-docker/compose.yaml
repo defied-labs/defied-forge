@@ -6,7 +6,8 @@ services:
       context: .
       target: runner
     ports:
-      - "3000:3000"
+      # This machine only (127.0.0.1): on a server, put a reverse proxy in front of the app.
+      - "127.0.0.1:3000:3000"
     env_file:
       - path: .env
         required: false

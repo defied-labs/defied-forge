@@ -9,7 +9,8 @@ services:
       context: .
       target: runner
     ports:
-      - "3000:3000"
+      # This machine only (127.0.0.1): on a server, put a reverse proxy in front of the app.
+      - "127.0.0.1:3000:3000"
     env_file:
       - path: .env
         required: false
@@ -28,7 +29,7 @@ services:
       context: .
       target: api
     ports:
-      - "4000:4000"
+      - "127.0.0.1:4000:4000"
     env_file:
       - path: .env
         required: false
@@ -82,7 +83,8 @@ services:
       context: .
       target: runner
     ports:
-      - "3000:3000"
+      # This machine only (127.0.0.1): on a server, put a reverse proxy in front of the app.
+      - "127.0.0.1:3000:3000"
     env_file:
       - path: .env
         required: false
@@ -184,16 +186,16 @@ pnpm-debug.log*
   ".env.example": "# Postgres connection string.
 DATABASE_URL=postgres://postgres:postgres@localhost:5432/app
 
-# Signs sessions and cookies. Generate one with \`openssl rand -base64 32\`; never commit the real value.
+# Signs sessions and cookies, at least 32 characters. Generate one with \`openssl rand -base64 32\`; never commit the real value.
 BETTER_AUTH_SECRET=
 
-# Public URL of the app (Better Auth's base URL). Required in production, with https.
+# Public URL of the app (Better Auth's base URL). Required in production, with https (http only for localhost).
 BETTER_AUTH_URL=http://localhost:3000
 
-# Header holding the real client IP for rate limiting, set by your proxy/CDN (e.g. cf-connecting-ip). Empty: x-forwarded-for.
+# Header where your proxy/CDN puts the client IP, one address (e.g. cf-connecting-ip, x-real-ip), for rate limiting. In production this or TRUSTED_PROXIES is required (README, Deploying). The local .env says x-forwarded-for: fine on this machine, spoofable on a server with no proxy in front.
 AUTH_IP_HEADER=
 
-# Comma-separated IPs/CIDRs of proxies that append to x-forwarded-for (e.g. your load balancer). Empty: none.
+# Comma-separated IPs/CIDR ranges (at least /8 IPv4, /32 IPv6) of every proxy that appends to x-forwarded-for, CDN included. In production this or AUTH_IP_HEADER is required (README, Deploying).
 TRUSTED_PROXIES=
 
 # GitHub sign-in (optional, with GITHUB_CLIENT_SECRET). Create an OAuth app at https://github.com/settings/developers; callback URL: http://localhost:3000/api/auth/callback/github.
@@ -357,12 +359,25 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
 ### Deploying
 
 - \`BETTER_AUTH_SECRET\`: \`.env\` has a random one for this machine. Use a different one in production
-  (\`openssl rand -base64 32\`), set in your platform's environment, never in the image or the repository.
-- \`BETTER_AUTH_URL\`: the public \`https://\` URL. The app refuses to start in production without it, and requests
-  from any other origin are rejected.
-- Sign-in is rate limited per client IP. Behind a proxy or CDN, tell Better Auth where the real IP is, or every
-  visitor shares one limit: \`AUTH_IP_HEADER\` (e.g. \`cf-connecting-ip\` on Cloudflare) or \`TRUSTED_PROXIES\`
-  (your load balancer's addresses). Without a proxy, clients can spoof \`x-forwarded-for\`: put one in front in production.
+  (\`openssl rand -base64 32\`), set in your platform's environment, never in the image or the repository. The app
+  refuses to start in production with a missing or short (under 32 characters) secret, or with
+  \`BETTER_AUTH_SECRETS\` set.
+- \`BETTER_AUTH_URL\`: the public \`https://\` URL (\`http://\` only for localhost). The app refuses to start in
+  production without it, and requests from any other origin are rejected.
+- Sign-in is rate limited per client IP, and in production the server won't start until you say where that IP comes
+  from. Pick what matches what is in front of the app:
+  - A proxy or CDN that puts the client IP, one address, in a header, and is the only way to reach the app:
+    \`AUTH_IP_HEADER\` with that header, e.g. \`cf-connecting-ip\` on Cloudflare (allow only Cloudflare's addresses to
+    reach the app, or anyone can send that header), \`x-real-ip\` set by your nginx. \`x-forwarded-for\` only if your
+    proxy replaces it with one address.
+  - Proxies that append to \`x-forwarded-for\`: \`TRUSTED_PROXIES\` with the addresses or CIDR ranges of every hop
+    between the internet and the app, CDN ranges included. Ranges must be at least /8 (IPv4) or /32 (IPv6), and
+    should be only your own proxies': an address anyone can rent (a public cloud range) could pick its own client IP.
+  - If Better Auth can't find one client IP (a hop missing from \`TRUSTED_PROXIES\`, or \`x-forwarded-for\` with several
+    addresses and no \`TRUSTED_PROXIES\`), it logs a warning once and every visitor shares one limit: 3 sign-ins per 10
+    seconds for everyone. Check the logs after deploying.
+  - The local \`.env\` says \`x-forwarded-for\`: fine on this machine. On a server with nothing in front, any client can
+    send a new fake one on every request and is never limited.
 
 ## Lint and format
 
@@ -371,9 +386,9 @@ Biome: \`lint\` checks, \`format\` fixes. Prism's components in \`src/components
 ## Docker
 
 \`docker compose up --build\` runs everything locally: the app, its services and a one-shot step that creates the
-tables. \`docker build .\` produces the production image (Next.js standalone output, non-root user). Secrets are never
-baked in: pass the variables listed in \`.env.example\` at runtime. Don't deploy a \`.next/standalone\` built on your
-machine: Next copies your \`.env\` into it.
+tables. Its ports listen on 127.0.0.1 only: it is a local stack, not a deployment. \`docker build .\` produces the
+production image (Next.js standalone output, non-root user). Secrets are never baked in: pass the variables listed in
+\`.env.example\` at runtime. Don't deploy a \`.next/standalone\` built on your machine: Next copies your \`.env\` into it.
 
 ## CI
 
@@ -416,7 +431,8 @@ services:
       context: .
       target: runner
     ports:
-      - "3000:3000"
+      # This machine only (127.0.0.1): on a server, put a reverse proxy in front of the app.
+      - "127.0.0.1:3000:3000"
     env_file:
       - path: .env
         required: false
@@ -1013,6 +1029,7 @@ export default nextConfig;
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@better-auth/core": "1.7.29",
     "@defied/prism-core": "0.2.1",
     "@defied/prism-react": "0.2.0",
     "@defied/prism-tokens": "0.2.0",
@@ -1592,19 +1609,30 @@ export async function ping(): Promise<boolean> {
 // Add your tables in their own files and export them below.
 export * from "./auth-schema";
 ",
+  "src/instrumentation.ts": "// Next calls register() once when the server starts. In production a missing or unusable auth setting stops
+// \`next start\` (and the standalone server.js) here, with the reason, instead of failing on the first page that uses auth.
+// Exiting is deliberate: Next only logs an error thrown here and keeps serving a broken app.
+export async function register() {
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { assertAuthEnv } = await import("./lib/auth-env");
+    try {
+      assertAuthEnv();
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : error);
+      process.exit(1);
+    }
+  }
+}
+",
   "src/lib/auth-client.ts": "import { createAuthClient } from "better-auth/react";
 
 // Same origin as the app, so no baseURL is needed.
 export const authClient = createAuthClient();
 ",
-  "src/lib/auth.ts": "import { betterAuth } from "better-auth";
-import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { nextCookies } from "better-auth/next-js";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
-import { socialProviders } from "./oauth";
+  "src/lib/auth-env.ts": "import { findInvalidTrustedProxies, normalizeIP } from "@better-auth/core/utils/ip";
 
-const list = (value: string | undefined) => {
+/** A comma-separated variable as a list: undefined when it holds nothing but blanks and commas. */
+export const list = (value: string | undefined) => {
   const items = (value ?? "")
     .split(",")
     .map((item) => item.trim())
@@ -1612,11 +1640,121 @@ const list = (value: string | undefined) => {
   return items.length > 0 ? items : undefined;
 };
 
-// BETTER_AUTH_SECRET and BETTER_AUTH_URL are read from the environment (.env locally).
-function createAuth() {
-  if (process.env.NODE_ENV === "production" && !process.env.BETTER_AUTH_URL) {
-    throw new Error("BETTER_AUTH_URL is not set: use the app's public URL (https://...) in production.");
+// An HTTP header name (RFC 9110 token).
+const HEADER_NAME = /^[!#$%&'*+.^_\`|~0-9A-Za-z-]+$/;
+
+// Narrowest prefix a proxy range may have. Wider ranges hold addresses anyone can rent (a cloud VM, a free IPv6
+// tunnel): trusted as a proxy, such an address picks its own client IP. Cloudflare's widest IPv6 ranges are /32.
+const MIN_PREFIX = { ipv4: 8, ipv6: 32 };
+
+/**
+ * An entry whose CIDR range is wider than MIN_PREFIX. IPv4 or IPv6 as Better Auth reads it: normalizeIP turns
+ * IPv4-mapped addresses (::ffff:10.0.0.0, ::ffff:a00:0) into IPv4, like its CIDR parser, and leaves other IPv6 alone
+ * (2600::1.2.3.4 stays IPv6). Run on entries Better Auth already accepts.
+ */
+function isTooWide(entry: string): boolean {
+  const slash = entry.lastIndexOf("/");
+  if (slash === -1) return false;
+  const ipv4 = !normalizeIP(entry.slice(0, slash)).includes(":");
+  return Number(entry.slice(slash + 1)) < (ipv4 ? MIN_PREFIX.ipv4 : MIN_PREFIX.ipv6);
+}
+
+/** Proxy entries Better Auth can't parse (its own parser, so both agree) or whose range is too wide. */
+function invalidProxies(proxies: string[]): string[] {
+  const unparsable = new Set(findInvalidTrustedProxies(proxies));
+  return proxies.filter((proxy) => unparsable.has(proxy) || isTooWide(proxy));
+}
+
+function headerProblems(headers: string[]): string[] {
+  const problems: string[] = [];
+  const badHeaders = headers.filter((header) => !HEADER_NAME.test(header));
+  if (badHeaders.length > 0) {
+    problems.push(\`AUTH_IP_HEADER holds header names only: \${badHeaders.join(", ")} is not one.\`);
   }
+  if (headers.some((header) => header.toLowerCase() === "forwarded")) {
+    problems.push(
+      "AUTH_IP_HEADER can't be Forwarded: Better Auth reads one address per header, not its for= format. Use a single-value header (x-real-ip...) or TRUSTED_PROXIES.",
+    );
+  }
+  return problems;
+}
+
+// Better Auth's built-in fallback secret: public, so anyone could sign sessions and verification tokens with it.
+const BETTER_AUTH_DEFAULT_SECRET = "better-auth-secret-12345678901234567890";
+const LOCALHOST = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** BETTER_AUTH_URL problems: unset, not a URL, or plain HTTP (the session cookie loses Secure) outside localhost. */
+function urlProblems(value: string | undefined): string[] {
+  if (!value) return ["BETTER_AUTH_URL is not set: use the app's public URL (https://...)."];
+  const url = URL.canParse(value) ? new URL(value) : undefined;
+  const local = url?.protocol === "http:" && LOCALHOST.has(url.hostname);
+  if (url?.protocol === "https:" || local) return [];
+  return [\`BETTER_AUTH_URL must be an https:// URL (http:// only for localhost): \${value} is not one.\`];
+}
+
+/** Secret problems. Better Auth prefers BETTER_AUTH_SECRETS when it is set, so that one would bypass these checks. */
+function secretProblems(env: NodeJS.ProcessEnv): string[] {
+  const secret = env.BETTER_AUTH_SECRET ?? "";
+  const problems: string[] = [];
+  if (secret.replace(/\\s/g, "").length < 32 || secret === BETTER_AUTH_DEFAULT_SECRET) {
+    problems.push(
+      "BETTER_AUTH_SECRET must be a random value of at least 32 characters: generate one with openssl rand -base64 32.",
+    );
+  }
+  if (env.BETTER_AUTH_SECRETS) {
+    problems.push("BETTER_AUTH_SECRETS is not supported here: unset it and use BETTER_AUTH_SECRET.");
+  }
+  return problems;
+}
+
+/**
+ * What stops auth from running in production; empty when nothing does. Rate limiting keys on the client IP, and
+ * Better Auth falls back to a single x-forwarded-for value, which any client can send when no proxy sets it, when the
+ * settings are missing or unusable (blank lists, entries that aren't addresses). So each must be set and valid. The
+ * secret too: Better Auth refuses its public default only when NODE_ENV says production at runtime.
+ */
+export function authEnvProblems(env: NodeJS.ProcessEnv = process.env): string[] {
+  const problems = [...urlProblems(env.BETTER_AUTH_URL), ...secretProblems(env)];
+  const headers = list(env.AUTH_IP_HEADER) ?? [];
+  const proxies = list(env.TRUSTED_PROXIES) ?? [];
+  problems.push(...headerProblems(headers));
+  const badProxies = invalidProxies(proxies);
+  if (badProxies.length > 0) {
+    problems.push(
+      \`TRUSTED_PROXIES accepts IPs and CIDR ranges of at least /\${MIN_PREFIX.ipv4} (IPv4) or /\${MIN_PREFIX.ipv6} (IPv6): \${badProxies.join(", ")} is not one.\`,
+    );
+  }
+  if (headers.length === 0 && proxies.length === 0) {
+    problems.push(
+      "AUTH_IP_HEADER or TRUSTED_PROXIES must say where the client IP comes from, or sign-in rate limiting can be bypassed (README, Deploying).",
+    );
+  }
+  return problems;
+}
+
+/**
+ * Throws in production when auth can't run safely. NODE_ENV is inlined at build time: built code always reads
+ * "production", \`next dev\` reads "development", whatever the environment says when the server starts.
+ */
+export function assertAuthEnv(): void {
+  if (process.env.NODE_ENV !== "production") return;
+  const problems = authEnvProblems();
+  if (problems.length > 0) throw new Error(\`Auth can't run in production:\\n- \${problems.join("\\n- ")}\`);
+}
+",
+  "src/lib/auth.ts": "import { betterAuth } from "better-auth";
+import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { nextCookies } from "better-auth/next-js";
+import { db } from "@/db";
+import * as schema from "@/db/schema";
+import { assertAuthEnv, list } from "./auth-env";
+import { socialProviders } from "./oauth";
+
+// BETTER_AUTH_SECRET, BETTER_AUTH_URL and the client IP source are read from the environment (.env locally).
+function createAuth() {
+  // Production settings are checked when the server starts (src/instrumentation.ts); again here, in case it runs
+  // without instrumentation.
+  assertAuthEnv();
   return betterAuth({
     // Development: the port \`next dev\` is serving on (Next sets PORT, also when 3000 was taken and it picked another),
     // so \`dev --port 3101\` signs in while .env still says :3000. Only that port: a page on another localhost port
@@ -1633,13 +1771,21 @@ function createAuth() {
     // automatically: whoever registered that email with a password would get the account. Better Auth's default, pinned.
     account: { accountLinking: { requireLocalEmailVerified: true } },
     // Counters in the database (rate_limit table), not in memory: limits survive restarts and hold across instances.
-    rateLimit: { storage: "database" },
+    // On in every production build: Better Auth's own default reads NODE_ENV at runtime, so NODE_ENV=staging on
+    // \`next start\` would turn it off while the checks above (build-time NODE_ENV) still pass.
+    rateLimit: { enabled: process.env.NODE_ENV === "production", storage: "database" },
     advanced: {
-      // Rate limiting keys on the client IP. Which header holds it depends on where the app runs:
-      // see "Deploying" in the README before going live behind a proxy or CDN.
+      // Origin/CSRF checks and the callbackURL allow-list on in every production build: Better Auth's own default
+      // turns them off when TEST is set or NODE_ENV is "test" at runtime, which \`next start\` and server.js accept.
+      disableOriginCheck: process.env.NODE_ENV === "production" ? false : undefined,
+      // Rate limiting keys on the client IP. Which header holds it depends on what is in front of the app:
+      // see "Deploying" in the README (src/lib/auth-env.ts checks both values in production).
       ipAddress: {
         ipAddressHeaders: list(process.env.AUTH_IP_HEADER),
         trustedProxies: list(process.env.TRUSTED_PROXIES),
+        // One limit per IPv6 /48 (Better Auth's default is /64): a single customer often gets a whole /48, which
+        // would be 65,536 separate limits. Users in the same /48 (one company, one ISP site) share it.
+        ipv6Subnet: 48,
       },
     },
     // Keep last: lets Server Actions set the session cookie.
@@ -1744,16 +1890,16 @@ exports[`golden: the default stack > key files > .env.example 1`] = `
 "# Postgres connection string.
 DATABASE_URL=postgres://postgres:postgres@localhost:5432/app
 
-# Signs sessions and cookies. Generate one with \`openssl rand -base64 32\`; never commit the real value.
+# Signs sessions and cookies, at least 32 characters. Generate one with \`openssl rand -base64 32\`; never commit the real value.
 BETTER_AUTH_SECRET=
 
-# Public URL of the app (Better Auth's base URL). Required in production, with https.
+# Public URL of the app (Better Auth's base URL). Required in production, with https (http only for localhost).
 BETTER_AUTH_URL=http://localhost:3000
 
-# Header holding the real client IP for rate limiting, set by your proxy/CDN (e.g. cf-connecting-ip). Empty: x-forwarded-for.
+# Header where your proxy/CDN puts the client IP, one address (e.g. cf-connecting-ip, x-real-ip), for rate limiting. In production this or TRUSTED_PROXIES is required (README, Deploying). The local .env says x-forwarded-for: fine on this machine, spoofable on a server with no proxy in front.
 AUTH_IP_HEADER=
 
-# Comma-separated IPs/CIDRs of proxies that append to x-forwarded-for (e.g. your load balancer). Empty: none.
+# Comma-separated IPs/CIDR ranges (at least /8 IPv4, /32 IPv6) of every proxy that appends to x-forwarded-for, CDN included. In production this or AUTH_IP_HEADER is required (README, Deploying).
 TRUSTED_PROXIES=
 
 # GitHub sign-in (optional, with GITHUB_CLIENT_SECRET). Create an OAuth app at https://github.com/settings/developers; callback URL: http://localhost:3000/api/auth/callback/github.
@@ -1820,7 +1966,8 @@ services:
       context: .
       target: runner
     ports:
-      - "3000:3000"
+      # This machine only (127.0.0.1): on a server, put a reverse proxy in front of the app.
+      - "127.0.0.1:3000:3000"
     env_file:
       - path: .env
         required: false
@@ -1909,6 +2056,7 @@ exports[`golden: the default stack > key files > package.json 1`] = `
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@better-auth/core": "1.7.29",
     "@defied/prism-core": "0.2.1",
     "@defied/prism-react": "0.2.0",
     "@defied/prism-tokens": "0.2.0",
@@ -2034,7 +2182,9 @@ exports[`golden: the default stack > produces exactly this file list 1`] = `
   "src/db/auth-schema.ts",
   "src/db/index.ts",
   "src/db/schema.ts",
+  "src/instrumentation.ts",
   "src/lib/auth-client.ts",
+  "src/lib/auth-env.ts",
   "src/lib/auth.ts",
   "src/lib/oauth.ts",
   "src/lib/site.test.ts",
@@ -2062,16 +2212,16 @@ pnpm-debug.log*
   ".env.example": "# Postgres connection string.
 DATABASE_URL=postgres://postgres:postgres@localhost:5432/app
 
-# Signs sessions and cookies. Generate one with \`openssl rand -base64 32\`; never commit the real value.
+# Signs sessions and cookies, at least 32 characters. Generate one with \`openssl rand -base64 32\`; never commit the real value.
 BETTER_AUTH_SECRET=
 
-# Public URL of the app (Better Auth's base URL). Required in production, with https.
+# Public URL of the app (Better Auth's base URL). Required in production, with https (http only for localhost).
 BETTER_AUTH_URL=http://localhost:3000
 
-# Header holding the real client IP for rate limiting, set by your proxy/CDN (e.g. cf-connecting-ip). Empty: x-forwarded-for.
+# Header where your proxy/CDN puts the client IP, one address (e.g. cf-connecting-ip, x-real-ip), for rate limiting. In production this or TRUSTED_PROXIES is required (README, Deploying). The local .env says x-forwarded-for: fine on this machine, spoofable on a server with no proxy in front.
 AUTH_IP_HEADER=
 
-# Comma-separated IPs/CIDRs of proxies that append to x-forwarded-for (e.g. your load balancer). Empty: none.
+# Comma-separated IPs/CIDR ranges (at least /8 IPv4, /32 IPv6) of every proxy that appends to x-forwarded-for, CDN included. In production this or AUTH_IP_HEADER is required (README, Deploying).
 TRUSTED_PROXIES=
 
 # GitHub sign-in (optional, with GITHUB_CLIENT_SECRET). Create an OAuth app at https://github.com/settings/developers; callback URL: http://localhost:3000/api/auth/callback/github.
@@ -2235,12 +2385,25 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
 ### Deploying
 
 - \`BETTER_AUTH_SECRET\`: \`.env\` has a random one for this machine. Use a different one in production
-  (\`openssl rand -base64 32\`), set in your platform's environment, never in the image or the repository.
-- \`BETTER_AUTH_URL\`: the public \`https://\` URL. The app refuses to start in production without it, and requests
-  from any other origin are rejected.
-- Sign-in is rate limited per client IP. Behind a proxy or CDN, tell Better Auth where the real IP is, or every
-  visitor shares one limit: \`AUTH_IP_HEADER\` (e.g. \`cf-connecting-ip\` on Cloudflare) or \`TRUSTED_PROXIES\`
-  (your load balancer's addresses). Without a proxy, clients can spoof \`x-forwarded-for\`: put one in front in production.
+  (\`openssl rand -base64 32\`), set in your platform's environment, never in the image or the repository. The app
+  refuses to start in production with a missing or short (under 32 characters) secret, or with
+  \`BETTER_AUTH_SECRETS\` set.
+- \`BETTER_AUTH_URL\`: the public \`https://\` URL (\`http://\` only for localhost). The app refuses to start in
+  production without it, and requests from any other origin are rejected.
+- Sign-in is rate limited per client IP, and in production the server won't start until you say where that IP comes
+  from. Pick what matches what is in front of the app:
+  - A proxy or CDN that puts the client IP, one address, in a header, and is the only way to reach the app:
+    \`AUTH_IP_HEADER\` with that header, e.g. \`cf-connecting-ip\` on Cloudflare (allow only Cloudflare's addresses to
+    reach the app, or anyone can send that header), \`x-real-ip\` set by your nginx. \`x-forwarded-for\` only if your
+    proxy replaces it with one address.
+  - Proxies that append to \`x-forwarded-for\`: \`TRUSTED_PROXIES\` with the addresses or CIDR ranges of every hop
+    between the internet and the app, CDN ranges included. Ranges must be at least /8 (IPv4) or /32 (IPv6), and
+    should be only your own proxies': an address anyone can rent (a public cloud range) could pick its own client IP.
+  - If Better Auth can't find one client IP (a hop missing from \`TRUSTED_PROXIES\`, or \`x-forwarded-for\` with several
+    addresses and no \`TRUSTED_PROXIES\`), it logs a warning once and every visitor shares one limit: 3 sign-ins per 10
+    seconds for everyone. Check the logs after deploying.
+  - The local \`.env\` says \`x-forwarded-for\`: fine on this machine. On a server with nothing in front, any client can
+    send a new fake one on every request and is never limited.
 
 ## Lint and format
 
@@ -2250,9 +2413,9 @@ Biome: \`lint\` checks, \`format\` fixes. shadcn/ui's files (\`src/components/ui
 ## Docker
 
 \`docker compose up --build\` runs everything locally: the app, its services and a one-shot step that creates the
-tables. \`docker build .\` produces the production image (Next.js standalone output, non-root user). Secrets are never
-baked in: pass the variables listed in \`.env.example\` at runtime. Don't deploy a \`.next/standalone\` built on your
-machine: Next copies your \`.env\` into it.
+tables. Its ports listen on 127.0.0.1 only: it is a local stack, not a deployment. \`docker build .\` produces the
+production image (Next.js standalone output, non-root user). Secrets are never baked in: pass the variables listed in
+\`.env.example\` at runtime. Don't deploy a \`.next/standalone\` built on your machine: Next copies your \`.env\` into it.
 
 ## CI
 
@@ -2322,7 +2485,8 @@ services:
       context: .
       target: runner
     ports:
-      - "3000:3000"
+      # This machine only (127.0.0.1): on a server, put a reverse proxy in front of the app.
+      - "127.0.0.1:3000:3000"
     env_file:
       - path: .env
         required: false
@@ -2919,6 +3083,7 @@ export default nextConfig;
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@better-auth/core": "1.7.29",
     "better-auth": "1.7.29",
     "class-variance-authority": "0.7.1",
     "cn": "0.5.2",
@@ -3634,19 +3799,30 @@ export async function ping(): Promise<boolean> {
 // Add your tables in their own files and export them below.
 export * from "./auth-schema";
 ",
+  "src/instrumentation.ts": "// Next calls register() once when the server starts. In production a missing or unusable auth setting stops
+// \`next start\` (and the standalone server.js) here, with the reason, instead of failing on the first page that uses auth.
+// Exiting is deliberate: Next only logs an error thrown here and keeps serving a broken app.
+export async function register() {
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { assertAuthEnv } = await import("./lib/auth-env");
+    try {
+      assertAuthEnv();
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : error);
+      process.exit(1);
+    }
+  }
+}
+",
   "src/lib/auth-client.ts": "import { createAuthClient } from "better-auth/react";
 
 // Same origin as the app, so no baseURL is needed.
 export const authClient = createAuthClient();
 ",
-  "src/lib/auth.ts": "import { betterAuth } from "better-auth";
-import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { nextCookies } from "better-auth/next-js";
-import { db } from "@/db";
-import * as schema from "@/db/schema";
-import { socialProviders } from "./oauth";
+  "src/lib/auth-env.ts": "import { findInvalidTrustedProxies, normalizeIP } from "@better-auth/core/utils/ip";
 
-const list = (value: string | undefined) => {
+/** A comma-separated variable as a list: undefined when it holds nothing but blanks and commas. */
+export const list = (value: string | undefined) => {
   const items = (value ?? "")
     .split(",")
     .map((item) => item.trim())
@@ -3654,11 +3830,121 @@ const list = (value: string | undefined) => {
   return items.length > 0 ? items : undefined;
 };
 
-// BETTER_AUTH_SECRET and BETTER_AUTH_URL are read from the environment (.env locally).
-function createAuth() {
-  if (process.env.NODE_ENV === "production" && !process.env.BETTER_AUTH_URL) {
-    throw new Error("BETTER_AUTH_URL is not set: use the app's public URL (https://...) in production.");
+// An HTTP header name (RFC 9110 token).
+const HEADER_NAME = /^[!#$%&'*+.^_\`|~0-9A-Za-z-]+$/;
+
+// Narrowest prefix a proxy range may have. Wider ranges hold addresses anyone can rent (a cloud VM, a free IPv6
+// tunnel): trusted as a proxy, such an address picks its own client IP. Cloudflare's widest IPv6 ranges are /32.
+const MIN_PREFIX = { ipv4: 8, ipv6: 32 };
+
+/**
+ * An entry whose CIDR range is wider than MIN_PREFIX. IPv4 or IPv6 as Better Auth reads it: normalizeIP turns
+ * IPv4-mapped addresses (::ffff:10.0.0.0, ::ffff:a00:0) into IPv4, like its CIDR parser, and leaves other IPv6 alone
+ * (2600::1.2.3.4 stays IPv6). Run on entries Better Auth already accepts.
+ */
+function isTooWide(entry: string): boolean {
+  const slash = entry.lastIndexOf("/");
+  if (slash === -1) return false;
+  const ipv4 = !normalizeIP(entry.slice(0, slash)).includes(":");
+  return Number(entry.slice(slash + 1)) < (ipv4 ? MIN_PREFIX.ipv4 : MIN_PREFIX.ipv6);
+}
+
+/** Proxy entries Better Auth can't parse (its own parser, so both agree) or whose range is too wide. */
+function invalidProxies(proxies: string[]): string[] {
+  const unparsable = new Set(findInvalidTrustedProxies(proxies));
+  return proxies.filter((proxy) => unparsable.has(proxy) || isTooWide(proxy));
+}
+
+function headerProblems(headers: string[]): string[] {
+  const problems: string[] = [];
+  const badHeaders = headers.filter((header) => !HEADER_NAME.test(header));
+  if (badHeaders.length > 0) {
+    problems.push(\`AUTH_IP_HEADER holds header names only: \${badHeaders.join(", ")} is not one.\`);
   }
+  if (headers.some((header) => header.toLowerCase() === "forwarded")) {
+    problems.push(
+      "AUTH_IP_HEADER can't be Forwarded: Better Auth reads one address per header, not its for= format. Use a single-value header (x-real-ip...) or TRUSTED_PROXIES.",
+    );
+  }
+  return problems;
+}
+
+// Better Auth's built-in fallback secret: public, so anyone could sign sessions and verification tokens with it.
+const BETTER_AUTH_DEFAULT_SECRET = "better-auth-secret-12345678901234567890";
+const LOCALHOST = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** BETTER_AUTH_URL problems: unset, not a URL, or plain HTTP (the session cookie loses Secure) outside localhost. */
+function urlProblems(value: string | undefined): string[] {
+  if (!value) return ["BETTER_AUTH_URL is not set: use the app's public URL (https://...)."];
+  const url = URL.canParse(value) ? new URL(value) : undefined;
+  const local = url?.protocol === "http:" && LOCALHOST.has(url.hostname);
+  if (url?.protocol === "https:" || local) return [];
+  return [\`BETTER_AUTH_URL must be an https:// URL (http:// only for localhost): \${value} is not one.\`];
+}
+
+/** Secret problems. Better Auth prefers BETTER_AUTH_SECRETS when it is set, so that one would bypass these checks. */
+function secretProblems(env: NodeJS.ProcessEnv): string[] {
+  const secret = env.BETTER_AUTH_SECRET ?? "";
+  const problems: string[] = [];
+  if (secret.replace(/\\s/g, "").length < 32 || secret === BETTER_AUTH_DEFAULT_SECRET) {
+    problems.push(
+      "BETTER_AUTH_SECRET must be a random value of at least 32 characters: generate one with openssl rand -base64 32.",
+    );
+  }
+  if (env.BETTER_AUTH_SECRETS) {
+    problems.push("BETTER_AUTH_SECRETS is not supported here: unset it and use BETTER_AUTH_SECRET.");
+  }
+  return problems;
+}
+
+/**
+ * What stops auth from running in production; empty when nothing does. Rate limiting keys on the client IP, and
+ * Better Auth falls back to a single x-forwarded-for value, which any client can send when no proxy sets it, when the
+ * settings are missing or unusable (blank lists, entries that aren't addresses). So each must be set and valid. The
+ * secret too: Better Auth refuses its public default only when NODE_ENV says production at runtime.
+ */
+export function authEnvProblems(env: NodeJS.ProcessEnv = process.env): string[] {
+  const problems = [...urlProblems(env.BETTER_AUTH_URL), ...secretProblems(env)];
+  const headers = list(env.AUTH_IP_HEADER) ?? [];
+  const proxies = list(env.TRUSTED_PROXIES) ?? [];
+  problems.push(...headerProblems(headers));
+  const badProxies = invalidProxies(proxies);
+  if (badProxies.length > 0) {
+    problems.push(
+      \`TRUSTED_PROXIES accepts IPs and CIDR ranges of at least /\${MIN_PREFIX.ipv4} (IPv4) or /\${MIN_PREFIX.ipv6} (IPv6): \${badProxies.join(", ")} is not one.\`,
+    );
+  }
+  if (headers.length === 0 && proxies.length === 0) {
+    problems.push(
+      "AUTH_IP_HEADER or TRUSTED_PROXIES must say where the client IP comes from, or sign-in rate limiting can be bypassed (README, Deploying).",
+    );
+  }
+  return problems;
+}
+
+/**
+ * Throws in production when auth can't run safely. NODE_ENV is inlined at build time: built code always reads
+ * "production", \`next dev\` reads "development", whatever the environment says when the server starts.
+ */
+export function assertAuthEnv(): void {
+  if (process.env.NODE_ENV !== "production") return;
+  const problems = authEnvProblems();
+  if (problems.length > 0) throw new Error(\`Auth can't run in production:\\n- \${problems.join("\\n- ")}\`);
+}
+",
+  "src/lib/auth.ts": "import { betterAuth } from "better-auth";
+import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { nextCookies } from "better-auth/next-js";
+import { db } from "@/db";
+import * as schema from "@/db/schema";
+import { assertAuthEnv, list } from "./auth-env";
+import { socialProviders } from "./oauth";
+
+// BETTER_AUTH_SECRET, BETTER_AUTH_URL and the client IP source are read from the environment (.env locally).
+function createAuth() {
+  // Production settings are checked when the server starts (src/instrumentation.ts); again here, in case it runs
+  // without instrumentation.
+  assertAuthEnv();
   return betterAuth({
     // Development: the port \`next dev\` is serving on (Next sets PORT, also when 3000 was taken and it picked another),
     // so \`dev --port 3101\` signs in while .env still says :3000. Only that port: a page on another localhost port
@@ -3675,13 +3961,21 @@ function createAuth() {
     // automatically: whoever registered that email with a password would get the account. Better Auth's default, pinned.
     account: { accountLinking: { requireLocalEmailVerified: true } },
     // Counters in the database (rate_limit table), not in memory: limits survive restarts and hold across instances.
-    rateLimit: { storage: "database" },
+    // On in every production build: Better Auth's own default reads NODE_ENV at runtime, so NODE_ENV=staging on
+    // \`next start\` would turn it off while the checks above (build-time NODE_ENV) still pass.
+    rateLimit: { enabled: process.env.NODE_ENV === "production", storage: "database" },
     advanced: {
-      // Rate limiting keys on the client IP. Which header holds it depends on where the app runs:
-      // see "Deploying" in the README before going live behind a proxy or CDN.
+      // Origin/CSRF checks and the callbackURL allow-list on in every production build: Better Auth's own default
+      // turns them off when TEST is set or NODE_ENV is "test" at runtime, which \`next start\` and server.js accept.
+      disableOriginCheck: process.env.NODE_ENV === "production" ? false : undefined,
+      // Rate limiting keys on the client IP. Which header holds it depends on what is in front of the app:
+      // see "Deploying" in the README (src/lib/auth-env.ts checks both values in production).
       ipAddress: {
         ipAddressHeaders: list(process.env.AUTH_IP_HEADER),
         trustedProxies: list(process.env.TRUSTED_PROXIES),
+        // One limit per IPv6 /48 (Better Auth's default is /64): a single customer often gets a whole /48, which
+        // would be 65,536 separate limits. Users in the same /48 (one company, one ISP site) share it.
+        ipv6Subnet: 48,
       },
     },
     // Keep last: lets Server Actions set the session cookie.
@@ -3825,7 +4119,9 @@ exports[`golden: the default stack with shadcn/ui > produces exactly this file l
   "src/db/auth-schema.ts",
   "src/db/index.ts",
   "src/db/schema.ts",
+  "src/instrumentation.ts",
   "src/lib/auth-client.ts",
+  "src/lib/auth-env.ts",
   "src/lib/auth.ts",
   "src/lib/oauth.ts",
   "src/lib/site.test.ts",
