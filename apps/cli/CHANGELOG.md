@@ -1,5 +1,12 @@
 # @defied/forge-cli
 
+## 0.1.3
+
+### Patch Changes
+
+- a411dc9: Better Auth: in development, GitHub/Google sign-in comes back to the port the dev server runs on (`dev --port 3101`, or 3000 taken), not to `BETTER_AUTH_URL`'s port. Only while `BETTER_AUTH_URL` is unset or still the `http://localhost:3000` the CLI wrote: a value you changed (port forwarding, `https://localhost`, a tunnel) is used as written. When the port differs, the dev server prints the callback URLs to allow in each provider's settings. Production builds still use `BETTER_AUTH_URL` only.
+- a411dc9: shadcn/ui: `toast.warning` and `toast.info` text reaches WCAG AA in light mode (sonner's rich colors ship 3.07:1 and 4.35:1), like error and success already did.
+
 ## 0.1.2
 
 ### Patch Changes
