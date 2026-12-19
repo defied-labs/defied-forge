@@ -1,3 +1,5 @@
+"use client";
+
 import {
   forwardRef,
   useEffect,
@@ -24,19 +26,19 @@ export interface InputProps
 // Filled in by `prism add` from the component's recipe.
 const slots: StyleSlots = tailwindSlots({
   "root": {
-    "base": "block box-border text-prism-fg font-prism-sans leading-prism-normal [border-width:1px] border-solid border-prism-border-strong [transition:border-color_var(--prism-duration-fast)_var(--prism-easing-standard)] placeholder:text-prism-muted-fg enabled:not-aria-disabled:hover:border-prism-fg focus-visible:[outline:var(--prism-focus-ring-width)_solid_var(--prism-color-ring)] focus-visible:[outline-offset:0] aria-invalid:border-prism-danger-solid disabled:opacity-(--prism-opacity-disabled) disabled:cursor-not-allowed",
+    "base": "block box-border text-prism-fg font-prism-sans font-prism-regular leading-prism-normal border border-solid border-prism-border-strong [transition:border-color_var(--prism-duration-fast)_var(--prism-easing-standard)] placeholder:text-prism-muted-fg enabled:not-aria-disabled:hover:border-prism-fg focus-visible:[outline:var(--prism-focus-ring-width)_solid_var(--prism-color-ring)] focus-visible:[outline-offset:0] aria-invalid:border-prism-danger-solid disabled:opacity-(--prism-opacity-disabled) disabled:cursor-not-allowed",
     "variants": {
       "variant": {
-        "outlined": "bg-prism-bg",
-        "filled": "bg-prism-muted"
+        "outlined": "data-[variant=outlined]:bg-prism-bg",
+        "filled": "data-[variant=filled]:bg-prism-muted"
       },
       "size": {
-        "sm": "min-h-(--prism-control-sm) px-prism-2 text-prism-sm rounded-prism-md",
-        "md": "min-h-(--prism-control-md) px-prism-3 text-prism-sm rounded-prism-md",
-        "lg": "min-h-(--prism-control-lg) px-prism-4 text-prism-md rounded-prism-lg"
+        "sm": "data-[size=sm]:min-h-(--prism-control-sm) data-[size=sm]:px-prism-2 data-[size=sm]:text-prism-sm data-[size=sm]:rounded-prism-md",
+        "md": "data-[size=md]:min-h-(--prism-control-md) data-[size=md]:px-prism-3 data-[size=md]:text-prism-sm data-[size=md]:rounded-prism-md",
+        "lg": "data-[size=lg]:min-h-(--prism-control-lg) data-[size=lg]:px-prism-4 data-[size=lg]:text-prism-md data-[size=lg]:rounded-prism-lg"
       },
       "fullWidth": {
-        "true": "w-full"
+        "true": "data-[full-width=true]:w-full"
       }
     }
   }

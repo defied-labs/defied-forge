@@ -9,8 +9,8 @@ import {
 
 /**
  * Defied brand mint, sampled from the Defied Prism website. The published
- * @defied/prism-tokens (0.2.0) still ships violet defaults, so the brand lives
- * here as an override until upstream catches up.
+ * @defied/prism-tokens (0.4.1) ships a teal default (#1db6a5), not this mint,
+ * so the brand lives here as an override.
  */
 export const BRAND_PRIMARY = "#5ad1a1";
 

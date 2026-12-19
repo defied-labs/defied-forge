@@ -1,0 +1,2 @@
+# LF everywhere: CI and Biome expect LF, whatever core.autocrlf says on Windows.
+* text=auto eol=lf

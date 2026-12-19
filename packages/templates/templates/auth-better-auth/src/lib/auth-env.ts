@@ -102,12 +102,39 @@ export function authEnvProblems(env: NodeJS.ProcessEnv = process.env): string[] 
 }
 
 /**
- * Throws in production when auth can't run safely. NODE_ENV is inlined at build time: built code always reads
- * "production", `next dev` reads "development", whatever the environment says when the server starts.
+ * A development build served outside `next dev` (`next build --debug-prerender`, or experimental.allowDevelopmentBuild):
+ * its code reads NODE_ENV "development", so rate limiting, origin checks and the checks below are off. Both values are
+ * inlined at build time: Next defines __NEXT_DEV_SERVER as "1" only for `next dev`, "" in every build.
  */
-export function assertAuthEnv(): void {
+export function isDevelopmentBuild(): boolean {
+  return process.env.NODE_ENV === "development" && !process.env.__NEXT_DEV_SERVER;
+}
+
+/**
+ * Debugging a development build on this machine: ALLOW_DEVELOPMENT_BUILD=1 counts only with BETTER_AUTH_URL on
+ * http://localhost, so a value left in a .env (which compose, docker --env-file and .next/standalone all carry) can't
+ * open a development build on a server, where BETTER_AUTH_URL is the public https URL.
+ */
+function developmentBuildAllowed(env: NodeJS.ProcessEnv): boolean {
+  const value = env.BETTER_AUTH_URL ?? "";
+  const url = URL.canParse(value) ? new URL(value) : undefined;
+  return env.ALLOW_DEVELOPMENT_BUILD === "1" && url?.protocol === "http:" && LOCALHOST.has(url.hostname);
+}
+
+/**
+ * Throws in production when auth can't run safely, and for a development build unless it is being debugged locally
+ * (developmentBuildAllowed). NODE_ENV is inlined at build time: built code always reads "production", `next dev`
+ * reads "development", whatever the environment says when the server starts.
+ */
+export function assertAuthEnv(env: NodeJS.ProcessEnv = process.env): void {
+  if (isDevelopmentBuild()) {
+    if (developmentBuildAllowed(env)) return;
+    throw new Error(
+      "This is a development build (next build --debug-prerender, or experimental.allowDevelopmentBuild) and it is not running under next dev: rate limiting, origin checks and the production auth checks are off. Deploy a plain `next build`. To debug this build on your machine, start it with ALLOW_DEVELOPMENT_BUILD=1 on the command line (never in .env) and BETTER_AUTH_URL on http://localhost.",
+    );
+  }
   if (process.env.NODE_ENV !== "production") return;
-  const problems = authEnvProblems();
+  const problems = authEnvProblems(env);
   if (problems.length > 0) throw new Error(`Auth can't run in production:\n- ${problems.join("\n- ")}`);
 }
 

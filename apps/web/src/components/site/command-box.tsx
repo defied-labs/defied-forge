@@ -48,19 +48,21 @@ export function CommandBox({ command, label = "Command", wrap = false, className
         // Focusable when it can scroll, so keyboard users can reach the end of long commands.
         tabIndex={wrap ? undefined : 0}
         className={`min-w-0 flex-1 font-prism-mono text-prism-sm text-prism-fg ${
-          wrap ? "py-1.5 leading-prism-normal" : "overflow-x-auto whitespace-nowrap scrollbar-thin"
+          // Wrapped: "$" keeps its own column, so a first segment too wide to sit next to it can't leave it alone on a line.
+          wrap ? "flex py-1.5 leading-prism-normal" : "overflow-x-auto whitespace-nowrap scrollbar-thin"
         }`}
       >
-        <span aria-hidden="true" className="mr-2 select-none text-prism-muted-fg">
+        <span aria-hidden="true" className="mr-2 shrink-0 select-none text-prism-muted-fg">
           $
         </span>
-        <span data-slot="command">
+        <span data-slot="command" className={wrap ? "min-w-0" : undefined}>
           {wrap
-            ? // Break only between "--flag value" pairs, never inside one (browsers also break after "-").
+            ? // Break between "--flag value" pairs (browsers would also break after "-"); inside one only when it is wider
+              // than the whole line ("pnpm dlx @defied/forge-cli create my-app" in a narrow column), never past the box.
               commandSegments(command).map((segment, index) => (
                 <span key={segment}>
                   {index > 0 ? " " : null}
-                  <span className="whitespace-nowrap">{segment}</span>
+                  <span className="inline-block max-w-full [overflow-wrap:anywhere]">{segment}</span>
                 </span>
               ))
             : command}

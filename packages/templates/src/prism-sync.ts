@@ -31,6 +31,9 @@ export function prismSnapshot(): { dir: string; version: string; components: str
       "tailwind",
       "--package-manager",
       "npm",
+      // The scratch project has no src/: since 0.5 prism-cli would write to components/ui.
+      "--components-path",
+      "src/components/ui",
       "--no-install",
       "--add",
       ...PRISM_COMPONENTS,

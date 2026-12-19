@@ -15,9 +15,9 @@ export const VERSIONS = {
   "@types/react-dom": "19.3.0",
   tailwindcss: "4.3.5",
   "@tailwindcss/postcss": "4.3.5",
-  "@defied/prism-core": "0.2.1",
-  "@defied/prism-react": "0.2.0",
-  "@defied/prism-tokens": "0.2.0",
+  "@defied/prism-core": "0.5.1",
+  "@defied/prism-react": "0.4.1",
+  "@defied/prism-tokens": "0.4.1",
   // shadcn/ui: what the pinned shadcn CLI adds (see scripts/sync-shadcn.mts). `shadcn` itself is a dev dependency:
   // its tailwind.css is imported by globals.css, and it keeps `npx shadcn add` on the same version.
   shadcn: "4.24.0",
@@ -74,7 +74,7 @@ export const NPM_VERSION = "11.13.0";
 export const BUN_VERSION = "1.3.14";
 
 /** Prism CLI that produced the committed component snapshot in templates/ui-prism (see scripts/sync-prism.mts). */
-export const PRISM_CLI_VERSION = "0.2.1";
+export const PRISM_CLI_VERSION = "0.5.1";
 
 /** Components shipped with --ui prism: what the landing page and (M2) auth pages need. */
 export const PRISM_COMPONENTS = ["button", "input", "field", "card", "toast"] as const;

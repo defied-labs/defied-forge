@@ -108,7 +108,9 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
   - The local \`.env\` says \`x-forwarded-for\`: fine on this machine. On a server with nothing in front, any client can
     send a new fake one on every request and is never limited.
 - Never deploy a development build (\`next build --debug-prerender\`, or \`experimental.allowDevelopmentBuild\` in
-  \`next.config\`): it turns off every production check above.
+  \`next.config\`): it turns off every production check above. \`next start\` refuses to serve one. To debug
+  one on your machine, start it with \`ALLOW_DEVELOPMENT_BUILD=1\` on the command line (never in \`.env\`, which
+  travels with compose and \`.next/standalone\`) and \`BETTER_AUTH_URL\` on \`http://localhost\`: it counts only there.
 `;
 
 export const README_DOCKER = `

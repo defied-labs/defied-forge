@@ -5,30 +5,31 @@ import { tailwindSlots } from "@defied/prism-core/tailwind";
 // Filled in by `prism add` from the component's recipe.
 const slots: StyleSlots = tailwindSlots({
   "root": {
-    "base": "inline-flex items-center gap-prism-1 [border-width:1px] border-solid rounded-prism-full font-prism-sans font-prism-medium leading-prism-tight whitespace-nowrap align-middle [&_[data-part=icon]]:inline-flex [&_[data-part=icon]]:shrink-0 [&_[data-part=icon]]:[width:1em] [&_[data-part=icon]]:[height:1em]",
+    "base": "inline-flex items-center gap-prism-1 border border-solid rounded-prism-full font-prism-sans font-prism-medium leading-prism-tight whitespace-nowrap align-middle [&_[data-part=icon]]:inline-flex [&_[data-part=icon]]:shrink-0 [&_[data-part=icon]]:w-[1em] [&_[data-part=icon]]:h-[1em]",
     "variants": {
       "status": {
-        "neutral": "[--badge-bg:var(--prism-color-neutral-bg)] [--badge-fg:var(--prism-color-neutral-fg)] [--badge-border:var(--prism-color-neutral-border)] [--badge-solid:var(--prism-color-neutral-solid)]",
-        "info": "[--badge-bg:var(--prism-color-info-bg)] [--badge-fg:var(--prism-color-info-fg)] [--badge-border:var(--prism-color-info-border)] [--badge-solid:var(--prism-color-info-solid)]",
-        "success": "[--badge-bg:var(--prism-color-success-bg)] [--badge-fg:var(--prism-color-success-fg)] [--badge-border:var(--prism-color-success-border)] [--badge-solid:var(--prism-color-success-solid)]",
-        "warning": "[--badge-bg:var(--prism-color-warning-bg)] [--badge-fg:var(--prism-color-warning-fg)] [--badge-border:var(--prism-color-warning-border)] [--badge-solid:var(--prism-color-warning-solid)]",
-        "danger": "[--badge-bg:var(--prism-color-danger-bg)] [--badge-fg:var(--prism-color-danger-fg)] [--badge-border:var(--prism-color-danger-border)] [--badge-solid:var(--prism-color-danger-solid)]"
+        "neutral": "data-[status=neutral]:[--badge-bg:var(--prism-color-neutral-bg)] data-[status=neutral]:[--badge-fg:var(--prism-color-neutral-fg)] data-[status=neutral]:[--badge-border:var(--prism-color-neutral-border)] data-[status=neutral]:[--badge-solid:var(--prism-color-neutral-solid)] data-[status=neutral]:[--badge-solid-fg:var(--prism-color-solid-fg)]",
+        "primary": "data-[status=primary]:[--badge-bg:var(--prism-color-primary-subtle)] data-[status=primary]:[--badge-fg:var(--prism-color-primary-subtle-fg)] data-[status=primary]:[--badge-border:var(--prism-color-primary-border)] data-[status=primary]:[--badge-solid:var(--prism-color-primary)] data-[status=primary]:[--badge-solid-fg:var(--prism-color-primary-fg)]",
+        "info": "data-[status=info]:[--badge-bg:var(--prism-color-info-bg)] data-[status=info]:[--badge-fg:var(--prism-color-info-fg)] data-[status=info]:[--badge-border:var(--prism-color-info-border)] data-[status=info]:[--badge-solid:var(--prism-color-info-solid)] data-[status=info]:[--badge-solid-fg:var(--prism-color-solid-fg)]",
+        "success": "data-[status=success]:[--badge-bg:var(--prism-color-success-bg)] data-[status=success]:[--badge-fg:var(--prism-color-success-fg)] data-[status=success]:[--badge-border:var(--prism-color-success-border)] data-[status=success]:[--badge-solid:var(--prism-color-success-solid)] data-[status=success]:[--badge-solid-fg:var(--prism-color-solid-fg)]",
+        "warning": "data-[status=warning]:[--badge-bg:var(--prism-color-warning-bg)] data-[status=warning]:[--badge-fg:var(--prism-color-warning-fg)] data-[status=warning]:[--badge-border:var(--prism-color-warning-border)] data-[status=warning]:[--badge-solid:var(--prism-color-warning-solid)] data-[status=warning]:[--badge-solid-fg:var(--prism-color-solid-fg)]",
+        "danger": "data-[status=danger]:[--badge-bg:var(--prism-color-danger-bg)] data-[status=danger]:[--badge-fg:var(--prism-color-danger-fg)] data-[status=danger]:[--badge-border:var(--prism-color-danger-border)] data-[status=danger]:[--badge-solid:var(--prism-color-danger-solid)] data-[status=danger]:[--badge-solid-fg:var(--prism-color-solid-fg)]"
       },
       "variant": {
-        "subtle": "[background:var(--badge-bg)] [color:var(--badge-fg)] [border-color:var(--badge-border)]",
-        "solid": "[background:var(--badge-solid)] text-prism-solid-fg border-transparent",
-        "outline": "bg-transparent [color:var(--badge-fg)] [border-color:var(--badge-border)]"
+        "subtle": "data-[variant=subtle]:bg-(--badge-bg) data-[variant=subtle]:text-(--badge-fg) data-[variant=subtle]:border-(--badge-border)",
+        "solid": "data-[variant=solid]:bg-(--badge-solid) data-[variant=solid]:text-(--badge-solid-fg) data-[variant=solid]:border-transparent",
+        "outline": "data-[variant=outline]:bg-transparent data-[variant=outline]:text-(--badge-fg) data-[variant=outline]:border-(--badge-border)"
       },
       "size": {
-        "sm": "text-prism-xs px-prism-1-5 [min-height:1.25rem]",
-        "md": "text-prism-sm px-prism-2 [min-height:1.5rem]"
+        "sm": "data-[size=sm]:text-prism-xs data-[size=sm]:px-prism-1-5 data-[size=sm]:min-h-[1.25rem]",
+        "md": "data-[size=md]:text-prism-sm data-[size=md]:px-prism-2 data-[size=md]:min-h-[1.5rem]"
       }
     }
   }
 });
 
 export interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {
-  status?: "neutral" | "info" | "success" | "warning" | "danger";
+  status?: "neutral" | "primary" | "info" | "success" | "warning" | "danger";
   variant?: "subtle" | "solid" | "outline";
   size?: "sm" | "md";
 }

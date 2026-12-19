@@ -7,7 +7,7 @@ export type CodeProps = HTMLAttributes<HTMLElement>;
 // Filled in by `prism add` from the component's recipe.
 const slots: StyleSlots = tailwindSlots({
   "root": {
-    "base": "font-prism-mono [font-size:0.85em] font-prism-medium [line-height:inherit] text-prism-fg bg-prism-muted [border-width:1px] border-solid border-prism-border rounded-prism-md [padding-block:0.1em] [padding-inline:0.4em] [white-space:break-spaces] [overflow-wrap:anywhere] [box-decoration-break:clone]",
+    "base": "font-prism-mono [font-size:0.85em] font-prism-medium text-prism-fg bg-prism-muted border border-solid border-prism-border rounded-prism-md py-[0.1em] px-[0.4em] [line-height:inherit] [white-space:break-spaces] [overflow-wrap:anywhere] [box-decoration-break:clone]",
     "variants": {}
   }
 });

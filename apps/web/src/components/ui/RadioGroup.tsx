@@ -1,3 +1,5 @@
+"use client";
+
 import {
   createContext,
   forwardRef,
@@ -22,8 +24,8 @@ const slots: StyleSlots = tailwindSlots({
     "base": "flex gap-prism-3 font-prism-sans",
     "variants": {
       "orientation": {
-        "horizontal": "flex-row flex-wrap",
-        "vertical": "flex-col flex-nowrap"
+        "horizontal": "data-[orientation=horizontal]:flex-row data-[orientation=horizontal]:flex-wrap",
+        "vertical": "data-[orientation=vertical]:flex-col data-[orientation=vertical]:flex-nowrap"
       }
     }
   },
@@ -31,26 +33,26 @@ const slots: StyleSlots = tailwindSlots({
     "base": "inline-flex items-center gap-prism-2 text-prism-fg leading-prism-tight",
     "variants": {
       "size": {
-        "sm": "text-prism-sm",
-        "md": "text-prism-md"
+        "sm": "data-[size=sm]:text-prism-sm",
+        "md": "data-[size=md]:text-prism-md"
       }
     }
   },
   "control": {
-    "base": "relative inline-flex shrink-0 [&_[data-part=indicator]]:absolute [&_[data-part=indicator]]:inset-0 [&_[data-part=indicator]]:[margin:auto] [&_[data-part=indicator]]:[width:50%] [&_[data-part=indicator]]:[height:50%] [&_[data-part=indicator]]:rounded-prism-full [&_[data-part=indicator]]:bg-prism-primary-fg [&_[data-part=indicator]]:pointer-events-none [&_[data-part=indicator]]:[animation:prism-fade-in_var(--prism-duration-normal)_var(--prism-easing-standard)]",
+    "base": "relative inline-flex shrink-0 [&_[data-part=indicator]]:absolute [&_[data-part=indicator]]:inset-0 [&_[data-part=indicator]]:[margin:auto] [&_[data-part=indicator]]:w-[50%] [&_[data-part=indicator]]:h-[50%] [&_[data-part=indicator]]:rounded-prism-full [&_[data-part=indicator]]:bg-prism-primary-fg [&_[data-part=indicator]]:pointer-events-none [&_[data-part=indicator]]:[animation:prism-fade-in_var(--prism-duration-normal)_var(--prism-easing-standard)]",
     "variants": {
       "size": {
-        "sm": "text-prism-sm",
-        "md": "text-prism-md"
+        "sm": "data-[size=sm]:text-prism-sm",
+        "md": "data-[size=md]:text-prism-md"
       }
     }
   },
   "radio": {
-    "base": "appearance-none box-border block m-0 [border-width:1px] border-solid border-prism-border-strong rounded-prism-full bg-prism-bg cursor-pointer [transition:border-color_var(--prism-duration-normal)_var(--prism-easing-standard),_background-color_var(--prism-duration-normal)_var(--prism-easing-standard)] enabled:not-aria-disabled:hover:border-prism-fg [&:is(:checked,[aria-checked=true])]:border-prism-primary [&:is(:checked,[aria-checked=true])]:bg-prism-primary focus-visible:[outline:var(--prism-focus-ring-width)_solid_var(--prism-color-ring)] focus-visible:[outline-offset:var(--prism-focus-ring-offset)] aria-invalid:border-prism-danger-solid disabled:opacity-(--prism-opacity-disabled) disabled:cursor-not-allowed",
+    "base": "box-border block m-0 border border-solid border-prism-border-strong rounded-prism-full bg-prism-bg [transition:border-color_var(--prism-duration-normal)_var(--prism-easing-standard),_background-color_var(--prism-duration-normal)_var(--prism-easing-standard)] enabled:not-aria-disabled:hover:border-prism-fg [&:is(:checked,[aria-checked=true])]:border-prism-primary [&:is(:checked,[aria-checked=true])]:bg-prism-primary [&:is(:checked,[aria-checked=true])]:aria-invalid:border-prism-danger-solid focus-visible:[outline:var(--prism-focus-ring-width)_solid_var(--prism-color-ring)] focus-visible:[outline-offset:var(--prism-focus-ring-offset)] aria-invalid:border-prism-danger-solid disabled:opacity-(--prism-opacity-disabled) disabled:cursor-not-allowed appearance-none cursor-pointer",
     "variants": {
       "size": {
-        "sm": "[width:1rem] [height:1rem]",
-        "md": "[width:1.25rem] [height:1.25rem]"
+        "sm": "data-[size=sm]:w-[1rem] data-[size=sm]:h-[1rem]",
+        "md": "data-[size=md]:w-[1.25rem] data-[size=md]:h-[1.25rem]"
       }
     }
   }

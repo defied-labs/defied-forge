@@ -384,7 +384,9 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
   - The local \`.env\` says \`x-forwarded-for\`: fine on this machine. On a server with nothing in front, any client can
     send a new fake one on every request and is never limited.
 - Never deploy a development build (\`next build --debug-prerender\`, or \`experimental.allowDevelopmentBuild\` in
-  \`next.config\`): it turns off every production check above.
+  \`next.config\`): it turns off every production check above. \`next start\` refuses to serve one. To debug
+  one on your machine, start it with \`ALLOW_DEVELOPMENT_BUILD=1\` on the command line (never in \`.env\`, which
+  travels with compose and \`.next/standalone\`) and \`BETTER_AUTH_URL\` on \`http://localhost\`: it counts only there.
 
 ## Lint and format
 
@@ -1001,6 +1003,8 @@ CREATE INDEX "verification_identifier_idx" ON "verification" USING btree ("ident
 const nextConfig: NextConfig = {
   // Type-safe <Link href>: a typo in a route fails \`check-types\` instead of shipping a 404.
   typedRoutes: true,
+  // \`next dev\` would write an AGENTS.md into the project whenever it detects an AI coding agent.
+  agentRules: false,
   // Self-contained server in .next/standalone, used by the Dockerfile.
   output: "standalone",
 };
@@ -1037,9 +1041,9 @@ export default nextConfig;
   },
   "dependencies": {
     "@better-auth/core": "1.7.29",
-    "@defied/prism-core": "0.2.1",
-    "@defied/prism-react": "0.2.0",
-    "@defied/prism-tokens": "0.2.0",
+    "@defied/prism-core": "0.5.1",
+    "@defied/prism-react": "0.4.1",
+    "@defied/prism-tokens": "0.4.1",
     "better-auth": "1.7.29",
     "drizzle-orm": "0.45.4",
     "next": "16.4.6",
@@ -1619,16 +1623,23 @@ export * from "./auth-schema";
   "src/instrumentation.ts": "// Next calls register() once when the server starts. In production a missing or unusable auth setting stops
 // \`next start\` (and the standalone server.js) here, with the reason, instead of failing on the first page that uses auth.
 // Exiting is deliberate: Next only logs an error thrown here and keeps serving a broken app.
+// A development build (\`next build --debug-prerender\`) stops here too, unless debugged locally
+// (ALLOW_DEVELOPMENT_BUILD=1 with BETTER_AUTH_URL on http://localhost).
 // In development it says which OAuth callback URLs to allow when the dev server isn't on BETTER_AUTH_URL's port.
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
-    const { assertAuthEnv, devOAuthNotice } = await import("./lib/auth-env");
+    const { assertAuthEnv, devOAuthNotice, isDevelopmentBuild } = await import("./lib/auth-env");
     const { enabledProviders } = await import("./lib/oauth");
     try {
       assertAuthEnv();
     } catch (error) {
       console.error(error instanceof Error ? error.message : error);
       process.exit(1);
+    }
+    if (isDevelopmentBuild()) {
+      console.warn(
+        "ALLOW_DEVELOPMENT_BUILD=1: serving a development build, production auth checks off. Never deploy it.",
+      );
     }
     const notice = devOAuthNotice(enabledProviders());
     if (notice) console.info(notice);
@@ -1744,12 +1755,39 @@ export function authEnvProblems(env: NodeJS.ProcessEnv = process.env): string[] 
 }
 
 /**
- * Throws in production when auth can't run safely. NODE_ENV is inlined at build time: built code always reads
- * "production", \`next dev\` reads "development", whatever the environment says when the server starts.
+ * A development build served outside \`next dev\` (\`next build --debug-prerender\`, or experimental.allowDevelopmentBuild):
+ * its code reads NODE_ENV "development", so rate limiting, origin checks and the checks below are off. Both values are
+ * inlined at build time: Next defines __NEXT_DEV_SERVER as "1" only for \`next dev\`, "" in every build.
  */
-export function assertAuthEnv(): void {
+export function isDevelopmentBuild(): boolean {
+  return process.env.NODE_ENV === "development" && !process.env.__NEXT_DEV_SERVER;
+}
+
+/**
+ * Debugging a development build on this machine: ALLOW_DEVELOPMENT_BUILD=1 counts only with BETTER_AUTH_URL on
+ * http://localhost, so a value left in a .env (which compose, docker --env-file and .next/standalone all carry) can't
+ * open a development build on a server, where BETTER_AUTH_URL is the public https URL.
+ */
+function developmentBuildAllowed(env: NodeJS.ProcessEnv): boolean {
+  const value = env.BETTER_AUTH_URL ?? "";
+  const url = URL.canParse(value) ? new URL(value) : undefined;
+  return env.ALLOW_DEVELOPMENT_BUILD === "1" && url?.protocol === "http:" && LOCALHOST.has(url.hostname);
+}
+
+/**
+ * Throws in production when auth can't run safely, and for a development build unless it is being debugged locally
+ * (developmentBuildAllowed). NODE_ENV is inlined at build time: built code always reads "production", \`next dev\`
+ * reads "development", whatever the environment says when the server starts.
+ */
+export function assertAuthEnv(env: NodeJS.ProcessEnv = process.env): void {
+  if (isDevelopmentBuild()) {
+    if (developmentBuildAllowed(env)) return;
+    throw new Error(
+      "This is a development build (next build --debug-prerender, or experimental.allowDevelopmentBuild) and it is not running under next dev: rate limiting, origin checks and the production auth checks are off. Deploy a plain \`next build\`. To debug this build on your machine, start it with ALLOW_DEVELOPMENT_BUILD=1 on the command line (never in .env) and BETTER_AUTH_URL on http://localhost.",
+    );
+  }
   if (process.env.NODE_ENV !== "production") return;
-  const problems = authEnvProblems();
+  const problems = authEnvProblems(env);
   if (problems.length > 0) throw new Error(\`Auth can't run in production:\\n- \${problems.join("\\n- ")}\`);
 }
 
@@ -2069,6 +2107,8 @@ exports[`golden: the default stack > key files > next.config.ts 1`] = `
 const nextConfig: NextConfig = {
   // Type-safe <Link href>: a typo in a route fails \`check-types\` instead of shipping a 404.
   typedRoutes: true,
+  // \`next dev\` would write an AGENTS.md into the project whenever it detects an AI coding agent.
+  agentRules: false,
   // Self-contained server in .next/standalone, used by the Dockerfile.
   output: "standalone",
 };
@@ -2108,9 +2148,9 @@ exports[`golden: the default stack > key files > package.json 1`] = `
   },
   "dependencies": {
     "@better-auth/core": "1.7.29",
-    "@defied/prism-core": "0.2.1",
-    "@defied/prism-react": "0.2.0",
-    "@defied/prism-tokens": "0.2.0",
+    "@defied/prism-core": "0.5.1",
+    "@defied/prism-react": "0.4.1",
+    "@defied/prism-tokens": "0.4.1",
     "better-auth": "1.7.29",
     "drizzle-orm": "0.45.4",
     "next": "16.4.6",
@@ -2461,7 +2501,9 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
   - The local \`.env\` says \`x-forwarded-for\`: fine on this machine. On a server with nothing in front, any client can
     send a new fake one on every request and is never limited.
 - Never deploy a development build (\`next build --debug-prerender\`, or \`experimental.allowDevelopmentBuild\` in
-  \`next.config\`): it turns off every production check above.
+  \`next.config\`): it turns off every production check above. \`next start\` refuses to serve one. To debug
+  one on your machine, start it with \`ALLOW_DEVELOPMENT_BUILD=1\` on the command line (never in \`.env\`, which
+  travels with compose and \`.next/standalone\`) and \`BETTER_AUTH_URL\` on \`http://localhost\`: it counts only there.
 
 ## Lint and format
 
@@ -3106,6 +3148,8 @@ CREATE INDEX "verification_identifier_idx" ON "verification" USING btree ("ident
 const nextConfig: NextConfig = {
   // Type-safe <Link href>: a typo in a route fails \`check-types\` instead of shipping a 404.
   typedRoutes: true,
+  // \`next dev\` would write an AGENTS.md into the project whenever it detects an AI coding agent.
+  agentRules: false,
   // Self-contained server in .next/standalone, used by the Dockerfile.
   output: "standalone",
 };
@@ -3863,16 +3907,23 @@ export * from "./auth-schema";
   "src/instrumentation.ts": "// Next calls register() once when the server starts. In production a missing or unusable auth setting stops
 // \`next start\` (and the standalone server.js) here, with the reason, instead of failing on the first page that uses auth.
 // Exiting is deliberate: Next only logs an error thrown here and keeps serving a broken app.
+// A development build (\`next build --debug-prerender\`) stops here too, unless debugged locally
+// (ALLOW_DEVELOPMENT_BUILD=1 with BETTER_AUTH_URL on http://localhost).
 // In development it says which OAuth callback URLs to allow when the dev server isn't on BETTER_AUTH_URL's port.
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
-    const { assertAuthEnv, devOAuthNotice } = await import("./lib/auth-env");
+    const { assertAuthEnv, devOAuthNotice, isDevelopmentBuild } = await import("./lib/auth-env");
     const { enabledProviders } = await import("./lib/oauth");
     try {
       assertAuthEnv();
     } catch (error) {
       console.error(error instanceof Error ? error.message : error);
       process.exit(1);
+    }
+    if (isDevelopmentBuild()) {
+      console.warn(
+        "ALLOW_DEVELOPMENT_BUILD=1: serving a development build, production auth checks off. Never deploy it.",
+      );
     }
     const notice = devOAuthNotice(enabledProviders());
     if (notice) console.info(notice);
@@ -3988,12 +4039,39 @@ export function authEnvProblems(env: NodeJS.ProcessEnv = process.env): string[] 
 }
 
 /**
- * Throws in production when auth can't run safely. NODE_ENV is inlined at build time: built code always reads
- * "production", \`next dev\` reads "development", whatever the environment says when the server starts.
+ * A development build served outside \`next dev\` (\`next build --debug-prerender\`, or experimental.allowDevelopmentBuild):
+ * its code reads NODE_ENV "development", so rate limiting, origin checks and the checks below are off. Both values are
+ * inlined at build time: Next defines __NEXT_DEV_SERVER as "1" only for \`next dev\`, "" in every build.
  */
-export function assertAuthEnv(): void {
+export function isDevelopmentBuild(): boolean {
+  return process.env.NODE_ENV === "development" && !process.env.__NEXT_DEV_SERVER;
+}
+
+/**
+ * Debugging a development build on this machine: ALLOW_DEVELOPMENT_BUILD=1 counts only with BETTER_AUTH_URL on
+ * http://localhost, so a value left in a .env (which compose, docker --env-file and .next/standalone all carry) can't
+ * open a development build on a server, where BETTER_AUTH_URL is the public https URL.
+ */
+function developmentBuildAllowed(env: NodeJS.ProcessEnv): boolean {
+  const value = env.BETTER_AUTH_URL ?? "";
+  const url = URL.canParse(value) ? new URL(value) : undefined;
+  return env.ALLOW_DEVELOPMENT_BUILD === "1" && url?.protocol === "http:" && LOCALHOST.has(url.hostname);
+}
+
+/**
+ * Throws in production when auth can't run safely, and for a development build unless it is being debugged locally
+ * (developmentBuildAllowed). NODE_ENV is inlined at build time: built code always reads "production", \`next dev\`
+ * reads "development", whatever the environment says when the server starts.
+ */
+export function assertAuthEnv(env: NodeJS.ProcessEnv = process.env): void {
+  if (isDevelopmentBuild()) {
+    if (developmentBuildAllowed(env)) return;
+    throw new Error(
+      "This is a development build (next build --debug-prerender, or experimental.allowDevelopmentBuild) and it is not running under next dev: rate limiting, origin checks and the production auth checks are off. Deploy a plain \`next build\`. To debug this build on your machine, start it with ALLOW_DEVELOPMENT_BUILD=1 on the command line (never in .env) and BETTER_AUTH_URL on http://localhost.",
+    );
+  }
   if (process.env.NODE_ENV !== "production") return;
-  const problems = authEnvProblems();
+  const problems = authEnvProblems(env);
   if (problems.length > 0) throw new Error(\`Auth can't run in production:\\n- \${problems.join("\\n- ")}\`);
 }
 

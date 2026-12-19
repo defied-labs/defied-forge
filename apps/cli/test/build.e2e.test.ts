@@ -420,6 +420,38 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
     6 * MINUTES,
   );
 
+  it(
+    "`next dev` under an AI coding agent writes no AGENTS.md (agentRules: false)",
+    async () => {
+      // Next 16 writes AGENTS.md into the app when @vercel/detect-agent sees an agent (AI_AGENT, CLAUDECODE...).
+      const port = await freePort();
+      const dev = spawn(process.execPath, [nextBin(), "dev", "--port", String(port)], {
+        cwd: join(app, webDir),
+        env: env({ AI_AGENT: "forge-test" }),
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let log = "";
+      const append = (chunk: Buffer) => {
+        log += chunk.toString();
+      };
+      dev.stdout?.on("data", append);
+      dev.stderr?.on("data", append);
+      try {
+        // The rules are written at startup, before the first request is served.
+        await waitForPage(`http://127.0.0.1:${port}/`, 3 * MINUTES).catch((error: Error) => {
+          throw new Error(`${error.message}\nnext dev output:\n${log}`);
+        });
+        for (const dir of new Set([app, join(app, webDir)])) {
+          expect(existsSync(join(dir, "AGENTS.md")), `${dir}\nnext dev output:\n${log}`).toBe(false);
+        }
+        expect(log).not.toContain("for AI agents");
+      } finally {
+        await stopProcessTree(dev);
+      }
+    },
+    6 * MINUTES,
+  );
+
   it.runIf(hasAuth)(
     "production: OAuth callbacks use BETTER_AUTH_URL, whatever port the server runs on",
     async () => {
@@ -627,6 +659,70 @@ ${exec("docker", ["compose", "logs", "--no-color", "--tail", "60"]).output}`);
           "find /app -name '.env' -o -name 'local.db*' -o -name '.env.local' | grep -v node_modules || true",
         ]);
         expect(found.output.trim(), `${service} image`).toBe("");
+      }
+    },
+    15 * MINUTES,
+  );
+});
+
+// Last on purpose: it replaces the production build in .next, which every test above serves.
+describe.skipIf(!hasAuth || (SKIP_DOCKER && needsDockerForDb))(`${JSON.stringify(config)}: development build`, () => {
+  it(
+    "a development build (next build --debug-prerender) refuses `next start`, unless debugged on localhost",
+    async () => {
+      // The opt-in is a command-line value: the CLI never writes it into .env, which compose and standalone carry.
+      expect(readFileSync(join(app, ".env"), "utf8")).not.toContain("ALLOW_DEVELOPMENT_BUILD");
+      if (config.layout === "turborepo") {
+        // Built by the running app block above: without it the failure below would be an unrelated @repo/db error.
+        expect(existsSync(join(app, "packages/db/dist")), "packages/db was not built by the running app block").toBe(
+          true,
+        );
+      }
+      // --debug-prerender inlines NODE_ENV=development: served by `next start`, every production check above is off.
+      const build = spawnSync(process.execPath, [nextBin(), "build", "--debug-prerender"], {
+        cwd: join(app, webDir),
+        encoding: "utf8",
+        env: env(),
+        timeout: 10 * MINUTES,
+      });
+      expect(build.status, `${build.stdout}\n${build.stderr}`).toBe(0);
+
+      // No opt-in; a typo ("true" is not a decision); the opt-in on a server (its BETTER_AUTH_URL isn't localhost),
+      // as when a .env with ALLOW_DEVELOPMENT_BUILD=1 travels with compose or .next/standalone.
+      for (const overrides of [
+        {},
+        { ALLOW_DEVELOPMENT_BUILD: "true" },
+        { ALLOW_DEVELOPMENT_BUILD: "1", BETTER_AUTH_URL: "https://app.example.com" },
+        { ALLOW_DEVELOPMENT_BUILD: "1", BETTER_AUTH_URL: "http://app.example.com" },
+      ] as Record<string, string>[]) {
+        const port = await freePort();
+        const server = startNext(port, { BETTER_AUTH_URL: `http://127.0.0.1:${port}`, ...overrides });
+        try {
+          const code = await exitCode(server.process, 60_000);
+          expect(
+            typeof code === "number" && code !== 0,
+            `${JSON.stringify(overrides)}: ${code}\nnext start output:\n${server.log()}`,
+          ).toBe(true);
+          expect(server.log()).toContain("This is a development build");
+          expect(await portIsFree(port)).toBe(true);
+        } finally {
+          await stopProcessTree(server.process);
+        }
+      }
+
+      // Debugging a prerender error locally still works: the sign-in page needs no database.
+      const allowed = await freePort();
+      const debug = startNext(allowed, {
+        BETTER_AUTH_URL: `http://127.0.0.1:${allowed}`,
+        ALLOW_DEVELOPMENT_BUILD: "1",
+      });
+      try {
+        await waitForPage(`http://127.0.0.1:${allowed}/sign-in`, 60_000).catch((error: Error) => {
+          throw new Error(`${error.message}\nnext start output:\n${debug.log()}`);
+        });
+        expect(debug.log()).toContain("development build");
+      } finally {
+        await stopProcessTree(debug.process);
       }
     },
     15 * MINUTES,

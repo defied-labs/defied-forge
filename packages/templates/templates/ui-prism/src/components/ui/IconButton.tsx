@@ -1,3 +1,5 @@
+"use client";
+
 import { forwardRef, type ButtonHTMLAttributes, type MouseEvent } from "react";
 import { slotClass, variantData, type StyleSlots } from "@defied/prism-core";
 import { tailwindSlots } from "@defied/prism-core/tailwind";
@@ -14,21 +16,21 @@ export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>
 // Filled in by `prism add` from the component's recipe.
 const slots: StyleSlots = tailwindSlots({
   "root": {
-    "base": "relative inline-flex items-center justify-center shrink-0 box-border p-0 [border-width:1px] border-solid [line-height:1] select-none cursor-pointer [transition:background-color_var(--prism-duration-fast)_var(--prism-easing-standard),_border-color_var(--prism-duration-fast)_var(--prism-easing-standard),_color_var(--prism-duration-fast)_var(--prism-easing-standard),_box-shadow_var(--prism-duration-fast)_var(--prism-easing-standard)] focus-visible:[outline:var(--prism-focus-ring-width)_solid_var(--prism-color-ring)] focus-visible:[outline-offset:var(--prism-focus-ring-offset)] disabled:opacity-(--prism-opacity-disabled) disabled:cursor-not-allowed data-[state=loading]:[cursor:wait] [&_[data-part=icon]]:inline-flex [&_[data-part=icon]]:items-center [&_[data-part=icon]]:justify-center [&_[data-part=icon]]:[width:1.25em] [&_[data-part=icon]]:[height:1.25em] [&_[data-part=spinner]]:inline-block [&_[data-part=spinner]]:[width:1em] [&_[data-part=spinner]]:[height:1em] [&_[data-part=spinner]]:rounded-prism-full [&_[data-part=spinner]]:[border-width:2px] [&_[data-part=spinner]]:border-solid [&_[data-part=spinner]]:[border-color:currentColor_transparent_currentColor_currentColor] [&_[data-part=spinner]]:[animation:prism-spin_0.7s_linear_infinite]",
+    "base": "relative inline-flex items-center justify-center shrink-0 box-border p-0 border border-solid [line-height:1] font-prism-regular [transition:background-color_var(--prism-duration-fast)_var(--prism-easing-standard),_border-color_var(--prism-duration-fast)_var(--prism-easing-standard),_color_var(--prism-duration-fast)_var(--prism-easing-standard)] focus-visible:[outline:var(--prism-focus-ring-width)_solid_var(--prism-color-ring)] focus-visible:[outline-offset:var(--prism-focus-ring-offset)] disabled:opacity-(--prism-opacity-disabled) disabled:cursor-not-allowed data-[state=loading]:[cursor:wait] [&_[data-part=icon]]:inline-flex [&_[data-part=icon]]:items-center [&_[data-part=icon]]:justify-center [&_[data-part=icon]]:w-[1.25em] [&_[data-part=icon]]:h-[1.25em] [&_[data-part=spinner]]:inline-block [&_[data-part=spinner]]:w-[1em] [&_[data-part=spinner]]:h-[1em] [&_[data-part=spinner]]:rounded-prism-full [&_[data-part=spinner]]:border-2 [&_[data-part=spinner]]:border-solid [&_[data-part=spinner]]:[border-top-color:currentColor] [&_[data-part=spinner]]:[border-right-color:transparent] [&_[data-part=spinner]]:[border-bottom-color:currentColor] [&_[data-part=spinner]]:[border-left-color:currentColor] [&_[data-part=spinner]]:[animation:prism-spin_700ms_linear_infinite] select-none cursor-pointer",
     "variants": {
       "variant": {
-        "primary": "bg-prism-primary text-prism-primary-fg border-transparent enabled:not-aria-disabled:hover:bg-prism-primary-hover enabled:not-aria-disabled:active:bg-prism-primary-active",
-        "secondary": "bg-prism-secondary text-prism-secondary-fg border-transparent enabled:not-aria-disabled:hover:bg-prism-secondary-hover enabled:not-aria-disabled:active:bg-prism-secondary-active",
-        "destructive": "bg-prism-destructive text-prism-destructive-fg border-transparent enabled:not-aria-disabled:hover:bg-prism-destructive-hover enabled:not-aria-disabled:active:bg-prism-destructive-active",
-        "outline": "bg-transparent text-prism-fg border-prism-border-strong enabled:not-aria-disabled:hover:bg-prism-ghost-hover enabled:not-aria-disabled:active:bg-prism-ghost-active",
-        "ghost": "bg-transparent text-inherit border-transparent enabled:not-aria-disabled:hover:bg-prism-ghost-hover enabled:not-aria-disabled:active:bg-prism-ghost-active"
+        "primary": "data-[variant=primary]:bg-prism-primary data-[variant=primary]:text-prism-primary-fg data-[variant=primary]:border-transparent data-[variant=primary]:enabled:not-aria-disabled:hover:bg-prism-primary-hover data-[variant=primary]:enabled:not-aria-disabled:active:bg-prism-primary-active",
+        "secondary": "data-[variant=secondary]:bg-prism-secondary data-[variant=secondary]:text-prism-secondary-fg data-[variant=secondary]:border-transparent data-[variant=secondary]:enabled:not-aria-disabled:hover:bg-prism-secondary-hover data-[variant=secondary]:enabled:not-aria-disabled:active:bg-prism-secondary-active",
+        "destructive": "data-[variant=destructive]:bg-prism-destructive data-[variant=destructive]:text-prism-destructive-fg data-[variant=destructive]:border-transparent data-[variant=destructive]:enabled:not-aria-disabled:hover:bg-prism-destructive-hover data-[variant=destructive]:enabled:not-aria-disabled:active:bg-prism-destructive-active",
+        "outline": "data-[variant=outline]:bg-transparent data-[variant=outline]:text-prism-fg data-[variant=outline]:border-prism-border-strong data-[variant=outline]:enabled:not-aria-disabled:hover:bg-prism-ghost-hover data-[variant=outline]:enabled:not-aria-disabled:active:bg-prism-ghost-active",
+        "ghost": "data-[variant=ghost]:bg-transparent data-[variant=ghost]:border-transparent data-[variant=ghost]:enabled:not-aria-disabled:hover:bg-prism-ghost-hover data-[variant=ghost]:enabled:not-aria-disabled:active:bg-prism-ghost-active data-[variant=ghost]:text-inherit"
       },
       "size": {
-        "xs": "w-(--prism-control-xs) h-(--prism-control-xs) text-prism-sm rounded-prism-sm",
-        "sm": "w-(--prism-control-sm) h-(--prism-control-sm) text-prism-sm rounded-prism-md",
-        "md": "w-(--prism-control-md) h-(--prism-control-md) text-prism-md rounded-prism-md",
-        "lg": "w-(--prism-control-lg) h-(--prism-control-lg) text-prism-lg rounded-prism-lg",
-        "xl": "w-(--prism-control-xl) h-(--prism-control-xl) text-prism-xl rounded-prism-lg"
+        "xs": "data-[size=xs]:w-(--prism-control-xs) data-[size=xs]:h-(--prism-control-xs) data-[size=xs]:text-prism-sm data-[size=xs]:rounded-prism-sm",
+        "sm": "data-[size=sm]:w-(--prism-control-sm) data-[size=sm]:h-(--prism-control-sm) data-[size=sm]:text-prism-sm data-[size=sm]:rounded-prism-md",
+        "md": "data-[size=md]:w-(--prism-control-md) data-[size=md]:h-(--prism-control-md) data-[size=md]:text-prism-md data-[size=md]:rounded-prism-md",
+        "lg": "data-[size=lg]:w-(--prism-control-lg) data-[size=lg]:h-(--prism-control-lg) data-[size=lg]:text-prism-lg data-[size=lg]:rounded-prism-lg",
+        "xl": "data-[size=xl]:w-(--prism-control-xl) data-[size=xl]:h-(--prism-control-xl) data-[size=xl]:text-prism-xl data-[size=xl]:rounded-prism-lg"
       }
     }
   }

@@ -19,6 +19,8 @@ const nextConfig: NextConfig = {
     "@defied-forge/templates",
   ],
   typedRoutes: true,
+  // `next dev` would write an AGENTS.md here whenever it detects an AI coding agent.
+  agentRules: false,
   reactCompiler: true,
   turbopack: {
     root: turbopackRoot,

@@ -1,3 +1,5 @@
+"use client";
+
 import {
   createContext,
   forwardRef,
@@ -19,8 +21,8 @@ const slots: StyleSlots = tailwindSlots({
     "base": "flex gap-prism-1-5 font-prism-sans [min-width:0]",
     "variants": {
       "orientation": {
-        "vertical": "flex-col",
-        "horizontal": "flex-row flex-wrap items-center gap-x-prism-3"
+        "vertical": "data-[orientation=vertical]:flex-col",
+        "horizontal": "data-[orientation=horizontal]:flex-row data-[orientation=horizontal]:flex-wrap data-[orientation=horizontal]:items-center data-[orientation=horizontal]:gap-x-prism-3"
       }
     }
   },
@@ -37,7 +39,7 @@ const slots: StyleSlots = tailwindSlots({
     "variants": {}
   },
   "group": {
-    "base": "flex flex-col gap-prism-4 [min-width:0] m-0 p-0 [border-width:0] font-prism-sans",
+    "base": "flex flex-col gap-prism-4 [min-width:0] m-0 p-0 border-0 font-prism-sans",
     "variants": {}
   },
   "legend": {

@@ -121,14 +121,14 @@ importers:
         specifier: workspace:*
         version: link:../../packages/templates
       '@defied/prism-core':
-        specifier: ^0.2.1
-        version: 0.2.1
+        specifier: ^0.5.1
+        version: 0.5.1
       '@defied/prism-react':
-        specifier: ^0.2.0
-        version: 0.2.0(react@19.3.1)
+        specifier: ^0.4.1
+        version: 0.4.1(react@19.3.1)
       '@defied/prism-tokens':
-        specifier: 0.2.0
-        version: 0.2.0
+        specifier: 0.4.1
+        version: 0.4.1
       babel-plugin-react-compiler:
         specifier: ^1.0.0
         version: 1.0.0
@@ -209,8 +209,8 @@ importers:
   packages/brand:
     dependencies:
       '@defied/prism-tokens':
-        specifier: 0.2.0
-        version: 0.2.0
+        specifier: 0.4.1
+        version: 0.4.1
     devDependencies:
       '@defied-forge/config':
         specifier: workspace:*
@@ -231,8 +231,8 @@ importers:
         specifier: workspace:*
         version: link:../brand
       '@defied/prism-tokens':
-        specifier: 0.2.0
-        version: 0.2.0
+        specifier: 0.4.1
+        version: 0.4.1
       '@inkjs/ui':
         specifier: ^2.0.0
         version: 2.0.0(ink@8.0.0(@types/react@19.3.3)(react@19.3.1))(react@19.3.1)
@@ -610,16 +610,19 @@ packages:
     resolution: {integrity: sha512-gdkFe/Z4KU1q8Y5S3GYScXGcOnO56dgWwIs5+97Ij1VIKISItOIUlCXUq4VLbdnRclF+SSQ49sLsn3KeV111AA==}
     engines: {node: '>=20.19.0'}
 
-  '@defied/prism-core@0.2.1':
-    resolution: {integrity: sha512-4Ftq1YsYMMFk/aCip5CY+oQRaR/LOAA9KVwGHHvAKziv1QAWxo5cUIhLnWfbagZDxaFXMulb98BAvaBpHGhcbg==}
+  '@defied/prism-core@0.5.1':
+    resolution: {integrity: sha512-PmtR9yDTdyoftjIyxIfZwwsEgDtgVzOOTV/4mLE8WEgkYheN9egAUu7pgBsFpP00/jAXshTrHR0nQhZsXgCzNA==}
 
-  '@defied/prism-react@0.2.0':
-    resolution: {integrity: sha512-BDaZ2x3ffytz5vMZ/LoVMwmvwf8h+fTHk1qrXuirygoE/rAMVo3CDlJAKoQsX6Bj8vA9+ZfiX00E9JbygJmECw==}
+  '@defied/prism-react@0.4.1':
+    resolution: {integrity: sha512-whfY98T9xjMT4vb7LWYA9O0A93Cip8nr/mq2E5oNxiQgI5lMRQDaRbJFyEuZLZ2Gju1IU5iRNEw+ad2BY5lIPg==}
     peerDependencies:
       react: '>=18'
 
   '@defied/prism-tokens@0.2.0':
     resolution: {integrity: sha512-iWHxGs/2IUB4tZcTsxe65jC9DXycD4hcVQA8e55D4IVE82U1jPArOv/AaGSSruoRWq58AhfyWcL9PNVxGNOAeQ==}
+
+  '@defied/prism-tokens@0.4.1':
+    resolution: {integrity: sha512-nMKmCWj5hCfyjpou1AQXK/OdcoIgjSnQ6SpJh1D/w3D/4UieoeaP7uXqFeePagvAQhd5k2kMBJxEUHKB6N4++g==}
 
   '@emnapi/runtime@1.11.3':
     resolution: {integrity: sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA==}
@@ -3939,17 +3942,19 @@ snapshots:
 
   '@csstools/css-tokenizer@4.0.3': {}
 
-  '@defied/prism-core@0.2.1':
+  '@defied/prism-core@0.5.1':
     dependencies:
-      '@defied/prism-tokens': 0.2.0
+      '@defied/prism-tokens': 0.4.1
       tailwind-merge: 3.7.1
 
-  '@defied/prism-react@0.2.0(react@19.3.1)':
+  '@defied/prism-react@0.4.1(react@19.3.1)':
     dependencies:
-      '@defied/prism-core': 0.2.1
+      '@defied/prism-core': 0.5.1
       react: 19.3.1
 
   '@defied/prism-tokens@0.2.0': {}
+
+  '@defied/prism-tokens@0.4.1': {}
 
   '@emnapi/runtime@1.11.3':
     dependencies:

@@ -1,3 +1,5 @@
+"use client";
+
 import {
   createContext,
   forwardRef,
@@ -20,9 +22,9 @@ const slots: StyleSlots = tailwindSlots({
     "base": "w-full [border-collapse:collapse] [caption-side:bottom] font-prism-sans text-prism-sm leading-prism-normal text-prism-fg",
     "variants": {
       "density": {
-        "compact": "[--table-pad-block:var(--prism-space-1)] [--table-pad-inline:var(--prism-space-2)]",
-        "normal": "[--table-pad-block:var(--prism-space-2)] [--table-pad-inline:var(--prism-space-3)]",
-        "relaxed": "[--table-pad-block:var(--prism-space-3)] [--table-pad-inline:var(--prism-space-4)]"
+        "compact": "data-[density=compact]:[--table-pad-block:var(--prism-space-1)] data-[density=compact]:[--table-pad-inline:var(--prism-space-2)]",
+        "normal": "data-[density=normal]:[--table-pad-block:var(--prism-space-2)] data-[density=normal]:[--table-pad-inline:var(--prism-space-3)]",
+        "relaxed": "data-[density=relaxed]:[--table-pad-block:var(--prism-space-3)] data-[density=relaxed]:[--table-pad-inline:var(--prism-space-4)]"
       }
     }
   },
@@ -42,7 +44,7 @@ const slots: StyleSlots = tailwindSlots({
     "base": "",
     "variants": {
       "striped": {
-        "true": "[--table-stripe:var(--prism-color-bg-subtle)]"
+        "true": "data-[striped=true]:[--table-stripe:var(--prism-color-bg-subtle)]"
       }
     }
   },
@@ -55,11 +57,11 @@ const slots: StyleSlots = tailwindSlots({
     "variants": {}
   },
   "head": {
-    "base": "[padding-block:var(--table-pad-block)] [padding-inline:var(--table-pad-inline)] text-start align-middle [border-bottom-width:1px] [border-bottom-style:solid] border-b-prism-border font-prism-semibold text-prism-muted-fg whitespace-nowrap",
+    "base": "py-(--table-pad-block) px-(--table-pad-inline) text-start align-middle [border-bottom-width:1px] [border-bottom-style:solid] border-b-prism-border font-prism-semibold text-prism-muted-fg whitespace-nowrap",
     "variants": {}
   },
   "cell": {
-    "base": "[padding-block:var(--table-pad-block)] [padding-inline:var(--table-pad-inline)] text-start align-middle [border-bottom-width:1px] [border-bottom-style:solid] border-b-prism-border",
+    "base": "py-(--table-pad-block) px-(--table-pad-inline) text-start align-middle [border-bottom-width:1px] [border-bottom-style:solid] border-b-prism-border",
     "variants": {}
   }
 });

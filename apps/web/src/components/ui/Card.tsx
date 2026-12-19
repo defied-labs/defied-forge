@@ -1,3 +1,5 @@
+"use client";
+
 import {
   createContext,
   forwardRef,
@@ -12,15 +14,15 @@ import { tailwindSlots } from "@defied/prism-core/tailwind";
 // Filled in by `prism add` from the component's recipe.
 const slots: StyleSlots = tailwindSlots({
   "root": {
-    "base": "flex flex-col box-border [border-width:1px] border-solid rounded-prism-lg bg-prism-bg text-prism-fg font-prism-sans overflow-hidden",
+    "base": "flex flex-col box-border border border-solid rounded-prism-lg bg-prism-bg text-prism-fg font-prism-sans overflow-hidden",
     "variants": {
       "variant": {
-        "flat": "border-transparent [box-shadow:none]",
-        "raised": "border-prism-border shadow-prism-md",
-        "outlined": "border-prism-border [box-shadow:none]"
+        "flat": "data-[variant=flat]:border-transparent data-[variant=flat]:shadow-none",
+        "raised": "data-[variant=raised]:border-prism-border data-[variant=raised]:shadow-prism-md",
+        "outlined": "data-[variant=outlined]:border-prism-border data-[variant=outlined]:shadow-none"
       },
       "interactive": {
-        "true": "cursor-pointer [transition-property:border-color,_box-shadow] duration-(--prism-duration-fast) ease-prism-standard not-aria-disabled:hover:[outline:1px_solid_var(--prism-color-border-strong)] focus-within:[outline:var(--prism-focus-ring-width)_solid_var(--prism-color-ring)] focus-within:[outline-offset:var(--prism-focus-ring-offset)]"
+        "true": "data-[interactive=true]:cursor-pointer data-[interactive=true]:[transition-property:border-color,_box-shadow] data-[interactive=true]:duration-(--prism-duration-fast) data-[interactive=true]:ease-prism-standard data-[interactive=true]:not-aria-disabled:hover:[outline:1px_solid_var(--prism-color-border-strong)] data-[interactive=true]:focus-within:[outline:var(--prism-focus-ring-width)_solid_var(--prism-color-ring)] data-[interactive=true]:focus-within:[outline-offset:var(--prism-focus-ring-offset)]"
       }
     }
   },
@@ -91,6 +93,8 @@ export const Card = forwardRef<HTMLDivElement, CardProps>(
     };
     return (
       <CardContext.Provider value={variants}>
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: block-link pattern; the click only forwards to the card's own link, which keyboard users reach directly */}
+        {/* biome-ignore lint/a11y/useKeyWithClickEvents: keyboard activation belongs to the focusable card link, not the container */}
         <div
           {...props}
           ref={ref}

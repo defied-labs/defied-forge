@@ -1,3 +1,5 @@
+"use client";
+
 import { forwardRef, type LabelHTMLAttributes } from "react";
 import { useField } from "@defied/prism-react";
 import { slotClass, variantData, type StyleSlots } from "@defied/prism-core";
@@ -17,11 +19,11 @@ const slots: StyleSlots = tailwindSlots({
     "base": "inline-flex items-baseline gap-prism-1 font-prism-sans font-prism-medium leading-prism-tight text-prism-fg [&_[data-part=required-indicator]]:text-prism-danger-fg",
     "variants": {
       "size": {
-        "sm": "text-prism-xs",
-        "md": "text-prism-sm"
+        "sm": "data-[size=sm]:text-prism-xs",
+        "md": "data-[size=md]:text-prism-sm"
       },
       "dimmed": {
-        "true": "opacity-(--prism-opacity-disabled) cursor-not-allowed"
+        "true": "data-[dimmed=true]:opacity-(--prism-opacity-disabled) data-[dimmed=true]:cursor-not-allowed"
       }
     }
   }

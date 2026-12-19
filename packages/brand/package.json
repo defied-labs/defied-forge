@@ -12,7 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@defied/prism-tokens": "0.2.0"
+    "@defied/prism-tokens": "0.4.1"
   },
   "devDependencies": {
     "@defied-forge/config": "workspace:*",
