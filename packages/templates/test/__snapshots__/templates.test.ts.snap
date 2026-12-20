@@ -53,7 +53,8 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d app"]
+      # TCP, not the socket: on first start the image runs a socket-only init server, then restarts it.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d app"]
       interval: 2s
       timeout: 5s
       retries: 15
@@ -109,7 +110,8 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d app"]
+      # TCP, not the socket: on first start the image runs a socket-only init server, then restarts it.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d app"]
       interval: 2s
       timeout: 5s
       retries: 15
@@ -192,7 +194,7 @@ BETTER_AUTH_SECRET=
 # Public URL of the app (Better Auth's base URL). Required in production, with https (http only for localhost).
 BETTER_AUTH_URL=http://localhost:3000
 
-# Header where your proxy/CDN puts the client IP, one address (e.g. cf-connecting-ip, x-real-ip), for rate limiting. In production this or TRUSTED_PROXIES is required (README, Deploying). The local .env says x-forwarded-for: fine on this machine, spoofable on a server with no proxy in front.
+# Header where your proxy/CDN puts the client IP, one address (e.g. cf-connecting-ip, x-real-ip), for rate limiting. In production this or TRUSTED_PROXIES is required (README, Deploying). The local .env says x-forwarded-for: accepted only while BETTER_AUTH_URL is on localhost; on a server it needs TRUSTED_PROXIES.
 AUTH_IP_HEADER=
 
 # Comma-separated IPs/CIDR ranges (at least /8 IPv4, /32 IPv6) of every proxy that appends to x-forwarded-for, CDN included. In production this or AUTH_IP_HEADER is required (README, Deploying).
@@ -373,16 +375,17 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
   from. Pick what matches what is in front of the app:
   - A proxy or CDN that puts the client IP, one address, in a header, and is the only way to reach the app:
     \`AUTH_IP_HEADER\` with that header, e.g. \`cf-connecting-ip\` on Cloudflare (allow only Cloudflare's addresses to
-    reach the app, or anyone can send that header), \`x-real-ip\` set by your nginx. \`x-forwarded-for\` only if your
-    proxy replaces it with one address.
+    reach the app, or anyone can send that header), \`x-real-ip\` set by your nginx. Not \`x-forwarded-for\` alone:
+    the app refuses it on a server (below).
   - Proxies that append to \`x-forwarded-for\`: \`TRUSTED_PROXIES\` with the addresses or CIDR ranges of every hop
     between the internet and the app, CDN ranges included. Ranges must be at least /8 (IPv4) or /32 (IPv6), and
     should be only your own proxies': an address anyone can rent (a public cloud range) could pick its own client IP.
   - If Better Auth can't find one client IP (a hop missing from \`TRUSTED_PROXIES\`, or \`x-forwarded-for\` with several
     addresses and no \`TRUSTED_PROXIES\`), it logs a warning once and every visitor shares one limit: 3 sign-ins per 10
     seconds for everyone. Check the logs after deploying.
-  - The local \`.env\` says \`x-forwarded-for\`: fine on this machine. On a server with nothing in front, any client can
-    send a new fake one on every request and is never limited.
+  - The local \`.env\` says \`x-forwarded-for\`: fine on this machine, and accepted only while \`BETTER_AUTH_URL\` is on
+    localhost (a production run here). On a server the app refuses it without \`TRUSTED_PROXIES\`: proxies append
+    to it and clients can send their own, so anyone could pick a new IP on every request and never be limited.
 - Never deploy a development build (\`next build --debug-prerender\`, or \`experimental.allowDevelopmentBuild\` in
   \`next.config\`): it turns off every production check above. \`next start\` refuses to serve one. To debug
   one on your machine, start it with \`ALLOW_DEVELOPMENT_BUILD=1\` on the command line (never in \`.env\`, which
@@ -466,7 +469,8 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d app"]
+      # TCP, not the socket: on first start the image runs a socket-only init server, then restarts it.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d app"]
       interval: 2s
       timeout: 5s
       retries: 15
@@ -1250,7 +1254,8 @@ export function AuthForm({ mode, providers }: AuthFormProps) {
             <p className="text-center text-prism-sm text-prism-muted-fg">or with your email</p>
           </CardContent>
         ) : null}
-        <form onSubmit={onSubmit}>
+        {/* method="post": submitted before hydration, the browser would otherwise put the password in the URL. */}
+        <form method="post" onSubmit={onSubmit}>
           <CardContent className="flex flex-col gap-prism-4">
             {mode === "sign-up" ? (
               <Field>
@@ -1705,12 +1710,17 @@ function headerProblems(headers: string[]): string[] {
 const BETTER_AUTH_DEFAULT_SECRET = "better-auth-secret-12345678901234567890";
 const LOCALHOST = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
+/** Whether BETTER_AUTH_URL is http://localhost (or 127.0.0.1, [::1]): a production run on this machine. */
+function isLocalURL(value: string | undefined): boolean {
+  const url = value && URL.canParse(value) ? new URL(value) : undefined;
+  return url?.protocol === "http:" && LOCALHOST.has(url.hostname);
+}
+
 /** BETTER_AUTH_URL problems: unset, not a URL, or plain HTTP (the session cookie loses Secure) outside localhost. */
 function urlProblems(value: string | undefined): string[] {
   if (!value) return ["BETTER_AUTH_URL is not set: use the app's public URL (https://...)."];
   const url = URL.canParse(value) ? new URL(value) : undefined;
-  const local = url?.protocol === "http:" && LOCALHOST.has(url.hostname);
-  if (url?.protocol === "https:" || local) return [];
+  if (url?.protocol === "https:" || isLocalURL(value)) return [];
   return [\`BETTER_AUTH_URL must be an https:// URL (http:// only for localhost): \${value} is not one.\`];
 }
 
@@ -1746,6 +1756,14 @@ export function authEnvProblems(env: NodeJS.ProcessEnv = process.env): string[] 
       \`TRUSTED_PROXIES accepts IPs and CIDR ranges of at least /\${MIN_PREFIX.ipv4} (IPv4) or /\${MIN_PREFIX.ipv6} (IPv6): \${badProxies.join(", ")} is not one.\`,
     );
   }
+  // Without TRUSTED_PROXIES Better Auth takes x-forwarded-for as sent, and proxies append to it (nginx's default):
+  // any client picks a new IP per request. Fine only for a production run on this machine (the CLI's .env, compose).
+  const forwardedFor = headers.some((header) => header.toLowerCase() === "x-forwarded-for");
+  if (forwardedFor && proxies.length === 0 && !isLocalURL(env.BETTER_AUTH_URL)) {
+    problems.push(
+      "AUTH_IP_HEADER=x-forwarded-for needs TRUSTED_PROXIES on a server: without it any client can send a new x-forwarded-for on every request and is never rate limited. Set TRUSTED_PROXIES to your proxies' addresses, or AUTH_IP_HEADER to a header your proxy sets to one address (x-real-ip, cf-connecting-ip) (README, Deploying).",
+    );
+  }
   if (headers.length === 0 && proxies.length === 0) {
     problems.push(
       "AUTH_IP_HEADER or TRUSTED_PROXIES must say where the client IP comes from, or sign-in rate limiting can be bypassed (README, Deploying).",
@@ -1756,11 +1774,16 @@ export function authEnvProblems(env: NodeJS.ProcessEnv = process.env): string[] 
 
 /**
  * A development build served outside \`next dev\` (\`next build --debug-prerender\`, or experimental.allowDevelopmentBuild):
- * its code reads NODE_ENV "development", so rate limiting, origin checks and the checks below are off. Both values are
- * inlined at build time: Next defines __NEXT_DEV_SERVER as "1" only for \`next dev\`, "" in every build.
+ * its code reads NODE_ENV "development", so rate limiting, origin checks and the checks below are off. All three values
+ * are inlined at build time: Next defines __NEXT_DEV_SERVER as "1" only for \`next dev\`, "" in every build, and
+ * NEXT_RUNTIME ("nodejs" or "edge") in every server bundle. Without NEXT_RUNTIME this is code running outside Next (a
+ * tsx script, your own tests with NODE_ENV=development), not a build. The build test catches a dropped __NEXT_DEV_SERVER,
+ * not a dropped NEXT_RUNTIME: it serves with \`next start\`, which also sets NEXT_RUNTIME at runtime (standalone doesn't).
+ * A page that calls getAuth() while being prerendered would make \`next build --debug-prerender\` fail with this check's
+ * message instead of the real prerender error. Every auth page is dynamic today, so it can't happen.
  */
 export function isDevelopmentBuild(): boolean {
-  return process.env.NODE_ENV === "development" && !process.env.__NEXT_DEV_SERVER;
+  return process.env.NODE_ENV === "development" && !process.env.__NEXT_DEV_SERVER && !!process.env.NEXT_RUNTIME;
 }
 
 /**
@@ -1769,9 +1792,7 @@ export function isDevelopmentBuild(): boolean {
  * open a development build on a server, where BETTER_AUTH_URL is the public https URL.
  */
 function developmentBuildAllowed(env: NodeJS.ProcessEnv): boolean {
-  const value = env.BETTER_AUTH_URL ?? "";
-  const url = URL.canParse(value) ? new URL(value) : undefined;
-  return env.ALLOW_DEVELOPMENT_BUILD === "1" && url?.protocol === "http:" && LOCALHOST.has(url.hostname);
+  return env.ALLOW_DEVELOPMENT_BUILD === "1" && isLocalURL(env.BETTER_AUTH_URL);
 }
 
 /**
@@ -1985,7 +2006,7 @@ BETTER_AUTH_SECRET=
 # Public URL of the app (Better Auth's base URL). Required in production, with https (http only for localhost).
 BETTER_AUTH_URL=http://localhost:3000
 
-# Header where your proxy/CDN puts the client IP, one address (e.g. cf-connecting-ip, x-real-ip), for rate limiting. In production this or TRUSTED_PROXIES is required (README, Deploying). The local .env says x-forwarded-for: fine on this machine, spoofable on a server with no proxy in front.
+# Header where your proxy/CDN puts the client IP, one address (e.g. cf-connecting-ip, x-real-ip), for rate limiting. In production this or TRUSTED_PROXIES is required (README, Deploying). The local .env says x-forwarded-for: accepted only while BETTER_AUTH_URL is on localhost; on a server it needs TRUSTED_PROXIES.
 AUTH_IP_HEADER=
 
 # Comma-separated IPs/CIDR ranges (at least /8 IPv4, /32 IPv6) of every proxy that appends to x-forwarded-for, CDN included. In production this or AUTH_IP_HEADER is required (README, Deploying).
@@ -2081,7 +2102,8 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d app"]
+      # TCP, not the socket: on first start the image runs a socket-only init server, then restarts it.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d app"]
       interval: 2s
       timeout: 5s
       retries: 15
@@ -2309,7 +2331,7 @@ BETTER_AUTH_SECRET=
 # Public URL of the app (Better Auth's base URL). Required in production, with https (http only for localhost).
 BETTER_AUTH_URL=http://localhost:3000
 
-# Header where your proxy/CDN puts the client IP, one address (e.g. cf-connecting-ip, x-real-ip), for rate limiting. In production this or TRUSTED_PROXIES is required (README, Deploying). The local .env says x-forwarded-for: fine on this machine, spoofable on a server with no proxy in front.
+# Header where your proxy/CDN puts the client IP, one address (e.g. cf-connecting-ip, x-real-ip), for rate limiting. In production this or TRUSTED_PROXIES is required (README, Deploying). The local .env says x-forwarded-for: accepted only while BETTER_AUTH_URL is on localhost; on a server it needs TRUSTED_PROXIES.
 AUTH_IP_HEADER=
 
 # Comma-separated IPs/CIDR ranges (at least /8 IPv4, /32 IPv6) of every proxy that appends to x-forwarded-for, CDN included. In production this or AUTH_IP_HEADER is required (README, Deploying).
@@ -2490,16 +2512,17 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
   from. Pick what matches what is in front of the app:
   - A proxy or CDN that puts the client IP, one address, in a header, and is the only way to reach the app:
     \`AUTH_IP_HEADER\` with that header, e.g. \`cf-connecting-ip\` on Cloudflare (allow only Cloudflare's addresses to
-    reach the app, or anyone can send that header), \`x-real-ip\` set by your nginx. \`x-forwarded-for\` only if your
-    proxy replaces it with one address.
+    reach the app, or anyone can send that header), \`x-real-ip\` set by your nginx. Not \`x-forwarded-for\` alone:
+    the app refuses it on a server (below).
   - Proxies that append to \`x-forwarded-for\`: \`TRUSTED_PROXIES\` with the addresses or CIDR ranges of every hop
     between the internet and the app, CDN ranges included. Ranges must be at least /8 (IPv4) or /32 (IPv6), and
     should be only your own proxies': an address anyone can rent (a public cloud range) could pick its own client IP.
   - If Better Auth can't find one client IP (a hop missing from \`TRUSTED_PROXIES\`, or \`x-forwarded-for\` with several
     addresses and no \`TRUSTED_PROXIES\`), it logs a warning once and every visitor shares one limit: 3 sign-ins per 10
     seconds for everyone. Check the logs after deploying.
-  - The local \`.env\` says \`x-forwarded-for\`: fine on this machine. On a server with nothing in front, any client can
-    send a new fake one on every request and is never limited.
+  - The local \`.env\` says \`x-forwarded-for\`: fine on this machine, and accepted only while \`BETTER_AUTH_URL\` is on
+    localhost (a production run here). On a server the app refuses it without \`TRUSTED_PROXIES\`: proxies append
+    to it and clients can send their own, so anyone could pick a new IP on every request and never be limited.
 - Never deploy a development build (\`next build --debug-prerender\`, or \`experimental.allowDevelopmentBuild\` in
   \`next.config\`): it turns off every production check above. \`next start\` refuses to serve one. To debug
   one on your machine, start it with \`ALLOW_DEVELOPMENT_BUILD=1\` on the command line (never in \`.env\`, which
@@ -2611,7 +2634,8 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d app"]
+      # TCP, not the socket: on first start the image runs a socket-only init server, then restarts it.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d app"]
       interval: 2s
       timeout: 5s
       retries: 15
@@ -3525,7 +3549,8 @@ export function AuthForm({ mode, providers }: AuthFormProps) {
             <p className="text-center text-muted-foreground text-sm">or with your email</p>
           </CardContent>
         ) : null}
-        <form onSubmit={onSubmit} className="flex flex-col gap-6">
+        {/* method="post": submitted before hydration, the browser would otherwise put the password in the URL. */}
+        <form method="post" onSubmit={onSubmit} className="flex flex-col gap-6">
           <CardContent className="flex flex-col gap-4">
             {mode === "sign-up" ? (
               <div className="flex flex-col gap-2">
@@ -3989,12 +4014,17 @@ function headerProblems(headers: string[]): string[] {
 const BETTER_AUTH_DEFAULT_SECRET = "better-auth-secret-12345678901234567890";
 const LOCALHOST = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
+/** Whether BETTER_AUTH_URL is http://localhost (or 127.0.0.1, [::1]): a production run on this machine. */
+function isLocalURL(value: string | undefined): boolean {
+  const url = value && URL.canParse(value) ? new URL(value) : undefined;
+  return url?.protocol === "http:" && LOCALHOST.has(url.hostname);
+}
+
 /** BETTER_AUTH_URL problems: unset, not a URL, or plain HTTP (the session cookie loses Secure) outside localhost. */
 function urlProblems(value: string | undefined): string[] {
   if (!value) return ["BETTER_AUTH_URL is not set: use the app's public URL (https://...)."];
   const url = URL.canParse(value) ? new URL(value) : undefined;
-  const local = url?.protocol === "http:" && LOCALHOST.has(url.hostname);
-  if (url?.protocol === "https:" || local) return [];
+  if (url?.protocol === "https:" || isLocalURL(value)) return [];
   return [\`BETTER_AUTH_URL must be an https:// URL (http:// only for localhost): \${value} is not one.\`];
 }
 
@@ -4030,6 +4060,14 @@ export function authEnvProblems(env: NodeJS.ProcessEnv = process.env): string[] 
       \`TRUSTED_PROXIES accepts IPs and CIDR ranges of at least /\${MIN_PREFIX.ipv4} (IPv4) or /\${MIN_PREFIX.ipv6} (IPv6): \${badProxies.join(", ")} is not one.\`,
     );
   }
+  // Without TRUSTED_PROXIES Better Auth takes x-forwarded-for as sent, and proxies append to it (nginx's default):
+  // any client picks a new IP per request. Fine only for a production run on this machine (the CLI's .env, compose).
+  const forwardedFor = headers.some((header) => header.toLowerCase() === "x-forwarded-for");
+  if (forwardedFor && proxies.length === 0 && !isLocalURL(env.BETTER_AUTH_URL)) {
+    problems.push(
+      "AUTH_IP_HEADER=x-forwarded-for needs TRUSTED_PROXIES on a server: without it any client can send a new x-forwarded-for on every request and is never rate limited. Set TRUSTED_PROXIES to your proxies' addresses, or AUTH_IP_HEADER to a header your proxy sets to one address (x-real-ip, cf-connecting-ip) (README, Deploying).",
+    );
+  }
   if (headers.length === 0 && proxies.length === 0) {
     problems.push(
       "AUTH_IP_HEADER or TRUSTED_PROXIES must say where the client IP comes from, or sign-in rate limiting can be bypassed (README, Deploying).",
@@ -4040,11 +4078,16 @@ export function authEnvProblems(env: NodeJS.ProcessEnv = process.env): string[] 
 
 /**
  * A development build served outside \`next dev\` (\`next build --debug-prerender\`, or experimental.allowDevelopmentBuild):
- * its code reads NODE_ENV "development", so rate limiting, origin checks and the checks below are off. Both values are
- * inlined at build time: Next defines __NEXT_DEV_SERVER as "1" only for \`next dev\`, "" in every build.
+ * its code reads NODE_ENV "development", so rate limiting, origin checks and the checks below are off. All three values
+ * are inlined at build time: Next defines __NEXT_DEV_SERVER as "1" only for \`next dev\`, "" in every build, and
+ * NEXT_RUNTIME ("nodejs" or "edge") in every server bundle. Without NEXT_RUNTIME this is code running outside Next (a
+ * tsx script, your own tests with NODE_ENV=development), not a build. The build test catches a dropped __NEXT_DEV_SERVER,
+ * not a dropped NEXT_RUNTIME: it serves with \`next start\`, which also sets NEXT_RUNTIME at runtime (standalone doesn't).
+ * A page that calls getAuth() while being prerendered would make \`next build --debug-prerender\` fail with this check's
+ * message instead of the real prerender error. Every auth page is dynamic today, so it can't happen.
  */
 export function isDevelopmentBuild(): boolean {
-  return process.env.NODE_ENV === "development" && !process.env.__NEXT_DEV_SERVER;
+  return process.env.NODE_ENV === "development" && !process.env.__NEXT_DEV_SERVER && !!process.env.NEXT_RUNTIME;
 }
 
 /**
@@ -4053,9 +4096,7 @@ export function isDevelopmentBuild(): boolean {
  * open a development build on a server, where BETTER_AUTH_URL is the public https URL.
  */
 function developmentBuildAllowed(env: NodeJS.ProcessEnv): boolean {
-  const value = env.BETTER_AUTH_URL ?? "";
-  const url = URL.canParse(value) ? new URL(value) : undefined;
-  return env.ALLOW_DEVELOPMENT_BUILD === "1" && url?.protocol === "http:" && LOCALHOST.has(url.hostname);
+  return env.ALLOW_DEVELOPMENT_BUILD === "1" && isLocalURL(env.BETTER_AUTH_URL);
 }
 
 /**

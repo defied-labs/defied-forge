@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { VERSIONS } from "../src/versions";
 // The generated app's own module (copied verbatim into every auth project), tested as it ships.
-import { authEnvProblems } from "../templates/auth-better-auth/src/lib/auth-env";
+import { assertAuthEnv, authEnvProblems, isDevelopmentBuild } from "../templates/auth-better-auth/src/lib/auth-env";
 
 const base = {
   BETTER_AUTH_URL: "https://app.example.com",
@@ -10,9 +10,7 @@ const base = {
 
 describe("authEnvProblems (generated src/lib/auth-env.ts)", () => {
   it.each([
-    { AUTH_IP_HEADER: "x-forwarded-for" },
     { AUTH_IP_HEADER: "cf-connecting-ip" },
-    { AUTH_IP_HEADER: "x-real-ip, x-forwarded-for" },
     { TRUSTED_PROXIES: "10.0.0.5" },
     { TRUSTED_PROXIES: "10.0.0.0/8, 2001:db8::/32" },
     { TRUSTED_PROXIES: "::ffff:10.0.0.5" },
@@ -107,5 +105,64 @@ describe("authEnvProblems (generated src/lib/auth-env.ts)", () => {
 
   it("validates proxies with Better Auth's own parser, pinned to Better Auth's version", () => {
     expect(VERSIONS["@better-auth/core"]).toBe(VERSIONS["better-auth"]);
+  });
+});
+
+// Without TRUSTED_PROXIES, Better Auth takes x-forwarded-for as sent: behind a proxy that appends to it (nginx's
+// default proxy_add_x_forwarded_for) or with the app port reachable, every request can pick a new IP and sign-in is
+// never rate limited. Only a local production run (the CLI's .env, docker compose on 127.0.0.1) keeps it.
+describe("x-forwarded-for in AUTH_IP_HEADER (generated src/lib/auth-env.ts)", () => {
+  it.each([
+    { AUTH_IP_HEADER: "x-forwarded-for" },
+    { AUTH_IP_HEADER: "X-Forwarded-For" },
+    { AUTH_IP_HEADER: " x-forwarded-for , " },
+    // Better Auth falls back to the next header whenever x-real-ip is missing.
+    { AUTH_IP_HEADER: "x-real-ip, x-forwarded-for" },
+  ])("refuses it on a server without TRUSTED_PROXIES: %o", (env) => {
+    expect(authEnvProblems({ ...base, ...env }).join("\n")).toMatch(/x-forwarded-for.*TRUSTED_PROXIES/);
+  });
+
+  it.each([
+    { BETTER_AUTH_URL: "http://localhost:3000" },
+    { BETTER_AUTH_URL: "http://127.0.0.1:4100" },
+    { BETTER_AUTH_URL: "http://[::1]:3000" },
+    { TRUSTED_PROXIES: "10.0.0.5" },
+  ])("accepts it on this machine, or with TRUSTED_PROXIES: %o", (env) => {
+    expect(authEnvProblems({ ...base, AUTH_IP_HEADER: "x-forwarded-for", ...env })).toEqual([]);
+  });
+});
+
+// Next inlines all three at build time; here they are read at call time, so stubbing them reproduces each build.
+describe("isDevelopmentBuild (generated src/lib/auth-env.ts)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  function stub(nodeEnv: string, devServer: string | undefined, runtime: string | undefined): void {
+    vi.stubEnv("NODE_ENV", nodeEnv);
+    vi.stubEnv("__NEXT_DEV_SERVER", devServer);
+    vi.stubEnv("NEXT_RUNTIME", runtime);
+  }
+
+  it.each([
+    ["a development build on Node", "development", "", "nodejs", true],
+    ["a development build on the edge runtime", "development", "", "edge", true],
+    ["next dev", "development", "1", "nodejs", false],
+    ["a production build", "production", "", "nodejs", false],
+    // auth.ts imported by a tsx script or the user's own tests with NODE_ENV=development: not a Next server bundle.
+    ["code outside Next with NODE_ENV=development", "development", undefined, undefined, false],
+  ])("%s: %s", (_name, nodeEnv, devServer, runtime, expected) => {
+    stub(nodeEnv, devServer, runtime);
+    expect(isDevelopmentBuild()).toBe(expected);
+  });
+
+  it("lets code outside Next run with NODE_ENV=development", () => {
+    stub("development", undefined, undefined);
+    expect(() => assertAuthEnv({})).not.toThrow();
+  });
+
+  it("still refuses a development build served outside next dev", () => {
+    stub("development", "", "nodejs");
+    expect(() => assertAuthEnv({})).toThrow(/ALLOW_DEVELOPMENT_BUILD=1/);
   });
 });

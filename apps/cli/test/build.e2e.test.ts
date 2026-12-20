@@ -1,6 +1,6 @@
-import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, type SpawnOptions, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -213,7 +213,7 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
     const port = await freePort();
     base = `http://127.0.0.1:${port}`;
     // node + next's bin directly (no shell), so kill() stops the server on every OS. Secrets come from the root .env.
-    server = spawn(process.execPath, [nextBin(), "start", "--port", String(port)], {
+    server = spawnNext(["start", "--port", String(port)], {
       cwd: join(app, webDir),
       // Fake GitHub credentials (Google left unset): proves the OAuth wiring without a real app or the network.
       env: env({ BETTER_AUTH_URL: base, ...FAKE_GITHUB, ...(apiUrl ? { API_URL: apiUrl } : {}) }),
@@ -294,6 +294,28 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
     expect(wrong.status).toBe(401);
   });
 
+  // Submitted before the page's JS loads (slow network, Enter pressed early), a form without method="post" is a GET:
+  // the password lands in the URL, the browser history and every proxy/CDN access log.
+  it.runIf(hasAuth)("the server-rendered sign-in and sign-up forms never submit the password as a GET", async () => {
+    for (const page of ["sign-in", "sign-up"]) {
+      const html = await (await fetch(`${base}/${page}`)).text();
+      const forms = html.match(/<form\b[^>]*>[\s\S]*?<\/form>/g) ?? [];
+      expect(
+        forms.some((form) => form.includes('type="password"')),
+        page,
+      ).toBe(true);
+      for (const form of forms) expect(form.match(/^<form\b[^>]*>/)?.[0], page).toMatch(/\bmethod="post"/);
+      // What that early submit does: a POST to the page itself, which just renders it again (the body is ignored).
+      const early = await fetch(`${base}/${page}`, {
+        method: "POST",
+        // Exactly what a browser sends for a form (fetch would add ";charset=UTF-8", which Next treats differently).
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ email: "a@example.com", password: "correct horse battery staple" }).toString(),
+      });
+      expect(early.status, page).toBe(200);
+    }
+  });
+
   it.runIf(hasAuth)(
     "OAuth: a configured provider sends you to its authorize URL, an unconfigured one stays off",
     async () => {
@@ -362,7 +384,7 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
       const port = await freePort();
       expect(port).not.toBe(3000);
       const devBase = `http://127.0.0.1:${port}`;
-      const dev = spawn(process.execPath, [nextBin(), "dev", "--port", String(port)], {
+      const dev = spawnNext(["dev", "--port", String(port)], {
         cwd: join(app, webDir),
         env: env(FAKE_GITHUB),
         stdio: ["ignore", "pipe", "pipe"],
@@ -425,7 +447,7 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
     async () => {
       // Next 16 writes AGENTS.md into the app when @vercel/detect-agent sees an agent (AI_AGENT, CLAUDECODE...).
       const port = await freePort();
-      const dev = spawn(process.execPath, [nextBin(), "dev", "--port", String(port)], {
+      const dev = spawnNext(["dev", "--port", String(port)], {
         cwd: join(app, webDir),
         env: env({ AI_AGENT: "forge-test" }),
         stdio: ["ignore", "pipe", "pipe"],
@@ -494,6 +516,8 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
         [{ BETTER_AUTH_SECRET: "", NODE_ENV: "staging" }, "BETTER_AUTH_SECRET"],
         [{ BETTER_AUTH_SECRET: "better-auth-secret-12345678901234567890", NODE_ENV: "staging" }, "BETTER_AUTH_SECRET"],
         [{ BETTER_AUTH_URL: "http://app.example.com" }, "BETTER_AUTH_URL must be"],
+        // The .env's x-forwarded-for on a server (public https URL) without TRUSTED_PROXIES: spoofable per request.
+        [{ BETTER_AUTH_URL: "https://app.example.com" }, "AUTH_IP_HEADER=x-forwarded-for needs TRUSTED_PROXIES"],
       ] as const) {
         const port = await freePort();
         const server = startNext(port, { BETTER_AUTH_URL: `http://127.0.0.1:${port}`, ...overrides });
@@ -687,6 +711,19 @@ describe.skipIf(!hasAuth || (SKIP_DOCKER && needsDockerForDb))(`${JSON.stringify
       });
       expect(build.status, `${build.stdout}\n${build.stderr}`).toBe(0);
 
+      // The guard reads __NEXT_DEV_SERVER and NEXT_RUNTIME as values Next inlines at build time. `next start` below
+      // also sets NEXT_RUNTIME at runtime and standalone server.js doesn't, so only the built code shows whether a
+      // Next upgrade stopped inlining them (the guard would then let this build run in Docker).
+      const serverDir = join(app, webDir, ".next", "server");
+      const guardChunks = readdirSync(serverDir, { recursive: true, encoding: "utf8" })
+        .filter((file) => file.endsWith(".js"))
+        .map((file) => readFileSync(join(serverDir, file), "utf8"))
+        .filter((code) => code.includes("This is a development build"));
+      expect(guardChunks.length, "no server chunk contains the development-build guard").toBeGreaterThan(0);
+      for (const code of guardChunks) {
+        expect(code).not.toMatch(/process\.env\.NEXT_RUNTIME|process\.env\.__NEXT_DEV_SERVER/);
+      }
+
       // No opt-in; a typo ("true" is not a decision); the opt-in on a server (its BETTER_AUTH_URL isn't localhost),
       // as when a .env with ALLOW_DEVELOPMENT_BUILD=1 travels with compose or .next/standalone.
       for (const overrides of [
@@ -769,7 +806,10 @@ async function startDatabase(): Promise<void> {
   ]);
   if (started.code !== 0) throw new Error(`docker run postgres failed:\n${started.output}`);
   const deadline = Date.now() + 60_000;
-  while (exec("docker", ["exec", postgresContainer, "pg_isready", "-U", "postgres", "-d", "app"]).code !== 0) {
+  // Over TCP: on first start the image runs a socket-only init server, then restarts it. A socket check passes during
+  // init, and db:migrate then hits the restart ("db:migrate failed" with no message, weekly 20/12).
+  const ready = ["exec", postgresContainer, "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "app"];
+  while (exec("docker", ready).code !== 0) {
     if (Date.now() > deadline) throw new Error("Postgres did not become ready");
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
@@ -796,9 +836,47 @@ async function stopServer(): Promise<void> {
   await stopProcess(running);
 }
 
+// On Linux and macOS each `next` runs in its own process group (detached), so stopping it reaches the server child
+// `next dev` starts too: signalling the CLI alone left that child writing to .next/dev while afterAll deleted the
+// project (ENOTEMPTY, weekly 20/12). Windows uses taskkill /T instead (stopProcessTree).
+const PROCESS_GROUPS = process.platform !== "win32";
+const groupLeaders = new WeakSet<ChildProcess>();
+
+/** next's CLI with these arguments, as its own process group where the OS has them. */
+function spawnNext(args: string[], options: SpawnOptions): ChildProcess {
+  const child = spawn(process.execPath, [nextBin(), ...args], { ...options, detached: PROCESS_GROUPS });
+  if (PROCESS_GROUPS) groupLeaders.add(child);
+  return child;
+}
+
+/** Whether any process of the group led by `pid` is still alive. */
+function groupAlive(pid: number): boolean {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch {
+    return false; // ESRCH: the whole group is gone
+  }
+}
+
+/** Stops the group led by `pid`: SIGTERM, then SIGKILL for whatever is still there after 10 seconds. */
+async function stopGroup(pid: number): Promise<void> {
+  const signal = (name: NodeJS.Signals) => {
+    if (groupAlive(pid)) process.kill(-pid, name);
+  };
+  signal("SIGTERM");
+  const deadline = Date.now() + 10_000;
+  while (groupAlive(pid) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
+  signal("SIGKILL");
+  while (groupAlive(pid)) await new Promise((resolve) => setTimeout(resolve, 50));
+}
+
 async function stopProcess(running: ChildProcess | undefined): Promise<void> {
+  if (!running) return;
+  // A process group outlives its leader: stop it even when `next` itself has already exited.
+  if (groupLeaders.has(running) && running.pid !== undefined) return stopGroup(running.pid);
   // A process killed by a signal keeps exitCode null and sets signalCode: check both, or this waits forever.
-  if (!running || running.exitCode !== null || running.signalCode !== null) return;
+  if (running.exitCode !== null || running.signalCode !== null) return;
   // Windows keeps the folder locked until the server process has fully exited.
   const exited = new Promise((resolve) => running.once("exit", resolve));
   running.kill();
@@ -867,7 +945,7 @@ async function waitForPage(url: string, timeoutMs: number): Promise<string> {
 
 /** A second `next start` of the built web app on `port`, with env overrides; its output is collected for messages. */
 function startNext(port: number, overrides: Record<string, string>): { process: ChildProcess; log: () => string } {
-  const child = spawn(process.execPath, [nextBin(), "start", "--port", String(port)], {
+  const child = spawnNext(["start", "--port", String(port)], {
     cwd: join(app, webDir),
     env: env(overrides),
     stdio: ["ignore", "pipe", "pipe"],

@@ -52,12 +52,17 @@ function headerProblems(headers: string[]): string[] {
 const BETTER_AUTH_DEFAULT_SECRET = "better-auth-secret-12345678901234567890";
 const LOCALHOST = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
+/** Whether BETTER_AUTH_URL is http://localhost (or 127.0.0.1, [::1]): a production run on this machine. */
+function isLocalURL(value: string | undefined): boolean {
+  const url = value && URL.canParse(value) ? new URL(value) : undefined;
+  return url?.protocol === "http:" && LOCALHOST.has(url.hostname);
+}
+
 /** BETTER_AUTH_URL problems: unset, not a URL, or plain HTTP (the session cookie loses Secure) outside localhost. */
 function urlProblems(value: string | undefined): string[] {
   if (!value) return ["BETTER_AUTH_URL is not set: use the app's public URL (https://...)."];
   const url = URL.canParse(value) ? new URL(value) : undefined;
-  const local = url?.protocol === "http:" && LOCALHOST.has(url.hostname);
-  if (url?.protocol === "https:" || local) return [];
+  if (url?.protocol === "https:" || isLocalURL(value)) return [];
   return [`BETTER_AUTH_URL must be an https:// URL (http:// only for localhost): ${value} is not one.`];
 }
 
@@ -93,6 +98,14 @@ export function authEnvProblems(env: NodeJS.ProcessEnv = process.env): string[] 
       `TRUSTED_PROXIES accepts IPs and CIDR ranges of at least /${MIN_PREFIX.ipv4} (IPv4) or /${MIN_PREFIX.ipv6} (IPv6): ${badProxies.join(", ")} is not one.`,
     );
   }
+  // Without TRUSTED_PROXIES Better Auth takes x-forwarded-for as sent, and proxies append to it (nginx's default):
+  // any client picks a new IP per request. Fine only for a production run on this machine (the CLI's .env, compose).
+  const forwardedFor = headers.some((header) => header.toLowerCase() === "x-forwarded-for");
+  if (forwardedFor && proxies.length === 0 && !isLocalURL(env.BETTER_AUTH_URL)) {
+    problems.push(
+      "AUTH_IP_HEADER=x-forwarded-for needs TRUSTED_PROXIES on a server: without it any client can send a new x-forwarded-for on every request and is never rate limited. Set TRUSTED_PROXIES to your proxies' addresses, or AUTH_IP_HEADER to a header your proxy sets to one address (x-real-ip, cf-connecting-ip) (README, Deploying).",
+    );
+  }
   if (headers.length === 0 && proxies.length === 0) {
     problems.push(
       "AUTH_IP_HEADER or TRUSTED_PROXIES must say where the client IP comes from, or sign-in rate limiting can be bypassed (README, Deploying).",
@@ -103,11 +116,16 @@ export function authEnvProblems(env: NodeJS.ProcessEnv = process.env): string[] 
 
 /**
  * A development build served outside `next dev` (`next build --debug-prerender`, or experimental.allowDevelopmentBuild):
- * its code reads NODE_ENV "development", so rate limiting, origin checks and the checks below are off. Both values are
- * inlined at build time: Next defines __NEXT_DEV_SERVER as "1" only for `next dev`, "" in every build.
+ * its code reads NODE_ENV "development", so rate limiting, origin checks and the checks below are off. All three values
+ * are inlined at build time: Next defines __NEXT_DEV_SERVER as "1" only for `next dev`, "" in every build, and
+ * NEXT_RUNTIME ("nodejs" or "edge") in every server bundle. Without NEXT_RUNTIME this is code running outside Next (a
+ * tsx script, your own tests with NODE_ENV=development), not a build. The build test catches a dropped __NEXT_DEV_SERVER,
+ * not a dropped NEXT_RUNTIME: it serves with `next start`, which also sets NEXT_RUNTIME at runtime (standalone doesn't).
+ * A page that calls getAuth() while being prerendered would make `next build --debug-prerender` fail with this check's
+ * message instead of the real prerender error. Every auth page is dynamic today, so it can't happen.
  */
 export function isDevelopmentBuild(): boolean {
-  return process.env.NODE_ENV === "development" && !process.env.__NEXT_DEV_SERVER;
+  return process.env.NODE_ENV === "development" && !process.env.__NEXT_DEV_SERVER && !!process.env.NEXT_RUNTIME;
 }
 
 /**
@@ -116,9 +134,7 @@ export function isDevelopmentBuild(): boolean {
  * open a development build on a server, where BETTER_AUTH_URL is the public https URL.
  */
 function developmentBuildAllowed(env: NodeJS.ProcessEnv): boolean {
-  const value = env.BETTER_AUTH_URL ?? "";
-  const url = URL.canParse(value) ? new URL(value) : undefined;
-  return env.ALLOW_DEVELOPMENT_BUILD === "1" && url?.protocol === "http:" && LOCALHOST.has(url.hostname);
+  return env.ALLOW_DEVELOPMENT_BUILD === "1" && isLocalURL(env.BETTER_AUTH_URL);
 }
 
 /**

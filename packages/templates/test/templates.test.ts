@@ -237,6 +237,9 @@ describe("cross-module slots", () => {
     const { tree } = generateProject({ ...DEFAULT_STACK, auth: "none" });
     expect(tree.get("compose.yaml")).toMatchSnapshot();
     expect(tree.get("compose.yaml")).toContain('"127.0.0.1:5432:5432"');
+    // Over TCP: on first start the image's init server listens on the Unix socket only, then restarts. A socket check
+    // passes during init and lets migrate connect to a server that is about to stop.
+    expect(tree.get("compose.yaml")).toContain('"pg_isready -h 127.0.0.1 -U postgres -d app"');
     expect(tree.get("README.md")).toContain("docker compose up -d db");
     expect(tree.get(".env.example")).not.toContain("docker");
   });

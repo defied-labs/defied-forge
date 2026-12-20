@@ -11,7 +11,7 @@
     "dist"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12.0"
   },
   "repository": {
     "type": "git",
@@ -44,26 +44,26 @@
     "test:build": "tsup && vitest run --config vitest.build.config.ts",
     "matrix": "node dist-matrix/matrix.js"
   },
-  "dependencies": {
-    "@defied/prism-tokens": "0.2.0",
-    "@inkjs/ui": "^2.0.0",
-    "commander": "^15.1.0",
-    "ink": "^8.0.0",
-    "react": "^19.3.1",
-    "zod": "catalog:"
-  },
   "devDependencies": {
     "@defied-forge/cli-ui": "workspace:*",
     "@defied-forge/config": "workspace:*",
     "@defied-forge/generator": "workspace:*",
     "@defied-forge/stack-config": "workspace:*",
     "@defied-forge/templates": "workspace:*",
+    "@defied/prism-tokens": "0.4.1",
+    "@inkjs/ui": "^2.0.0",
     "@lydell/node-pty": "1.2.0-beta.18",
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
+    "@types/semver": "7.8.0",
+    "commander": "^15.1.0",
+    "ink": "^8.0.0",
     "ink-testing-library": "^4.0.0",
+    "react": "^19.3.1",
+    "semver": "7.8.6",
     "tsup": "^9.0.0",
     "typescript": "^6.0.3",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "zod": "catalog:"
   }
 }

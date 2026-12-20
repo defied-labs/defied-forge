@@ -3,9 +3,11 @@ name: Release
 # Changesets flow: pushes to main with pending changesets open (or update) a "Version packages" PR.
 # Merging that PR publishes @defied/forge-cli to npm with provenance and creates the GitHub release.
 #
-# Two jobs on purpose: dependencies are installed, built and tested in `verify`, which can't write anything.
-# `release` holds the write token and the OIDC id-token, runs no dependency install scripts and publishes the
-# package `verify` staged. Third-party actions are pinned to commit SHAs (Dependabot proposes updates).
+# Three jobs on purpose. `verify` installs everything and runs every check; it can't write anything. `build-cli`
+# builds the published package from a fresh checkout with only the CLI's dependencies and no install scripts, checks
+# those exact bytes and uploads them. `release` holds the write token and the OIDC id-token, runs no dependency install
+# scripts and publishes the package `build-cli` staged, after publish-cli.mjs compared it with this checkout.
+# Third-party actions are pinned to commit SHAs (Dependabot proposes updates).
 on:
   push:
     branches: [main]
@@ -19,7 +21,7 @@ concurrency:
 
 jobs:
   verify:
-    name: Test and package
+    name: Test
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -31,20 +33,52 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: pnpm
+          # No shared cache (matrix.yml and ci.yml write it from installs of generated projects): this job no longer
+          # builds what gets published (build-cli does), but its results still gate the release.
+          package-manager-cache: false
       - run: pnpm install --frozen-lockfile
       - run: pnpm turbo run check-types test
-      # Builds the CLI and stages exactly what gets published (dist, README, LICENSE, clean manifest).
+
+  build-cli:
+    name: Build and check the published package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          # This job builds the package the release job publishes: no shared cache (matrix.yml and ci.yml write it
+          # from installs of generated projects). Checked by apps/cli/test/release.test.ts.
+          package-manager-cache: false
+      # Only the CLI and the workspace packages it bundles, and no install scripts: esbuild's binary comes from its
+      # @esbuild/<platform> optional package, not from a postinstall.
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter @defied/forge-cli...
+      # Builds the CLI and stages exactly what gets published (dist, README, LICENSE, THIRD_PARTY_LICENSES.md, manifest).
       - run: node scripts/publish-cli.mjs --pack
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      # The staged bytes, without building again: built-ins only, bundled packages = licences = engines closure,
+      # production React, DEV=true, then the tarball installed and run.
+      - run: pnpm --filter @defied/forge-cli exec vitest run test/bundle.test.ts
+        env:
+          FORGE_PACKAGE_DIR: .release/package
+      - run: pnpm --filter @defied/forge-cli exec vitest run --config vitest.build.config.ts test/pack.e2e.test.ts
+        env:
+          FORGE_PACKAGE_DIR: .release/package
+      # v4.4+ leaves hidden files out by default; the stage has none (publish-cli.mjs refuses any extra entry).
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cli-package
           path: .release/package
+          if-no-files-found: error
           retention-days: 7
 
   release:
     name: Version or publish
-    needs: verify
+    needs: [verify, build-cli]
     runs-on: ubuntu-latest
     # Name this environment in npm's trusted-publisher settings, so only this job can publish.
     environment: npm
@@ -63,10 +97,14 @@ jobs:
           # setup-node >= 5 enables it by itself when package.json has "packageManager" (ignored by v4).
           package-manager-cache: false
       # Trusted publishing needs npm >= 11.5.1; Node 22 ships npm 10.
-      - run: npm install --global npm@11.13.0
-      # Only for the changesets CLI: no dependency install scripts run in the job that can publish.
+      - run: npm install --global --ignore-scripts npm@11.13.0
+      # For the changesets CLI and for publish-cli.mjs --from-stage, which recomputes THIRD_PARTY_LICENSES.md from
+      # apps/cli/node_modules (package.json and licence files only; nothing installed here is run or built). No
+      # dependency install scripts run in the job that can publish.
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      # v8 neutralises `..` in every path segment of the zip (v4's unzip-stream only stripped a leading one, so an
+      # entry could overwrite scripts/publish-cli.mjs) and fails on a digest mismatch.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cli-package
           path: .release/package

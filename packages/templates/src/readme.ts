@@ -97,16 +97,17 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
   from. Pick what matches what is in front of the app:
   - A proxy or CDN that puts the client IP, one address, in a header, and is the only way to reach the app:
     \`AUTH_IP_HEADER\` with that header, e.g. \`cf-connecting-ip\` on Cloudflare (allow only Cloudflare's addresses to
-    reach the app, or anyone can send that header), \`x-real-ip\` set by your nginx. \`x-forwarded-for\` only if your
-    proxy replaces it with one address.
+    reach the app, or anyone can send that header), \`x-real-ip\` set by your nginx. Not \`x-forwarded-for\` alone:
+    the app refuses it on a server (below).
   - Proxies that append to \`x-forwarded-for\`: \`TRUSTED_PROXIES\` with the addresses or CIDR ranges of every hop
     between the internet and the app, CDN ranges included. Ranges must be at least /8 (IPv4) or /32 (IPv6), and
     should be only your own proxies': an address anyone can rent (a public cloud range) could pick its own client IP.
   - If Better Auth can't find one client IP (a hop missing from \`TRUSTED_PROXIES\`, or \`x-forwarded-for\` with several
     addresses and no \`TRUSTED_PROXIES\`), it logs a warning once and every visitor shares one limit: 3 sign-ins per 10
     seconds for everyone. Check the logs after deploying.
-  - The local \`.env\` says \`x-forwarded-for\`: fine on this machine. On a server with nothing in front, any client can
-    send a new fake one on every request and is never limited.
+  - The local \`.env\` says \`x-forwarded-for\`: fine on this machine, and accepted only while \`BETTER_AUTH_URL\` is on
+    localhost (a production run here). On a server the app refuses it without \`TRUSTED_PROXIES\`: proxies append
+    to it and clients can send their own, so anyone could pick a new IP on every request and never be limited.
 - Never deploy a development build (\`next build --debug-prerender\`, or \`experimental.allowDevelopmentBuild\` in
   \`next.config\`): it turns off every production check above. \`next start\` refuses to serve one. To debug
   one on your machine, start it with \`ALLOW_DEVELOPMENT_BUILD=1\` on the command line (never in \`.env\`, which

@@ -31,7 +31,8 @@ const composeService = (migrateCommand: string, workingDir: string) => `db:
   volumes:
     - pgdata:/var/lib/postgresql/data
   healthcheck:
-    test: ["CMD-SHELL", "pg_isready -U postgres -d app"]
+    # TCP, not the socket: on first start the image runs a socket-only init server, then restarts it.
+    test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d app"]
     interval: 2s
     timeout: 5s
     retries: 15

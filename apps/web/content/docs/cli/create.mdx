@@ -55,9 +55,9 @@ secret is generated on your machine and never printed. CI and Docker builds don'
 first request, not at build time.
 
 In production the server refuses to start until `BETTER_AUTH_URL` is an `https://` URL, `BETTER_AUTH_SECRET` is a random
-value of at least 32 characters, and `AUTH_IP_HEADER` or `TRUSTED_PROXIES` says where the client IP comes from: sign-in is rate limited per IP, and a bare `x-forwarded-for` can be faked by any client
-when no proxy sets it. The local value is for your machine only; the generated README ("Deploying") explains what to
-choose for your proxy or CDN.
+value of at least 32 characters, and `AUTH_IP_HEADER` or `TRUSTED_PROXIES` says where the client IP comes from: sign-in is rate limited per IP, and a bare `x-forwarded-for` can be faked by any client.
+The local `x-forwarded-for` works only while `BETTER_AUTH_URL` is on localhost (`pnpm start`, `docker compose up`); on a
+server it needs `TRUSTED_PROXIES` too. The generated README ("Deploying") explains what to choose for your proxy or CDN.
 
 After writing the project, Forge prints the steps in order, for your package manager. For the default stack:
 

@@ -37,7 +37,7 @@ import {
   withRunDefaults,
 } from "@defied-forge/stack-config";
 import { Box, useInput } from "ink";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 /** What the wizard settles: the stack (written to forge.json) and what to run afterwards (never written). */
 export type Answers = Readonly<{ config: ProjectConfig; run: RunOptions }>;
@@ -260,24 +260,39 @@ function NameStep({
   onSubmit,
 }: StepPosition & Readonly<{ initial?: string; check?: WizardProps["checkName"]; onSubmit: (name: string) => void }>) {
   const [error, setError] = useState<string | null>(null);
+  // While the folder check runs the input is disabled: an edit would be lost (the name being checked wins) and every
+  // extra Enter would move the wizard forward again, answering the next question with its default. The ref also stops
+  // two Enters that arrive before React re-renders with the input disabled.
+  const [checking, setChecking] = useState(false);
+  const pending = useRef(false);
+  const submit = (raw: string) => {
+    if (pending.current) return;
+    const parsed = projectNameSchema.safeParse(raw.trim() === "" ? "my-app" : raw.trim());
+    if (!parsed.success) return setError(parsed.error.issues[0]?.message ?? "Invalid name.");
+    const name = parsed.data;
+    const retry = (problem: string) => {
+      pending.current = false;
+      setChecking(false);
+      setError(problem);
+    };
+    pending.current = true;
+    setChecking(true);
+    // A taken folder is reported here, not after every other question. Inside then(): a check that throws instead of
+    // rejecting is reported the same way, instead of leaving the input disabled.
+    Promise.resolve(name)
+      .then((checked) => check?.(checked))
+      .then(
+        (problem) => (problem ? retry(problem) : onSubmit(name)),
+        (cause: unknown) =>
+          retry(`Couldn't check the folder: ${cause instanceof Error ? cause.message : String(cause)}`),
+      );
+  };
   return (
     <Box flexDirection="column" gap={1}>
       <StepHeader current={current} total={total} title="Project name" description="Also used as the folder name" />
       <Box>
         <ThemedText tone="accent">{"› "}</ThemedText>
-        <TextInput
-          placeholder="my-app"
-          defaultValue={initial}
-          onSubmit={(raw) => {
-            const parsed = projectNameSchema.safeParse(raw.trim() === "" ? "my-app" : raw.trim());
-            if (!parsed.success) return setError(parsed.error.issues[0]?.message ?? "Invalid name.");
-            const name = parsed.data;
-            // A taken folder is reported here, not after every other question.
-            void (check?.(name) ?? Promise.resolve(undefined)).then((problem) =>
-              problem ? setError(problem) : onSubmit(name),
-            );
-          }}
-        />
+        <TextInput placeholder="my-app" defaultValue={initial} isDisabled={checking} onSubmit={submit} />
       </Box>
       {error ? <StatusMessage variant="error">{error}</StatusMessage> : null}
       <KeyHints hints={[{ keys: "enter", label: "confirm" }]} />

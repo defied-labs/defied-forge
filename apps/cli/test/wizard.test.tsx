@@ -52,6 +52,50 @@ describe("Wizard", () => {
     await wizard.waitFor("· Layout");
   });
 
+  it("a second Enter while the name check is still running doesn't skip the next question", async () => {
+    // A slow disk (or a held Enter): both submits arrive before the folder check answers.
+    // Every check started (one per accepted submit) answers at once, as a slow disk eventually would.
+    const waiting: Array<(problem: undefined) => void> = [];
+    const slow = (_name: string) => new Promise<undefined>((resolve) => waiting.push(resolve));
+    const wizard = mount({}, RUN_DECIDED, slow);
+    await wizard.waitFor("Project name");
+    await wizard.press(..."shop");
+    wizard.stdin.write(ENTER);
+    wizard.stdin.write(ENTER);
+    await wizard.press(ENTER); // a third one after the re-render, against the disabled input
+    for (const resolve of waiting) resolve(undefined);
+    await wizard.waitFor("· Layout");
+    await wizard.press(); // one more render: a second submit would have moved on by now
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(wizard.lastFrame()).toContain("· Layout");
+    expect(wizard.lastFrame()).not.toContain("✔ Layout");
+  });
+
+  it("a folder check that fails is reported, and the name can be submitted again", async () => {
+    let calls = 0;
+    const flaky = async (_name: string) => {
+      calls += 1;
+      if (calls === 1) throw new Error("EACCES: permission denied");
+      return undefined;
+    };
+    const wizard = mount({}, RUN_DECIDED, flaky);
+    await wizard.waitFor("Project name");
+    await wizard.press(..."shop", ENTER);
+    await wizard.waitFor("Couldn't check the folder: EACCES: permission denied");
+    await wizard.press(ENTER);
+    await wizard.waitFor("· Layout");
+  });
+
+  it("a folder check that throws instead of rejecting is reported too", async () => {
+    const throwing = (_name: string): Promise<string | undefined> => {
+      throw new Error("check exploded");
+    };
+    const wizard = mount({}, RUN_DECIDED, throwing);
+    await wizard.waitFor("Project name");
+    await wizard.press(..."shop", ENTER);
+    await wizard.waitFor("Couldn't check the folder: check exploded");
+  });
+
   it("walks every step with real keypresses and returns a valid config", async () => {
     const wizard = mount({ name: "shop" }, {});
     await wizard.waitFor("1/10 · Layout");

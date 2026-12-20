@@ -46,25 +46,6 @@ importers:
         version: 6.0.3
 
   apps/cli:
-    dependencies:
-      '@defied/prism-tokens':
-        specifier: 0.2.0
-        version: 0.2.0
-      '@inkjs/ui':
-        specifier: ^2.0.0
-        version: 2.0.0(ink@8.0.0(@types/react@19.3.3)(react@19.3.1))(react@19.3.1)
-      commander:
-        specifier: ^15.1.0
-        version: 15.1.0
-      ink:
-        specifier: ^8.0.0
-        version: 8.0.0(@types/react@19.3.3)(react@19.3.1)
-      react:
-        specifier: ^19.3.1
-        version: 19.3.1
-      zod:
-        specifier: 'catalog:'
-        version: 4.6.7
     devDependencies:
       '@defied-forge/cli-ui':
         specifier: workspace:*
@@ -81,6 +62,12 @@ importers:
       '@defied-forge/templates':
         specifier: workspace:*
         version: link:../../packages/templates
+      '@defied/prism-tokens':
+        specifier: 0.4.1
+        version: 0.4.1
+      '@inkjs/ui':
+        specifier: ^2.0.0
+        version: 2.0.0(ink@8.0.0(@types/react@19.3.3)(react@19.3.1))(react@19.3.1)
       '@lydell/node-pty':
         specifier: 1.2.0-beta.18
         version: 1.2.0-beta.18
@@ -90,9 +77,24 @@ importers:
       '@types/react':
         specifier: ^19.3.3
         version: 19.3.3
+      '@types/semver':
+        specifier: 7.8.0
+        version: 7.8.0
+      commander:
+        specifier: ^15.1.0
+        version: 15.1.0
+      ink:
+        specifier: ^8.0.0
+        version: 8.0.0(@types/react@19.3.3)(react@19.3.1)
       ink-testing-library:
         specifier: ^4.0.0
         version: 4.0.0(@types/react@19.3.3)(ink@8.0.0(@types/react@19.3.3)(react@19.3.1))(react@19.3.1)
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      semver:
+        specifier: 7.8.6
+        version: 7.8.6
       tsup:
         specifier: ^9.0.0
         version: 9.0.0(jiti@2.7.0)(postcss@8.5.34)(typescript@6.0.3)(yaml@2.9.1)
@@ -102,6 +104,9 @@ importers:
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@26.6.11)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(jsdom@29.1.1(@noble/hashes@2.5.1))(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
 
   apps/web:
     dependencies:
@@ -617,9 +622,6 @@ packages:
     resolution: {integrity: sha512-whfY98T9xjMT4vb7LWYA9O0A93Cip8nr/mq2E5oNxiQgI5lMRQDaRbJFyEuZLZ2Gju1IU5iRNEw+ad2BY5lIPg==}
     peerDependencies:
       react: '>=18'
-
-  '@defied/prism-tokens@0.2.0':
-    resolution: {integrity: sha512-iWHxGs/2IUB4tZcTsxe65jC9DXycD4hcVQA8e55D4IVE82U1jPArOv/AaGSSruoRWq58AhfyWcL9PNVxGNOAeQ==}
 
   '@defied/prism-tokens@0.4.1':
     resolution: {integrity: sha512-nMKmCWj5hCfyjpou1AQXK/OdcoIgjSnQ6SpJh1D/w3D/4UieoeaP7uXqFeePagvAQhd5k2kMBJxEUHKB6N4++g==}
@@ -1629,6 +1631,9 @@ packages:
 
   '@types/react@19.3.3':
     resolution: {integrity: sha512-K8uWpJc4teiuOPdiP1umjeA9rGMgVPiXuoL66fcS1QlwBT1WMqY8PORmub9FadopIs+RCW6siYEs7Lpq+vDlog==}
+
+  '@types/semver@7.8.0':
+    resolution: {integrity: sha512-1mAINjtQCXXeLkJ9ehXkwOcBpqtLxiVtKhpUf83DdRNdQKV0iXZpaHYqRr7nj+wvxuJzoAmAwXI+sCNMv1CzLQ==}
 
   '@types/unist@2.0.11':
     resolution: {integrity: sha512-CmBKiL6NNo/OqgmMn95Fk9Whlp2mtvIv+KNpQKN2F4SjvrEesubTRWGYSg+BnWZOnlCaSTU1sMpsBOzgbYhnsA==}
@@ -3952,8 +3957,6 @@ snapshots:
       '@defied/prism-core': 0.5.1
       react: 19.3.1
 
-  '@defied/prism-tokens@0.2.0': {}
-
   '@defied/prism-tokens@0.4.1': {}
 
   '@emnapi/runtime@1.11.3':
@@ -4711,6 +4714,8 @@ snapshots:
   '@types/react@19.3.3':
     dependencies:
       csstype: 3.2.4
+
+  '@types/semver@7.8.0': {}
 
   '@types/unist@2.0.11': {}
 

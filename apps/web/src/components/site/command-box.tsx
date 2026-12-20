@@ -42,7 +42,9 @@ export function CommandBox({ command, label = "Command", wrap = false, className
     <div
       role="group"
       aria-label={label}
-      className={`flex min-w-0 gap-3 rounded-prism-lg border border-prism-border bg-prism-secondary py-1.5 pr-1.5 pl-4 ${wrap ? "items-start" : "items-center"} ${className}`}
+      // Wrapped boxes sit in columns as wide as their parent (the builder's sidebar, a phone): a container, so the copy
+      // button drops its text when the box itself is narrow. Not unwrapped ones: they take their width from the command.
+      className={`flex min-w-0 gap-3 rounded-prism-lg border border-prism-border bg-prism-secondary py-1.5 pr-1.5 pl-4 ${wrap ? "@container items-start" : "items-center"} ${className}`}
     >
       <code
         // Focusable when it can scroll, so keyboard users can reach the end of long commands.
@@ -76,7 +78,8 @@ export function CommandBox({ command, label = "Command", wrap = false, className
         className="flex items-center"
       >
         <ButtonIcon className="flex items-center">{copied ? <Check /> : <Copy />}</ButtonIcon>
-        {copied ? "Copied" : "Copy"}
+        {/* The accessible name is the aria-label above, so hiding the text changes nothing for screen readers. */}
+        <span className={wrap ? "hidden @md:inline" : undefined}>{copied ? "Copied" : "Copy"}</span>
       </Button>
       <span role="status" className="sr-only">
         {copied ? "Copied to clipboard" : ""}

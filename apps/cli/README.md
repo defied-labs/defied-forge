@@ -1,8 +1,8 @@
 # @defied/forge-cli
 
 Generate a production-ready Next.js application from a short menu of options that are proven to work together:
-every combination is generated, installed, linted, type-checked, tested, built, served and run in Docker by a CI
-build matrix.
+every combination is generated, installed, linted, type-checked, tested, built and served by a CI build matrix
+every week, and the ones with the Docker addon also run with `docker compose up`.
 
 ```bash
 npx @defied/forge-cli create my-app
@@ -10,7 +10,7 @@ npx @defied/forge-cli create my-app
 ```
 
 The wizard asks only for what you don't pass as flags and never offers an incompatible combination.
-Requires Node.js 22 or later.
+Requires Node.js 22.12 or later.
 
 ## What you get
 
@@ -53,6 +53,12 @@ it into an empty folder:
 ```bash
 npx @defied/forge-cli generate copy --config shop/forge.json
 ```
+
+## How it ships
+
+The CLI is one JavaScript file with its dependencies bundled in, exactly the versions it was tested with, so every
+package manager runs the same code. We didn't want to make another black box, so we didn't minify it: you can read
+what runs on your machine. Third-party notices are in `THIRD_PARTY_LICENSES.md`.
 
 ## License
 

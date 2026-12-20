@@ -3,10 +3,10 @@ import { DEFAULTS, STEPS } from "@defied-forge/stack-config";
 import { generateProject } from "@defied-forge/templates";
 import {
   Blocks,
+  Container as ContainerIcon,
   FileCheck2,
   GitBranch,
   KeyRound,
-  ScrollText,
   ServerCog,
   ShieldCheck,
   TestTube2,
@@ -23,7 +23,7 @@ const PLUMBING = [
   {
     icon: KeyRound,
     title: "Authentication",
-    text: "Sessions, OAuth, password reset: rebuilt in every project.",
+    text: "Sessions, OAuth, rate limiting and the checks that keep production safe.",
   },
   {
     icon: Blocks,
@@ -33,7 +33,7 @@ const PLUMBING = [
   {
     icon: ServerCog,
     title: "API",
-    text: "Routing, validation and error shapes the frontend can trust.",
+    text: "An API in Next, Hono or NestJS, with a health check and calls from the frontend.",
   },
   {
     icon: TestTube2,
@@ -46,9 +46,9 @@ const PLUMBING = [
     text: "Lint, type check, test and build on every push.",
   },
   {
-    icon: ScrollText,
-    title: "Logging",
-    text: "Structured output you can actually search later.",
+    icon: ContainerIcon,
+    title: "Docker",
+    text: "Images, compose and a local stack that starts on the first try.",
   },
 ] as const;
 
@@ -90,7 +90,7 @@ export default function Home() {
             </Display>
             <Lead className="max-w-xl">
               Pick a production stack once, from the terminal or the browser. Defied Forge checks every combination with
-              a single schema and generates the project, proven by building every combination in CI.
+              a single schema and generates the project. Every combination is built and served in CI every week.
             </Lead>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
               <CommandBox

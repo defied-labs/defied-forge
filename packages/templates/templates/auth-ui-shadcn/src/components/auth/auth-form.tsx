@@ -45,7 +45,8 @@ export function AuthForm({ mode, providers }: AuthFormProps) {
             <p className="text-center text-muted-foreground text-sm">or with your email</p>
           </CardContent>
         ) : null}
-        <form onSubmit={onSubmit} className="flex flex-col gap-6">
+        {/* method="post": submitted before hydration, the browser would otherwise put the password in the URL. */}
+        <form method="post" onSubmit={onSubmit} className="flex flex-col gap-6">
           <CardContent className="flex flex-col gap-4">
             {mode === "sign-up" ? (
               <div className="flex flex-col gap-2">

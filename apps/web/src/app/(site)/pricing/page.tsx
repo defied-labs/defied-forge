@@ -7,17 +7,16 @@ import { Badge, Card, CardContent, CardDescription, CardFooter, CardHeader, Card
 
 export const metadata: Metadata = {
   title: "Pricing",
-  description: "Free for individuals. A Team plan is planned; nothing is billed today.",
+  description: "Defied Forge is free. Nothing is billed.",
 };
 
 type Plan = Readonly<{
   name: string;
   price: string;
   cadence: string;
-  status: "Available" | "Planned";
   description: string;
   features: readonly string[];
-  cta: Readonly<{ label: string; href: Route }> | null;
+  cta: Readonly<{ label: string; href: Route }>;
 }>;
 
 const PLANS: readonly Plan[] = [
@@ -25,7 +24,6 @@ const PLANS: readonly Plan[] = [
     name: "Free",
     price: "€0",
     cadence: "forever",
-    status: "Available",
     description: "Everything that works today, for anyone.",
     features: [
       "Forge CLI with the interactive wizard",
@@ -34,20 +32,6 @@ const PLANS: readonly Plan[] = [
       "Validated forge.json config",
     ],
     cta: { label: "Open the builder", href: "/new" },
-  },
-  {
-    name: "Team",
-    price: "TBD",
-    cadence: "per seat",
-    status: "Planned",
-    description: "For teams that want one blessed stack everywhere. Not available yet.",
-    features: [
-      "Shared stack presets for your organization",
-      "Template marketplace and private plugins",
-      "AI architecture assistant",
-      "Priority support",
-    ],
-    cta: null,
   },
 ];
 
@@ -58,22 +42,17 @@ export default function PricingPage() {
         <Display as="h1">
           Free while you <Accent italic>build</Accent>
         </Display>
-        <Lead>
-          Freemium with a Team plan later. Nothing is billed today, and nothing below is a promise with a date.
-        </Lead>
+        <Lead>Free. Nothing is billed.</Lead>
       </header>
 
-      <ul className="grid gap-6 md:grid-cols-2">
+      <ul className="grid max-w-md gap-6">
         {PLANS.map((plan) => (
           <li key={plan.name}>
-            <Card
-              variant={plan.status === "Available" ? "outlined" : "flat"}
-              className={`flex h-full flex-col ${plan.status === "Planned" ? "border border-dashed border-prism-border-strong" : ""}`}
-            >
+            <Card variant="outlined" className="flex h-full flex-col">
               <CardHeader>
                 <div className="flex items-center justify-between">
                   <CardTitle level={2}>{plan.name}</CardTitle>
-                  <Badge status={plan.status === "Available" ? "success" : "neutral"}>{plan.status}</Badge>
+                  <Badge status="success">Available</Badge>
                 </div>
                 <p className="flex items-baseline gap-2">
                   <span className="font-display text-4xl text-prism-fg">{plan.price}</span>
@@ -92,16 +71,12 @@ export default function PricingPage() {
                 </ul>
               </CardContent>
               <CardFooter>
-                {plan.cta ? (
-                  <Link
-                    href={plan.cta.href}
-                    className="inline-flex min-h-(--prism-control-md) w-full items-center justify-center rounded-prism-md bg-prism-primary px-prism-4 text-prism-sm font-prism-medium text-prism-primary-fg transition-colors hover:bg-prism-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-prism-ring"
-                  >
-                    {plan.cta.label}
-                  </Link>
-                ) : (
-                  <p className="w-full text-center text-prism-sm text-prism-muted-fg">Not available yet</p>
-                )}
+                <Link
+                  href={plan.cta.href}
+                  className="inline-flex min-h-(--prism-control-md) w-full items-center justify-center rounded-prism-md bg-prism-primary px-prism-4 text-prism-sm font-prism-medium text-prism-primary-fg transition-colors hover:bg-prism-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-prism-ring"
+                >
+                  {plan.cta.label}
+                </Link>
               </CardFooter>
             </Card>
           </li>

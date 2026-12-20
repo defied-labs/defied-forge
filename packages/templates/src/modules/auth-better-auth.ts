@@ -74,7 +74,7 @@ export const authBetterAuth: Module = {
       key: "AUTH_IP_HEADER",
       example: "",
       description:
-        "Header where your proxy/CDN puts the client IP, one address (e.g. cf-connecting-ip, x-real-ip), for rate limiting. In production this or TRUSTED_PROXIES is required (README, Deploying). The local .env says x-forwarded-for: fine on this machine, spoofable on a server with no proxy in front.",
+        "Header where your proxy/CDN puts the client IP, one address (e.g. cf-connecting-ip, x-real-ip), for rate limiting. In production this or TRUSTED_PROXIES is required (README, Deploying). The local .env says x-forwarded-for: accepted only while BETTER_AUTH_URL is on localhost; on a server it needs TRUSTED_PROXIES.",
       local: { value: "x-forwarded-for" },
     },
     {
