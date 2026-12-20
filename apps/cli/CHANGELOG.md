@@ -1,5 +1,21 @@
 # @defied/forge-cli
 
+## 0.1.4
+
+### Patch Changes
+
+- a57cf6d: Better Auth: the sign-in and sign-up forms use `method="post"`. Submitted before the page's JavaScript loaded, they used to send the email and password in the URL (`GET /sign-in?email=…&password=…`), where browser history and proxy logs keep them.
+- a57cf6d: The CLI now declares Node.js `>=22.12.0` (what its `commander` dependency requires; npm now warns on earlier Node 22 releases, which commander doesn't support), and loads `@defied/prism-tokens` 0.4.1, the version its terminal theme is built and tested with (it shipped 0.2.0).
+- a57cf6d: Better Auth: code that imports `src/lib/auth.ts` outside Next (a `tsx` script, your own tests) with `NODE_ENV=development` is no longer mistaken for a development build: the check now also requires `NEXT_RUNTIME`, which Next defines in every server bundle. `next build --debug-prerender` served by `next start` is still refused.
+- 3c3544e: Generated projects set `agentRules: false` in `next.config.ts`: `next dev` no longer writes an `AGENTS.md` into the project when it detects an AI coding agent.
+- a57cf6d: Docker: the Postgres healthcheck in `compose.yaml` checks over TCP. On the first `docker compose up` the image initialises the database with a server that listens on the socket only and then restarts it; the socket check could pass during that phase and start the migrate step against a server about to stop.
+- 3c3544e: Prism (`--ui prism`): components from Defied Prism 0.5.1 (prism-core 0.5.1, prism-react 0.4.1, prism-tokens 0.4.1). Toasts fit narrow screens: at 320px they used to run 48px off-screen with the close button out of reach. Prism's default primary color is now teal instead of violet.
+- a57cf6d: The CLI now ships with its runtime dependencies (Ink, React, @inkjs/ui, commander, zod, Prism tokens) bundled into `dist/`: `npx @defied/forge-cli` installs nothing else and runs exactly the versions it was tested with, whatever the package manager (npm, pnpm, yarn, bun). Publishing runs no lifecycle scripts (`npm publish --ignore-scripts`) and refuses a staged package whose manifest, file list, README or LICENSE differs from what the release checkout stages, or that declares any dependencies. The package includes `THIRD_PARTY_LICENSES.md` with the licence of every bundled package.
+- 3c3544e: Better Auth: `next start` refuses to serve a development build (`next build --debug-prerender`, or `experimental.allowDevelopmentBuild`), whose code has rate limiting, origin checks and the production auth checks off. To debug one on your machine, start it with `ALLOW_DEVELOPMENT_BUILD=1` on the command line and `BETTER_AUTH_URL` on `http://localhost`: it counts only there, so a value left in a `.env` can't open a development build on a server. `next dev` and normal builds are unchanged.
+- a57cf6d: Release: the job that builds the published package no longer restores the shared pnpm cache, so a cache written by another workflow can't reach the tarball that is published with provenance.
+- a57cf6d: Wizard: a second Enter on the project name step (pressed while the folder check was still running) no longer skips the next question and fails at the end with an `--layout` error you never typed.
+- a57cf6d: Better Auth: in production, `AUTH_IP_HEADER=x-forwarded-for` (alone or as a fallback) now also needs `TRUSTED_PROXIES`, unless `BETTER_AUTH_URL` is on localhost. Without it any client could send a new `x-forwarded-for` on every request and never be rate limited (proxies such as nginx append to the client's value). The local `.env`, `pnpm start` and `docker compose up` on your machine are unchanged; on a server, set `TRUSTED_PROXIES` or a header your proxy sets to one address (`x-real-ip`, `cf-connecting-ip`).
+
 ## 0.1.3
 
 ### Patch Changes
