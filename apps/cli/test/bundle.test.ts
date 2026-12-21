@@ -54,8 +54,9 @@ describe("dist/index.js", () => {
     expect(bundled).toEqual(closureKeys());
   });
 
+  // The embedded template sources (shadcn/ui, Prism) follow under their own top-level heading.
   it("THIRD_PARTY_LICENSES.md lists exactly the bundled packages", () => {
-    const headings = thirdPartyLicenses(CLI)
+    const headings = (thirdPartyLicenses(CLI).split("\n# Embedded template sources\n")[0] ?? "")
       .split("\n")
       .filter((line) => line.startsWith("## "))
       .map((line) => line.slice(3))

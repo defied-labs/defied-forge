@@ -1,17 +1,37 @@
 // forge:slot auth-db-imports-first
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
 // forge:slot auth-db-imports
 import { assertAuthEnv, devBaseURL, list } from "./auth-env";
+import { onlyAuthEndpoints } from "./auth-rate-limit";
 import { socialProviders } from "./oauth";
+
+// Better Auth stores the name and image URL as sent: capped on sign-up and profile updates (422 above the limit).
+const MAX_LENGTH = { name: 100, image: 2048 };
+
+// The instance's endpoints for the rate-limit rule, set once it exists. Typed on its own: reading getAuth() inside the
+// options would make the instance's type depend on itself.
+let endpoints: Readonly<Record<string, { path?: string }>> = {};
+
+const profileLimits = createAuthMiddleware(async (ctx) => {
+  if (ctx.path !== "/sign-up/email" && ctx.path !== "/update-user") return;
+  const body: Record<string, unknown> = ctx.body ?? {};
+  for (const [field, max] of Object.entries(MAX_LENGTH)) {
+    const value = body[field];
+    if (typeof value === "string" && value.length > max) {
+      throw new APIError("UNPROCESSABLE_ENTITY", { message: `${field} is longer than ${max} characters.` });
+    }
+  }
+});
 
 // BETTER_AUTH_SECRET, BETTER_AUTH_URL and the client IP source are read from the environment (.env locally).
 function createAuth() {
   // Production settings are checked when the server starts (src/instrumentation.ts); again here, in case it runs
   // without instrumentation.
   assertAuthEnv();
-  return betterAuth({
+  const auth = betterAuth({
     // Development: BETTER_AUTH_URL on the dev server's port, so OAuth callbacks come back to it (`dev --port 3101`).
     // Production builds: undefined, Better Auth reads BETTER_AUTH_URL.
     baseURL: devBaseURL(),
@@ -28,11 +48,17 @@ function createAuth() {
     socialProviders: socialProviders(),
     // Email sign-ups aren't verified, so a GitHub/Google sign-in with the same email must never be linked to them
     // automatically: whoever registered that email with a password would get the account. Better Auth's default, pinned.
-    account: { accountLinking: { requireLocalEmailVerified: true } },
+    // OAuth access and refresh tokens encrypted with BETTER_AUTH_SECRET: a database dump doesn't hand them out.
+    account: { accountLinking: { requireLocalEmailVerified: true }, encryptOAuthTokens: true },
     // Counters in the database (rate_limit table), not in memory: limits survive restarts and hold across instances.
     // On in every production build: Better Auth's own default reads NODE_ENV at runtime, so NODE_ENV=staging on
     // `next start` would turn it off while the checks above (build-time NODE_ENV) still pass.
-    rateLimit: { enabled: process.env.NODE_ENV === "production", storage: "database" },
+    // Only Better Auth's own endpoints are counted: a request to any other /api/auth path writes no row (auth-rate-limit.ts).
+    rateLimit: {
+      enabled: process.env.NODE_ENV === "production",
+      storage: "database",
+      customRules: { "/**": onlyAuthEndpoints(() => endpoints) },
+    },
     advanced: {
       // Origin/CSRF checks and the callbackURL allow-list on in every production build: Better Auth's own default
       // turns them off when TEST is set or NODE_ENV is "test" at runtime, which `next start` and server.js accept.
@@ -47,9 +73,12 @@ function createAuth() {
         ipv6Subnet: 48,
       },
     },
+    hooks: { before: profileLimits },
     // Keep last: lets Server Actions set the session cookie.
     plugins: [nextCookies()],
   });
+  endpoints = auth.api;
+  return auth;
 }
 
 export type Auth = ReturnType<typeof createAuth>;

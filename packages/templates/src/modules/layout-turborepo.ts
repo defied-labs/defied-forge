@@ -34,7 +34,6 @@ function rootPackage(config: ProjectConfig): PackageFragment {
             "db:push": "turbo run db:push",
             "db:generate": "turbo run db:generate",
             "db:migrate": "turbo run db:migrate",
-            "db:studio": "turbo run db:studio",
           }
         : {}),
     },

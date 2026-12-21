@@ -1,7 +1,7 @@
-import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { type EmbeddedLicense, installTool, runTool, toolLicense } from "./sync-tools.ts";
 import { SHADCN_CLI_VERSION, SHADCN_COMPONENTS, VERSIONS } from "./versions.ts";
 
 /** Files the snapshot keeps, relative to the project root (components are listed separately). */
@@ -13,6 +13,8 @@ export type ShadcnSnapshot = Readonly<{
   components: string[];
   /** Every dependency the CLI added to package.json (names only: versions are pinned in versions.ts). */
   dependencies: string[];
+  /** Kept in licenses/shadcn-ui.json: the components are shadcn/ui's code, embedded in the CLI. */
+  license: EmbeddedLicense;
 }>;
 
 /** The smallest Next + Tailwind 4 project `shadcn init` accepts, at the versions generated projects use. */
@@ -36,35 +38,17 @@ function writeScratchProject(dir: string): void {
 }
 
 /**
- * Build-time only (scripts/sync-shadcn.mts and the opt-in snapshot test): runs the pinned shadcn CLI in a scratch
- * Next project and returns where its output landed. Needs the network (npx downloads the CLI, which also installs
- * the components' dependencies). Caller removes `dir`.
+ * Build-time only (scripts/sync-shadcn.mts and the opt-in snapshot test): runs the pinned shadcn CLI (installed from
+ * sync-tools/shadcn's lockfile) in a scratch Next project and returns where its output landed. Needs the network: the
+ * CLI also installs the components' dependencies (install scripts off, src/sync-tools.ts). Caller removes `dir`.
  */
 export function shadcnSnapshot(): ShadcnSnapshot {
+  const tool = installTool("shadcn");
   const dir = mkdtempSync(join(tmpdir(), "forge-shadcn-"));
   try {
     writeScratchProject(dir);
-    const args = [
-      "--yes",
-      `shadcn@${SHADCN_CLI_VERSION}`,
-      "init",
-      "--base",
-      "radix",
-      "--no-monorepo",
-      "--no-rtl",
-      "--yes",
-      ...SHADCN_COMPONENTS,
-    ];
-    // npx is npx.cmd on Windows, which Node only spawns through a shell. Every argument is a constant.
-    // CI=1 and no stdin: the CLI must never wait on a prompt.
-    const result = spawnSync("npx", args, {
-      cwd: dir,
-      encoding: "utf8",
-      input: "",
-      env: { ...process.env, CI: "1" },
-      shell: process.platform === "win32",
-    });
-    if (result.status !== 0) throw new Error(`shadcn failed (${result.status}):\n${result.stderr || result.stdout}`);
+    const args = ["init", "--base", "radix", "--no-monorepo", "--no-rtl", "--yes", ...SHADCN_COMPONENTS];
+    runTool(tool, "shadcn", args, dir);
     const components = readdirSync(join(dir, "src/components/ui"))
       .filter((file) => file.endsWith(".tsx"))
       .sort();
@@ -73,9 +57,12 @@ export function shadcnSnapshot(): ShadcnSnapshot {
     const dependencies = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies })
       .filter((name) => !scratch.has(name))
       .sort();
-    return { dir, version: SHADCN_CLI_VERSION, components, dependencies };
+    const license = toolLicense(tool, "shadcn", "shadcn/ui");
+    return { dir, version: SHADCN_CLI_VERSION, components, dependencies, license };
   } catch (error) {
     rmSync(dir, { recursive: true, force: true });
     throw error;
+  } finally {
+    rmSync(tool, { recursive: true, force: true });
   }
 }

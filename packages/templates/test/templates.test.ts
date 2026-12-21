@@ -21,7 +21,7 @@ import { describe, expect, it } from "vitest";
 import { generateProject, MODULES, PNPM_VERSION, VERSIONS } from "../src";
 import { collectTemplateFiles, renderFilesModule } from "../src/embed";
 import { TEMPLATE_FILES } from "../src/generated/files";
-import { MIGRATION_DIALECTS, type MigrationDialect, migrationInputHash } from "../src/migrations";
+import { MIGRATION_DIALECTS, type MigrationDialect, migrationInputHash, migrationOutputHash } from "../src/migrations";
 import MIGRATIONS_LOCK from "../src/migrations.lock.json";
 import { UI_GENERATED_PATHS } from "../src/ui";
 
@@ -100,12 +100,12 @@ describe("golden: the default stack", () => {
       /export async function register\(\)[\s\S]*assertAuthEnv\(\);[\s\S]*process\.exit\(1\)/,
     );
     const auth = tree.get("src/lib/auth.ts") ?? "";
-    expect(auth).toMatch(/function createAuth\(\) \{[^}]*?assertAuthEnv\(\);\s*return betterAuth\(/);
+    expect(auth).toMatch(/function createAuth\(\) \{[^}]*?assertAuthEnv\(\);\s*const auth = betterAuth\(/);
     // Development: OAuth callbacks follow the dev server's port (devBaseURL); the startup log says what to register.
     expect(auth).toContain("baseURL: devBaseURL(),");
     expect(tree.get("src/instrumentation.ts")).toMatch(/devOAuthNotice\(enabledProviders\(\)\)/);
     // Rate limiting follows the build-time NODE_ENV, like the checks: a runtime NODE_ENV can't turn it off.
-    expect(auth).toContain('rateLimit: { enabled: process.env.NODE_ENV === "production", storage: "database" }');
+    expect(auth).toMatch(/rateLimit: \{\s*enabled: process\.env\.NODE_ENV === "production",\s*storage: "database",/);
     // Better Auth skips origin checks when TEST is set at runtime; pinned on in production builds.
     expect(auth).toContain('disableOriginCheck: process.env.NODE_ENV === "production" ? false : undefined,');
     expect(auth).toContain("ipv6Subnet: 48,");
@@ -432,12 +432,88 @@ function allConfigs(): ProjectConfig[] {
   return configs;
 }
 
+// The app and its migrations used to connect as the image's superuser: SQL injection or a leaked URL then meant
+// `COPY ... TO PROGRAM` (commands in the container). They use an `app` role that owns the database and nothing more.
+describe("compose Postgres: the app connects without superuser", () => {
+  it.each(["single", "turborepo"] as const)("%s", (layout) => {
+    const { tree } = generateProject({ ...DEFAULT_STACK, layout, addons: ["docker"] });
+    const compose = tree.get("compose.yaml") ?? "";
+    const urls = [...compose.matchAll(/DATABASE_URL: (\S+)/g)].map((match) => match[1]);
+    expect(urls.length).toBeGreaterThan(1);
+    for (const url of urls) expect(url).toBe("postgres://app:app@db:5432/app");
+    expect(compose).toContain("target: /docker-entrypoint-initdb.d/app-role.sql");
+    expect(compose).toMatch(/CREATE ROLE app LOGIN PASSWORD 'app' NOSUPERUSER NOCREATEDB NOCREATEROLE;/);
+    expect(compose).toMatch(/ALTER DATABASE app OWNER TO app;/);
+    expect(tree.get(".env.example")).toMatch(/^DATABASE_URL=postgres:\/\/app:app@localhost:5432\/app$/m);
+  });
+});
+
+describe("next.config.ts: security headers on every response", () => {
+  it.each(["single", "turborepo"] as const)("%s", (layout) => {
+    const { tree } = generateProject({ ...DEFAULT_STACK, layout, addons: ["docker"] });
+    const config = tree.get(layout === "single" ? "next.config.ts" : "apps/web/next.config.ts") ?? "";
+    expect(config).toContain("poweredByHeader: false,");
+    expect(config).toMatch(/source: "\/:path\*"/);
+    for (const header of ["X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy", "Strict-Transport-Security"])
+      expect(config, header).toContain(`key: "${header}"`);
+    expect(config).toContain(`value: "frame-ancestors 'none'"`);
+    // HSTS only in production builds.
+    expect(config).toMatch(/process\.env\.NODE_ENV === "production"[\s\S]*Strict-Transport-Security/);
+  });
+});
+
+// With either setting, a client that reaches the app's port directly sends its own header (or its own
+// x-forwarded-for, which Next passes on as sent) and picks its IP: the README must say so for both, and how to bind.
+describe("README, Deploying: the proxy must be the only way in", () => {
+  it("says it for AUTH_IP_HEADER and TRUSTED_PROXIES, with how to keep the port private", () => {
+    const readme = generateProject(DEFAULT_STACK).tree.get("README.md") ?? "";
+    const deploying = readme.slice(readme.indexOf("### Deploying"));
+    expect(deploying).toMatch(/AUTH_IP_HEADER[\s\S]*TRUSTED_PROXIES[\s\S]*only way to reach the app/);
+    expect(deploying).toMatch(/next start -H 127\.0\.0\.1/);
+    expect(deploying).toMatch(/HOSTNAME=127\.0\.0\.1/);
+    expect(deploying).toMatch(/-p 127\.0\.0\.1:3000:3000/);
+  });
+});
+
+// drizzle-kit studio (every version up to 1.0.0-rc.6) answers any website with `Access-Control-Allow-Origin: *` and
+// Private Network Access allowed, and runs whatever SQL it is sent: a page open in the browser reads or rewrites the
+// database (with the compose superuser, runs commands). No project ships a script for it.
+describe("drizzle-kit studio", () => {
+  it("is no script in any generated project, and the README says why", () => {
+    const configs = allConfigs().filter((config) => config.database !== "none");
+    expect(configs.length).toBeGreaterThan(0);
+    for (const config of configs) {
+      const { tree } = generateProject(config);
+      for (const [path, content] of tree)
+        if (path.endsWith("package.json")) expect(content, `${config.layout} ${path}`).not.toMatch(/studio/);
+      expect(tree.get("README.md"), config.layout).toMatch(/drizzle-kit studio[\s\S]*any website/);
+    }
+  });
+});
+
 describe("production: migrations on deploy, rate limits in the database", () => {
   it("the shipped migrations match the auth schemas (run `pnpm --filter @defied-forge/templates sync:migrations`)", () => {
     for (const dialect of Object.keys(MIGRATION_DIALECTS) as MigrationDialect[]) {
       const files = TEMPLATE_FILES[MIGRATION_DIALECTS[dialect].schemaTemplate] as Record<string, string>;
       expect(migrationInputHash(dialect, files["src/db/auth-schema.ts"] ?? "", VERSIONS), dialect).toBe(
-        MIGRATIONS_LOCK[dialect],
+        MIGRATIONS_LOCK[dialect].input,
+      );
+    }
+  });
+
+  // The SQL itself is locked too: a statement appended to 0000_init.sql (or a changed journal) ships to every project.
+  it("the shipped migration files are the ones sync:migrations wrote", () => {
+    for (const dialect of Object.keys(MIGRATION_DIALECTS) as MigrationDialect[]) {
+      const shipped = TEMPLATE_FILES[`migrations-${dialect}`] as Record<string, string>;
+      expect(Object.keys(shipped), dialect).toContain("drizzle/0000_init.sql");
+      expect(migrationOutputHash(shipped), dialect).toBe(MIGRATIONS_LOCK[dialect].sql);
+      const tampered = {
+        ...shipped,
+        "drizzle/0000_init.sql": `${shipped["drizzle/0000_init.sql"]}\nGRANT ALL ON ALL TABLES IN SCHEMA public TO PUBLIC;`,
+      };
+      expect(migrationOutputHash(tampered), dialect).not.toBe(MIGRATIONS_LOCK[dialect].sql);
+      expect(migrationOutputHash({ ...shipped, "drizzle/0001_x.sql": "" }), dialect).not.toBe(
+        MIGRATIONS_LOCK[dialect].sql,
       );
     }
   });
@@ -448,8 +524,16 @@ describe("production: migrations on deploy, rate limits in the database", () => 
     expect(withAuth.get("drizzle/0000_init.sql")).toContain('CREATE TABLE "user"');
     expect(JSON.parse(withAuth.get("drizzle/meta/_journal.json") ?? "").entries).toHaveLength(1);
 
+    // Better Auth prunes expired counters with `DELETE ... WHERE last_request < cutoff` on every new window.
+    expect(withAuth.get("drizzle/0000_init.sql")).toContain(
+      'CREATE INDEX "rate_limit_last_request_idx" ON "rate_limit" USING btree ("last_request")',
+    );
+
     const turbo = generateProject({ ...DEFAULT_STACK, layout: "turborepo", database: "sqlite-drizzle" }).tree;
     expect(turbo.get("packages/db/drizzle/0000_init.sql")).toContain("CREATE TABLE `rate_limit`");
+    expect(turbo.get("packages/db/drizzle/0000_init.sql")).toContain(
+      "CREATE INDEX `rate_limit_last_request_idx` ON `rate_limit` (`last_request`)",
+    );
 
     const noAuth = generateProject({ ...DEFAULT_STACK, auth: "none" }).tree;
     expect([...noAuth.keys()].filter((path) => path.startsWith("drizzle/"))).toEqual(["drizzle/meta/_journal.json"]);
@@ -481,13 +565,16 @@ describe("production: migrations on deploy, rate limits in the database", () => 
   });
 
   it("Better Auth keeps its rate-limit counters in the database, with the table in both schemas", () => {
-    expect(generateProject(DEFAULT_STACK).tree.get("src/lib/auth.ts")).toContain(
-      'rateLimit: { enabled: process.env.NODE_ENV === "production", storage: "database" }',
+    const auth = generateProject(DEFAULT_STACK).tree.get("src/lib/auth.ts") ?? "";
+    expect(auth).toMatch(/rateLimit: \{\s*enabled: process\.env\.NODE_ENV === "production",\s*storage: "database",/);
+    expect(auth).toContain('customRules: { "/**": onlyAuthEndpoints(() => endpoints) }');
+    expect(auth).toContain("endpoints = auth.api;");
+    expect(auth).toContain("encryptOAuthTokens: true");
+    expect(auth).toContain("hooks: { before: profileLimits }");
+    expect(generateProject(DEFAULT_STACK).tree.get("src/db/auth-schema.ts")).toMatch(/pgTable\(\s*"rate_limit"/);
+    expect(generateProject({ ...DEFAULT_STACK, database: "sqlite-drizzle" }).tree.get("src/db/auth-schema.ts")).toMatch(
+      /sqliteTable\(\s*"rate_limit"/,
     );
-    expect(generateProject(DEFAULT_STACK).tree.get("src/db/auth-schema.ts")).toContain('pgTable("rate_limit"');
-    expect(
-      generateProject({ ...DEFAULT_STACK, database: "sqlite-drizzle" }).tree.get("src/db/auth-schema.ts"),
-    ).toContain('sqliteTable("rate_limit"');
   });
 });
 
@@ -569,7 +656,7 @@ describe("Turborepo: web, API and the shared database", () => {
     const compose = generateProject(turbo).tree.get("compose.yaml") ?? "";
     expect(compose).toMatchSnapshot();
     expect(compose).toContain("API_URL: http://api:4000");
-    expect(compose.match(/DATABASE_URL: postgres:\/\/postgres:postgres@db:5432\/app/g)?.length).toBe(3); // app, api, migrate
+    expect(compose.match(/DATABASE_URL: postgres:\/\/app:app@db:5432\/app/g)?.length).toBe(3); // app, api, migrate
     expect(compose).toContain("working_dir: /app/packages/db");
     expect(compose).toContain('- "127.0.0.1:4000:4000"');
     expect(compose).not.toMatch(/- "\d+:\d+"/);
@@ -662,4 +749,22 @@ describe("setup-node in generated CI", () => {
       expect(step).toMatch(/^ +package-manager-cache: false$/m);
     },
   );
+});
+
+// The Vitest addon's tests must test generated code: an auth project ships the tests of its production guards.
+describe("tests shipped with the vitest addon", () => {
+  const AUTH_STACK: ProjectConfig = { ...DEFAULT_STACK, database: "sqlite-drizzle", auth: "better-auth" };
+  it.each(LAYOUTS)("%s: an auth project ships auth-env.test.ts next to auth-env.ts", (layout) => {
+    const { tree } = generateProject({ ...AUTH_STACK, layout, addons: ["vitest"] });
+    const lib = layout === "turborepo" ? "apps/web/src/lib" : "src/lib";
+    expect(tree.has(`${lib}/auth-env.ts`)).toBe(true);
+    const shipped = TEMPLATE_FILES["auth-better-auth"]["src/lib/auth-env.test.ts"];
+    expect(shipped).toMatch(/from "\.\/auth-env"/);
+    expect(tree.get(`${lib}/auth-env.test.ts`)).toBe(shipped);
+  });
+
+  it("without the vitest addon the test isn't shipped (vitest isn't installed)", () => {
+    const { tree } = generateProject({ ...AUTH_STACK, addons: [] });
+    expect([...tree.keys()].filter((path) => path.endsWith(".test.ts"))).toEqual([]);
+  });
 });

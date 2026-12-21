@@ -1,9 +1,13 @@
 /**
  * Publishes @defied/forge-cli to npm, from the release workflow (changesets/action's `publish` step).
  *
- *   node scripts/publish-cli.mjs              # build, stage, publish with provenance, tag (skips if the version exists)
+ *   node scripts/publish-cli.mjs              # build, stage, publish with provenance (skips if the version exists)
  *   node scripts/publish-cli.mjs --pack       # build and stage only; prints the path of the .tgz npm would publish
- *   node scripts/publish-cli.mjs --from-stage # publish .release/package (staged by --pack in another job), tag
+ *   node scripts/publish-cli.mjs --digest     # print the SHA-256 of the staged folder (build-cli's job output)
+ *   node scripts/publish-cli.mjs --from-stage # publish .release/package (staged by --pack in another job); needs
+ *                                             # FORGE_STAGE_SHA256 = what --digest printed there.
+ *
+ * Tags and GitHub releases come from release.yml's `tag` job (git and gh, for the commit npm says it published).
  *
  * Staging copies dist/, README.md and LICENSE with a manifest stripped of devDependencies and scripts. Every runtime
  * package is bundled into dist/ (apps/cli/tsup.config.ts), so the published manifest has no dependencies at all:
@@ -12,10 +16,22 @@
  *
  * --from-stage trusts nothing in the staged folder but dist/: the manifest, file list, README, LICENSE and
  * THIRD_PARTY_LICENSES.md must equal
- * what this checkout stages, and npm runs no lifecycle scripts while publishing.
+ * what this checkout stages, and npm runs no lifecycle scripts while publishing. dist/ can't be compared (it is built in
+ * the other job): it must hash to the digest build-cli handed over as a job output, which no other job can rewrite.
  */
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -123,6 +139,42 @@ export function verifyStage(stage, { root = ROOT, manifest = computeManifest(roo
     );
 }
 
+/** The staged regular files, as sorted `/`-separated paths; anything else (a link, a device) is refused. */
+function stageFiles(stage, dir = "") {
+  return readdirSync(join(stage, dir))
+    .sort()
+    .flatMap((entry) => {
+      const path = dir ? `${dir}/${entry}` : entry;
+      const stats = lstatSync(join(stage, path));
+      if (stats.isDirectory()) return stageFiles(stage, path);
+      if (!stats.isFile()) throw new Error(`refusing to hash ${JSON.stringify(path)}: not a regular file`);
+      return [path];
+    });
+}
+
+/**
+ * SHA-256 of the staged folder: every file's path, length and bytes, in path order (lengths keep file boundaries, so
+ * bytes moved from one file to the next change it). Empty folders don't count: npm doesn't ship them.
+ */
+export function stageDigest(stage) {
+  const hash = createHash("sha256");
+  for (const path of stageFiles(stage)) {
+    const bytes = readFileSync(join(stage, path));
+    hash.update(`${JSON.stringify(path)} ${bytes.length}\n`);
+    hash.update(bytes);
+  }
+  return hash.digest("hex");
+}
+
+/** Refuses a stage that doesn't hash to `expected`, the digest build-cli computed before uploading it. */
+export function verifyStageDigest(stage, expected) {
+  if (typeof expected !== "string" || !/^[0-9a-f]{64}$/.test(expected))
+    throw new Error("FORGE_STAGE_SHA256 must be build-cli's stage digest (64 lowercase hex characters)");
+  const actual = stageDigest(stage);
+  if (actual !== expected)
+    throw new Error(`refusing to publish: the stage's digest ${actual} differs from build-cli's ${expected}`);
+}
+
 function stagePackage(root, stageRoot, stage) {
   const cliDir = cliDirOf(root);
   const manifest = computeManifest(root);
@@ -144,47 +196,50 @@ function alreadyPublished(name, version) {
   return result.status === 0 && result.stdout.trim() === version;
 }
 
+/** Packs the staged folder and prints the path of the .tgz npm would publish. */
+function pack(stageRoot, stage) {
+  run("npm", ["pack", "--ignore-scripts", "--pack-destination", stageRoot], {
+    cwd: stage,
+    stdio: ["ignore", "ignore", "inherit"],
+  });
+  const tarball = readdirSync(stageRoot).find((file) => file.endsWith(".tgz"));
+  if (!tarball) throw new Error("npm pack produced no tarball");
+  console.log(join(stageRoot, tarball));
+}
+
+/** Publishes `dir` with provenance, unless the version is already on npm (a re-run). */
+function publish(manifest, dir) {
+  if (alreadyPublished(manifest.name, manifest.version)) {
+    console.log(`${manifest.name}@${manifest.version} is already on npm: nothing to publish.`);
+    return;
+  }
+  // Provenance links the package to this workflow run; it needs the GitHub OIDC token (id-token: write).
+  // --ignore-scripts: npm would otherwise run prepublishOnly/prepack/prepare/publish from the staged manifest here,
+  // in the job that holds the OIDC token.
+  run("npm", ["publish", "--access", "public", "--provenance", "--ignore-scripts"], { cwd: dir });
+}
+
 function main(argv) {
   const stageRoot = join(ROOT, ".release");
   const stage = join(stageRoot, "package");
-  // --from-stage only: where the staged package was downloaded (tests point it at a temporary copy).
-  const { FORGE_STAGE_DIR: stageDir } = process.env;
-  const fromStageDir = stageDir ? resolve(stageDir) : stage;
-  const packOnly = argv.includes("--pack");
-  // The release workflow builds and stages in an unprivileged job, then publishes that staged folder here: it must be
-  // exactly what this checkout stages (dist/ aside), whatever the artifact says.
-  const fromStage = argv.includes("--from-stage");
-  let published;
-  if (fromStage) {
-    published = computeManifest(ROOT);
-    verifyStage(fromStageDir, { root: ROOT, manifest: published });
+  // Where the staged package is (tests point it at a temporary copy); --pack always stages into .release/package.
+  const { FORGE_STAGE_DIR: stageDir, FORGE_STAGE_SHA256: expectedDigest } = process.env;
+  const stagedDir = stageDir ? resolve(stageDir) : stage;
+  if (argv.includes("--digest")) {
+    console.log(stageDigest(stagedDir));
+  } else if (argv.includes("--from-stage")) {
+    // The publish job publishes the folder build-cli staged: exactly what this checkout stages (dist/ aside), with
+    // the bytes build-cli hashed, whatever the artifact says.
+    const manifest = computeManifest(ROOT);
+    verifyStage(stagedDir, { root: ROOT, manifest });
+    verifyStageDigest(stagedDir, expectedDigest);
+    publish(manifest, stagedDir);
+  } else if (argv.includes("--pack")) {
+    stagePackage(ROOT, stageRoot, stage);
+    pack(stageRoot, stage);
   } else {
-    published = stagePackage(ROOT, stageRoot, stage);
+    publish(stagePackage(ROOT, stageRoot, stage), stage);
   }
-  if (packOnly) {
-    run("npm", ["pack", "--ignore-scripts", "--pack-destination", stageRoot], {
-      cwd: stage,
-      stdio: ["ignore", "ignore", "inherit"],
-    });
-    const tarball = readdirSync(stageRoot).find((file) => file.endsWith(".tgz"));
-    if (!tarball) throw new Error("npm pack produced no tarball");
-    console.log(join(stageRoot, tarball));
-    return;
-  }
-  if (alreadyPublished(published.name, published.version)) {
-    console.log(`${published.name}@${published.version} is already on npm: nothing to publish.`);
-  } else {
-    // Provenance links the package to this workflow run; it needs the GitHub OIDC token (id-token: write).
-    // --ignore-scripts: npm would otherwise run prepublishOnly/prepack/prepare/publish from the staged manifest here,
-    // in the job that holds the publish and repository tokens.
-    run("npm", ["publish", "--access", "public", "--provenance", "--ignore-scripts"], {
-      cwd: fromStage ? fromStageDir : stage,
-    });
-  }
-  // Also after a re-run that found the version already published: a run that published but failed before tagging
-  // must still get its tag. `changeset tag` skips existing tags and prints the "New tag:" lines that
-  // changesets/action turns into GitHub releases (printing our own as well would create each release twice).
-  run("pnpm", ["changeset", "tag"], { cwd: ROOT });
 }
 
 const invokedDirectly =

@@ -13,7 +13,7 @@ const MIGRATE_DONE = `  migrate:
 export function composeDatabase(config: ProjectConfig): ComposeDatabase | undefined {
   if (config.database === "postgres-drizzle") {
     return {
-      environment: "DATABASE_URL: postgres://postgres:postgres@db:5432/app",
+      environment: "DATABASE_URL: postgres://app:app@db:5432/app",
       rest: `depends_on:
   db:
     condition: service_healthy

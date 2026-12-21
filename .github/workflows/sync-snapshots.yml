@@ -1,0 +1,98 @@
+name: Sync template snapshots
+
+# Weekly (and by hand): runs the pinned shadcn and Prism CLIs (sync:shadcn, sync:prism) and opens or updates a PR when
+# what they write changed. It no longer runs on PRs: shadcn's hosted registry can change the output of the same CLI
+# version and turn an unrelated PR red. Checked by packages/templates/test/sync-workflow.test.ts.
+#
+# Two jobs on purpose. `sync` runs the third-party CLIs (installed from sync-tools/*/package-lock.json, no install
+# scripts, no token in their environment) with a read-only token and uploads the diff. `pr` holds the write token,
+# runs no package code at all and applies only paths under the template snapshots.
+# A PR opened with GITHUB_TOKEN doesn't trigger other workflows: close and reopen it (or push to it) to run CI.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-snapshots
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Run the pinned CLIs
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          # setup-node >= 5 turns the cache on by itself when package.json has "packageManager"; nothing is installed.
+          package-manager-cache: false
+      # Node built-ins and type stripping only: no workspace install.
+      - run: node packages/templates/scripts/sync-shadcn.mts
+      - run: node packages/templates/scripts/sync-prism.mts
+      - run: node packages/templates/scripts/embed.mts
+      - id: diff
+        run: |
+          git add -A packages/templates
+          git diff --cached --binary --no-renames > "$RUNNER_TEMP/snapshots.patch"
+          if [ -s "$RUNNER_TEMP/snapshots.patch" ]; then echo "changed=true"; else echo "changed=false"; fi >> "$GITHUB_OUTPUT"
+      - id: upload
+        if: steps.diff.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: snapshots-patch
+          path: ${{ runner.temp }}/snapshots.patch
+          if-no-files-found: error
+          retention-days: 7
+
+  pr:
+    name: Open or update the PR
+    needs: sync
+    if: needs.sync.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # By id: what sync uploaded, not whatever carries the name now.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sync.outputs.artifact-id }}
+          path: ${{ runner.temp }}/snapshots
+      - name: Apply only template snapshot paths
+        run: |
+          git apply --index "$RUNNER_TEMP/snapshots/snapshots.patch"
+          # Symlinks, submodules or mode changes could point a template at anything on a user's machine.
+          if git diff --cached --summary | grep -E 'mode (120000|160000)|mode change'; then
+            echo "::error::refusing a symlink, submodule or mode change"; exit 1
+          fi
+          outside=$(git diff --cached --name-only --no-renames | grep -Ev '^packages/templates/(templates/ui-shadcn/|templates/ui-prism/|licenses/(shadcn-ui|defied-prism)\.json$|src/generated/files\.ts$)' || true)
+          if [ -n "$outside" ]; then
+            echo "::error::refusing paths outside the template snapshots"; printf '%s\n' "$outside"; exit 1
+          fi
+      - name: Push and open the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c sync/template-snapshots
+          git commit -m "[*] Template snapshots: what the pinned shadcn and Prism CLIs write now"
+          git push --force origin sync/template-snapshots
+          # An open PR only: a merged or closed one would otherwise hide new drift.
+          [ -n "$(gh pr list --head sync/template-snapshots --state open --json number --jq '.[].number')" ] ||
+            gh pr create --base main --head sync/template-snapshots \
+            --title "Template snapshots from the pinned shadcn and Prism CLIs" \
+            --body "Opened by sync-snapshots.yml: the pinned CLIs now write something else. Review the diff, then close and reopen this PR to run CI (PRs opened with GITHUB_TOKEN don't trigger workflows)."

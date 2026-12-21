@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -23,6 +23,19 @@ describe("writeProject (real filesystem)", () => {
       "export default function Page() {}\n",
     );
     expect(readdirSync(cwd)).toEqual(["shop"]);
+  });
+
+  it.skipIf(process.platform === "win32")("creates the private files readable by their owner only", async () => {
+    const tree = new Map([
+      [".env", "SECRET=x\n"],
+      ["apps/api/.env", "SECRET=y\n"],
+      ["README.md", "# shop\n"],
+    ]);
+    const result = await writeProject(join(cwd, "shop"), tree, { privateFiles: new Set([".env", "apps/api/.env"]) });
+    expect(result.ok).toBe(true);
+    for (const path of [".env", "apps/api/.env"])
+      expect(statSync(join(cwd, "shop", path)).mode & 0o777, path).toBe(0o600);
+    expect(statSync(join(cwd, "shop", "README.md")).mode & 0o044).not.toBe(0);
   });
 
   it("refuses an unsafe path before touching the disk", async () => {

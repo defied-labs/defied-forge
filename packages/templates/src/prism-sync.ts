@@ -1,15 +1,16 @@
-import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { type EmbeddedLicense, installTool, runTool, toolLicense } from "./sync-tools.ts";
 import { PRISM_CLI_VERSION, PRISM_COMPONENTS, VERSIONS } from "./versions.ts";
 
 /**
  * Build-time only (scripts/sync-prism.mts and the opt-in snapshot test): runs the
- * pinned prism-cli in a scratch project and returns where its output landed.
- * Needs the network (npx downloads the CLI). Caller removes `dir`.
+ * pinned prism-cli (installed from sync-tools/prism's lockfile) in a scratch project
+ * and returns where its output landed. Needs the network. Caller removes `dir`.
  */
-export function prismSnapshot(): { dir: string; version: string; components: string[] } {
+export function prismSnapshot(): { dir: string; version: string; components: string[]; license: EmbeddedLicense } {
+  const tool = installTool("prism");
   const dir = mkdtempSync(join(tmpdir(), "forge-prism-"));
   try {
     writeFileSync(
@@ -21,8 +22,6 @@ export function prismSnapshot(): { dir: string; version: string; components: str
       }),
     );
     const args = [
-      "--yes",
-      `@defied/prism-cli@${PRISM_CLI_VERSION}`,
       "init",
       "--yes",
       "--framework",
@@ -38,15 +37,17 @@ export function prismSnapshot(): { dir: string; version: string; components: str
       "--add",
       ...PRISM_COMPONENTS,
     ];
-    // npx is npx.cmd on Windows, which Node only spawns through a shell. Every argument is a constant.
-    const result = spawnSync("npx", args, { cwd: dir, encoding: "utf8", shell: process.platform === "win32" });
-    if (result.status !== 0) throw new Error(`prism-cli failed (${result.status}):\n${result.stderr || result.stdout}`);
+    runTool(tool, "@defied/prism-cli", args, dir);
     const components = readdirSync(join(dir, "src/components/ui"))
       .filter((file) => file.endsWith(".tsx"))
       .sort();
-    return { dir, version: PRISM_CLI_VERSION, components };
+    // Kept in licenses/defied-prism.json: the components are Prism's code, embedded in the CLI.
+    const license = toolLicense(tool, "@defied/prism-cli", "Defied Prism");
+    return { dir, version: PRISM_CLI_VERSION, components, license };
   } catch (error) {
     rmSync(dir, { recursive: true, force: true });
     throw error;
+  } finally {
+    rmSync(tool, { recursive: true, force: true });
   }
 }

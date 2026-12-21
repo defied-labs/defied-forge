@@ -3,7 +3,7 @@ packages:
   - packages/*
 catalog:
   dotenv: ^17.4.2
-  zod: ^4.6.5
+  zod: 4.6.7
 # @inkjs/ui and ink-testing-library import react/ink without declaring them as peers,
 # so pnpm resolved the hoisted React (apps/web) and Ink crashed with "Invalid hook call".
 packageExtensions:
@@ -16,3 +16,7 @@ packageExtensions:
       react: ">=18"
 onlyBuiltDependencies:
   - esbuild
+# Supply chain: resolve only versions published 7+ days ago (hijacked releases are usually pulled by then), and refuse
+# a version that lost the trust evidence (trusted publishing, provenance) its earlier releases had.
+minimumReleaseAge: 10080
+trustPolicy: no-downgrade

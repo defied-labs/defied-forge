@@ -13,8 +13,8 @@ export const list = (value: string | undefined) => {
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
 // Narrowest prefix a proxy range may have. Wider ranges hold addresses anyone can rent (a cloud VM, a free IPv6
-// tunnel): trusted as a proxy, such an address picks its own client IP. Cloudflare's widest IPv6 ranges are /32.
-const MIN_PREFIX = { ipv4: 8, ipv6: 32 };
+// tunnel): trusted as a proxy, such an address picks its own client IP. Cloudflare publishes 2a06:98c0::/29.
+const MIN_PREFIX = { ipv4: 8, ipv6: 29 };
 
 /**
  * An entry whose CIDR range is wider than MIN_PREFIX. IPv4 or IPv6 as Better Auth reads it: normalizeIP turns
@@ -58,6 +58,11 @@ function isLocalURL(value: string | undefined): boolean {
   return url?.protocol === "http:" && LOCALHOST.has(url.hostname);
 }
 
+/** Whether a URL points at this machine, over http or https (a local TLS proxy). */
+function isLocalHost(value: string): boolean {
+  return URL.canParse(value) && LOCALHOST.has(new URL(value).hostname);
+}
+
 /** BETTER_AUTH_URL problems: unset, not a URL, or plain HTTP (the session cookie loses Secure) outside localhost. */
 function urlProblems(value: string | undefined): string[] {
   if (!value) return ["BETTER_AUTH_URL is not set: use the app's public URL (https://...)."];
@@ -65,6 +70,9 @@ function urlProblems(value: string | undefined): string[] {
   if (url?.protocol === "https:" || isLocalURL(value)) return [];
   return [`BETTER_AUTH_URL must be an https:// URL (http:// only for localhost): ${value} is not one.`];
 }
+
+// A random base64 or hex secret of 32+ characters has at least 16 distinct ones; "a" * 32 or "password" * 4 don't.
+const MIN_DISTINCT = 16;
 
 /** Secret problems. Better Auth prefers BETTER_AUTH_SECRETS when it is set, so that one would bypass these checks. */
 function secretProblems(env: NodeJS.ProcessEnv): string[] {
@@ -74,11 +82,26 @@ function secretProblems(env: NodeJS.ProcessEnv): string[] {
     problems.push(
       "BETTER_AUTH_SECRET must be a random value of at least 32 characters: generate one with openssl rand -base64 32.",
     );
+  } else if (new Set(secret).size < MIN_DISTINCT) {
+    problems.push(
+      `BETTER_AUTH_SECRET has fewer than ${MIN_DISTINCT} distinct characters, so it is guessable: generate one with openssl rand -base64 32.`,
+    );
   }
   if (env.BETTER_AUTH_SECRETS) {
     problems.push("BETTER_AUTH_SECRETS is not supported here: unset it and use BETTER_AUTH_SECRET.");
   }
   return problems;
+}
+
+/**
+ * Better Auth trusts every origin in BETTER_AUTH_TRUSTED_ORIGINS for callbackURL and CSRF checks: one variable away
+ * from letting another site (or http://localhost) post to the app. Extra origins go in auth.ts, where they're reviewed.
+ */
+function originProblems(env: NodeJS.ProcessEnv): string[] {
+  if (!env.BETTER_AUTH_TRUSTED_ORIGINS?.trim()) return [];
+  return [
+    "BETTER_AUTH_TRUSTED_ORIGINS is not supported here: unset it and list extra origins in trustedOrigins (src/lib/auth.ts).",
+  ];
 }
 
 /**
@@ -88,7 +111,7 @@ function secretProblems(env: NodeJS.ProcessEnv): string[] {
  * secret too: Better Auth refuses its public default only when NODE_ENV says production at runtime.
  */
 export function authEnvProblems(env: NodeJS.ProcessEnv = process.env): string[] {
-  const problems = [...urlProblems(env.BETTER_AUTH_URL), ...secretProblems(env)];
+  const problems = [...urlProblems(env.BETTER_AUTH_URL), ...secretProblems(env), ...originProblems(env)];
   const headers = list(env.AUTH_IP_HEADER) ?? [];
   const proxies = list(env.TRUSTED_PROXIES) ?? [];
   problems.push(...headerProblems(headers));
@@ -143,6 +166,12 @@ function developmentBuildAllowed(env: NodeJS.ProcessEnv): boolean {
  * reads "development", whatever the environment says when the server starts.
  */
 export function assertAuthEnv(env: NodeJS.ProcessEnv = process.env): void {
+  // `next dev` has rate limiting, origin checks and the checks below off: on a public URL it is an unguarded server.
+  if (process.env.__NEXT_DEV_SERVER === "1" && env.BETTER_AUTH_URL && !isLocalHost(env.BETTER_AUTH_URL)) {
+    throw new Error(
+      `next dev serves BETTER_AUTH_URL=${env.BETTER_AUTH_URL} with rate limiting and the production auth checks off. Use http://localhost under next dev; deploy with next build and next start.`,
+    );
+  }
   if (isDevelopmentBuild()) {
     if (developmentBuildAllowed(env)) return;
     throw new Error(
@@ -155,7 +184,7 @@ export function assertAuthEnv(env: NodeJS.ProcessEnv = process.env): void {
 }
 
 // What the CLI writes in .env. Only these follow the dev server's port: a value someone changed (another port for
-// port forwarding or docker -p, https://localhost behind a TLS proxy, a tunnel) says where the browser reaches the app.
+// port forwarding or docker -p, https://localhost behind a TLS proxy) says where the browser reaches the app.
 const DEFAULT_LOCAL_URLS = new Set(["http://localhost:3000/", "http://127.0.0.1:3000/"]);
 
 /** The base URL Better Auth would read from the environment, in its order; empty when none is set. */

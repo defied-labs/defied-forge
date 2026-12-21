@@ -13,7 +13,8 @@
     "embed": "node scripts/embed.mts",
     "sync:prism": "node scripts/sync-prism.mts && node scripts/embed.mts",
     "sync:shadcn": "node scripts/sync-shadcn.mts && node scripts/embed.mts",
-    "sync:migrations": "node scripts/sync-migrations.mts && node scripts/embed.mts"
+    "sync:migrations": "node scripts/sync-migrations.mts && node scripts/embed.mts",
+    "lock:sync-tools": "node scripts/lock-sync-tools.mts"
   },
   "dependencies": {
     "@defied-forge/generator": "workspace:*",

@@ -27,6 +27,26 @@ const { bundledClosure } = (await import(
 )) as { bundledClosure: (cliDir: string) => Map<string, Manifest> };
 const runtimeClosure = () => bundledClosure(root);
 
+/** pnpm-workspace.yaml's `catalog:` entries (one `name: range` per line, two-space indented). */
+const catalog = Object.fromEntries(
+  [
+    ...(
+      /^catalog:\n((?: {2}.+\n)+)/m.exec(readFileSync(join(root, "..", "..", "pnpm-workspace.yaml"), "utf8"))?.[1] ?? ""
+    ).matchAll(/^ {2}("?)([^":]+)\1: (.+)$/gm),
+  ].map((match) => [match[2], match[3]?.trim()]),
+);
+
+describe("bundled packages", () => {
+  // A range would let a lockfile refresh bring a new patch into dist/ unnoticed: bundle.test proves the set of
+  // packages, not their versions. Bumping one is an explicit edit (and its licence is checked again).
+  it.each(BUNDLED)("%s is pinned to the exact version installed", (name) => {
+    const declared = cli.devDependencies?.[name] ?? "";
+    const range = declared === "catalog:" ? (catalog[name] ?? "") : declared;
+    const installed = readManifest(join(root, "node_modules", name)).version;
+    expect(range, `${name}: ${declared}`).toBe(installed);
+  });
+});
+
 describe("published package.json (@defied/forge-cli)", () => {
   // The oldest Node the CLI accepts must run every package it loads: npm only warns on engines, so a lower minimum
   // means failures at runtime instead of a clear "unsupported Node" warning at install.

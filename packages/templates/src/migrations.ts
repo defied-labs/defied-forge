@@ -14,7 +14,7 @@ export type MigrationDialect = keyof typeof MIGRATION_DIALECTS;
 
 /**
  * What the shipped SQL was generated from: the schema source and the drizzle versions. src/migrations.lock.json holds
- * it per dialect, and the templates test fails when the schema changes without `sync:migrations`.
+ * it per dialect (`input`), and the templates test fails when the schema changes without `sync:migrations`.
  */
 export function migrationInputHash(
   dialect: MigrationDialect,
@@ -26,4 +26,18 @@ export function migrationInputHash(
       `${dialect}\0${versions["drizzle-kit"]}\0${versions["drizzle-orm"]}\0${schemaSource.replaceAll("\r\n", "\n")}`,
     )
     .digest("hex");
+}
+
+/**
+ * What sync:migrations wrote: every file of templates/migrations-<dialect>/ (paths relative to it, `/`-separated), in
+ * path order, with their lengths so bytes can't move between files. src/migrations.lock.json holds it per dialect
+ * (`sql`): an edited or added migration fails the templates test instead of shipping to every project.
+ */
+export function migrationOutputHash(files: Readonly<Record<string, string>>): string {
+  const hash = createHash("sha256");
+  for (const path of Object.keys(files).sort()) {
+    const text = (files[path] ?? "").replaceAll("\r\n", "\n");
+    hash.update(`${JSON.stringify(path)} ${Buffer.byteLength(text)}\n${text}`);
+  }
+  return hash.digest("hex");
 }

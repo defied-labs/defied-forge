@@ -46,12 +46,21 @@ const PROVIDER: Partial<Record<ProjectConfig["database"], string>> = {
  * /api/auth route, client, sign-in/sign-up pages and the session on the home page.
  * The tables come from the matching schema module below.
  */
+const AUTH_ENV_TEST = "src/lib/auth-env.test.ts";
+const authFiles = (config: ProjectConfig) =>
+  Object.fromEntries(
+    Object.entries(TEMPLATE_FILES["auth-better-auth"]).filter(
+      ([path]) => path !== AUTH_ENV_TEST || config.addons.includes("vitest"),
+    ),
+  );
+
 export const authBetterAuth: Module = {
   id: "auth/better-auth",
   when: (config) => config.auth === "better-auth" && PROVIDER[config.database] !== undefined,
   implements: () => ["auth:better-auth"],
   // Logic (lib, route, pages, hooks) is shared; the form, status and sign-out button are drawn by the UI library.
-  files: (config) => ({ web: { ...TEMPLATE_FILES["auth-better-auth"], ...UI_LAYERS[config.ui].auth } }),
+  // auth-env.test.ts (the production guards' tests) ships only with Vitest, which runs it.
+  files: (config) => ({ web: { ...authFiles(config), ...UI_LAYERS[config.ui].auth } }),
   // drizzle-orm: the adapter's peer, resolved from the web app (in a Turborepo the drivers live in @repo/db).
   packageJson: (config) => ({
     web: { dependencies: ["better-auth", "@better-auth/core", ...(usesDbPackage(config) ? ["drizzle-orm"] : [])] },

@@ -3,10 +3,14 @@ name: Release
 # Changesets flow: pushes to main with pending changesets open (or update) a "Version packages" PR.
 # Merging that PR publishes @defied/forge-cli to npm with provenance and creates the GitHub release.
 #
-# Three jobs on purpose. `verify` installs everything and runs every check; it can't write anything. `build-cli`
+# Four jobs on purpose. `verify` installs everything and runs every check; it can't write anything. `build-cli`
 # builds the published package from a fresh checkout with only the CLI's dependencies and no install scripts, checks
-# those exact bytes and uploads them. `release` holds the write token and the OIDC id-token, runs no dependency install
-# scripts and publishes the package `build-cli` staged, after publish-cli.mjs compared it with this checkout.
+# those exact bytes, uploads them and hands their artifact id and SHA-256 to `publish` as job outputs (another job of
+# this run can re-upload an artifact, but can't rewrite build-cli's outputs). `publish` is the only job with the OIDC
+# id-token: it runs npm and publish-cli.mjs, which compares the download with this checkout and with build-cli's digest
+# (a no-op when the version is already on npm). `version` runs changesets with a read-only token and uploads its diff;
+# `version-pr` applies it only if it is a version bump and opens the "Version packages" PR; `tag` tags the commit npm
+# says it published and creates the GitHub release. The jobs that write to the repository run no package code.
 # Third-party actions are pinned to commit SHAs (Dependabot proposes updates).
 on:
   push:
@@ -44,6 +48,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      stage-sha256: ${{ steps.digest.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,6 +67,10 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts --filter @defied/forge-cli...
       # Builds the CLI and stages exactly what gets published (dist, README, LICENSE, THIRD_PARTY_LICENSES.md, manifest).
       - run: node scripts/publish-cli.mjs --pack
+      # The digest of the stage right after staging, before the test runners below run their dependencies (which could
+      # write to it): publish refuses any other bytes (apps/cli/test/release.test.ts).
+      - id: digest
+        run: digest=$(node scripts/publish-cli.mjs --digest) && echo "sha256=$digest" >> "$GITHUB_OUTPUT"
       # The staged bytes, without building again: built-ins only, bundled packages = licences = engines closure,
       # production React, DEV=true, then the tarball installed and run.
       - run: pnpm --filter @defied/forge-cli exec vitest run test/bundle.test.ts
@@ -69,25 +80,27 @@ jobs:
         env:
           FORGE_PACKAGE_DIR: .release/package
       # v4.4+ leaves hidden files out by default; the stage has none (publish-cli.mjs refuses any extra entry).
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cli-package
           path: .release/package
           if-no-files-found: error
           retention-days: 7
 
-  release:
-    name: Version or publish
+  publish:
+    name: Publish to npm
     needs: [verify, build-cli]
     runs-on: ubuntu-latest
     # Name this environment in npm's trusted-publisher settings, so only this job can publish.
     environment: npm
     permissions:
-      contents: write # version commit, tag, GitHub release
-      pull-requests: write # the "Version packages" PR
+      contents: read
       id-token: write # npm trusted publishing (OIDC) and provenance
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -98,24 +111,144 @@ jobs:
           package-manager-cache: false
       # Trusted publishing needs npm >= 11.5.1; Node 22 ships npm 10.
       - run: npm install --global --ignore-scripts npm@11.13.0
-      # For the changesets CLI and for publish-cli.mjs --from-stage, which recomputes THIRD_PARTY_LICENSES.md from
-      # apps/cli/node_modules (package.json and licence files only; nothing installed here is run or built). No
-      # dependency install scripts run in the job that can publish.
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      # v8 neutralises `..` in every path segment of the zip (v4's unzip-stream only stripped a leading one, so an
-      # entry could overwrite scripts/publish-cli.mjs) and fails on a digest mismatch.
+      # Only for publish-cli.mjs --from-stage, which recomputes THIRD_PARTY_LICENSES.md from apps/cli/node_modules
+      # (package.json and licence files only; nothing installed here is run or built).
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter @defied/forge-cli...
+      # By id, not by name: re-uploading cli-package (overwrite) deletes this id, so the download fails. v8 neutralises
+      # `..` in every path segment of the zip (v4's unzip-stream only stripped a leading one, so an entry could overwrite
+      # scripts/publish-cli.mjs) and fails on a digest mismatch.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: cli-package
+          artifact-ids: ${{ needs.build-cli.outputs.artifact-id }}
           path: .release/package
-      - uses: changesets/action@a45c4d594aa4e2c509dc14a9f2b3b67ba3780d0d # v1.9.0
-        with:
-          version: pnpm changeset version
-          publish: node scripts/publish-cli.mjs --from-stage
-          title: Version packages
-          commit: Version packages
+      - run: node scripts/publish-cli.mjs --from-stage
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Trusted publishing (OIDC) needs no token. The very first publish (before the package exists) uses a
+          FORGE_STAGE_SHA256: ${{ needs.build-cli.outputs.stage-sha256 }}
+          # Trusted publishing (OIDC) needs no token. The very first publish (before the package exists) used a
           # short-lived granular token: set NPM_TOKEN for that release only, then delete it.
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  version:
+    name: Version packages (read-only)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      pending: ${{ steps.diff.outputs.pending }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      # changesets' code (≈ 100 packages) runs here: read-only token, no credentials to push with. version-pr applies
+      # the diff only if it touches the changesets, the CHANGELOG and the version field.
+      - id: diff
+        run: |
+          if find .changeset -maxdepth 1 -name '*.md' ! -name README.md | grep -q .; then pnpm changeset version; fi
+          git add -A
+          git diff --cached --binary --no-renames > "$RUNNER_TEMP/version.patch"
+          if [ -s "$RUNNER_TEMP/version.patch" ]; then echo "pending=true"; else echo "pending=false"; fi >> "$GITHUB_OUTPUT"
+      - id: upload
+        if: steps.diff.outputs.pending == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: version-patch
+          path: ${{ runner.temp }}/version.patch
+          if-no-files-found: error
+          retention-days: 7
+
+  version-pr:
+    name: Open or update the "Version packages" PR
+    needs: version
+    if: needs.version.outputs.pending == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.version.outputs.artifact-id }}
+          path: ${{ runner.temp }}/version
+      - name: Apply only the version bump
+        run: |
+          git apply --index "$RUNNER_TEMP/version/version.patch"
+          if git diff --cached --summary | grep -E 'mode (120000|160000)|mode change'; then
+            echo "::error::refusing a symlink, submodule or mode change"; exit 1
+          fi
+          outside=$(git diff --cached --name-only --no-renames | grep -Ev '^(\.changeset/[A-Za-z0-9._-]+\.md|apps/cli/CHANGELOG\.md|apps/cli/package\.json)$' || true)
+          if [ -n "$outside" ]; then
+            echo "::error::refusing paths outside the version bump"; printf '%s\n' "$outside"; exit 1
+          fi
+          # Changesets are consumed (deleted), never added or edited.
+          if git diff --cached --name-status --no-renames -- .changeset | grep -v '^D'; then
+            echo "::error::refusing a changeset that is added or edited"; exit 1
+          fi
+          # package.json: the "version" line only, and upwards. Without its one version line, the file must be byte for
+          # byte what it was (a diff filter misses unindented lines, and JSON takes the last of two equal keys).
+          version_line='^  "version": "[0-9]+\.[0-9]+\.[0-9]+",$'
+          git show HEAD:apps/cli/package.json > "$RUNNER_TEMP/before.json"
+          git show :apps/cli/package.json > "$RUNNER_TEMP/after.json"
+          for file in before after; do
+            if [ "$(grep -cE "$version_line" "$RUNNER_TEMP/$file.json")" != 1 ]; then
+              echo "::error::package.json must have exactly one version line"; exit 1
+            fi
+            grep -vE "$version_line" "$RUNNER_TEMP/$file.json" > "$RUNNER_TEMP/$file.rest" || true
+          done
+          if ! cmp -s "$RUNNER_TEMP/before.rest" "$RUNNER_TEMP/after.rest"; then
+            echo "::error::refusing a package.json change other than its version"; exit 1
+          fi
+          old_version=$(grep -E "$version_line" "$RUNNER_TEMP/before.json" | cut -d'"' -f4)
+          new_version=$(grep -E "$version_line" "$RUNNER_TEMP/after.json" | cut -d'"' -f4)
+          highest=$(printf '%s\n%s\n' "$old_version" "$new_version" | sort -V | tail -n 1)
+          if [ "$old_version" = "$new_version" ] || [ "$highest" != "$new_version" ]; then
+            echo "::error::refusing version $new_version after $old_version"; exit 1
+          fi
+      - name: Push and open the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C changeset-release/main
+          git commit -m "Version packages"
+          git push --force origin changeset-release/main
+          [ -n "$(gh pr list --head changeset-release/main --state open --json number --jq '.[].number')" ] ||
+            gh pr create --base main --head changeset-release/main --title "Version packages" \
+            --body "Opened by release.yml: merging it publishes the new version of @defied/forge-cli. Review apps/cli/CHANGELOG.md, then close and reopen this PR to run CI (PRs opened with GITHUB_TOKEN don't trigger workflows)."
+
+  tag:
+    name: Tag and GitHub release
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Only the commit npm says it published (gitHead): a later run never tags a version built from another commit.
+      # A re-run of the publishing run tags it if the first try failed after publishing.
+      - name: Tag the published version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -r .version apps/cli/package.json)
+          tag="@defied/forge-cli@$version"
+          published=$(npm view "@defied/forge-cli@$version" gitHead 2>/dev/null || true)
+          if [ "$published" != "$GITHUB_SHA" ]; then
+            echo "$tag was not published from this commit (${published:-not on npm}): nothing to tag."; exit 0
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null; then
+            echo "$tag already exists."; exit 0
+          fi
+          git tag "$tag" "$GITHUB_SHA"
+          git push origin "refs/tags/$tag"
+          # The CHANGELOG section of this version, as changesets wrote it.
+          awk -v heading="## $version" '$0 == heading { found = 1; next } found && /^## / { exit } found' apps/cli/CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          gh release create "$tag" --title "$tag" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag

@@ -6,10 +6,11 @@
  * and deterministic. Commit the result. test/prism-snapshot.test.ts (network, opt-in)
  * fails if the snapshot no longer matches what the pinned CLI produces.
  */
-import { cpSync, mkdirSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { prismSnapshot } from "../src/prism-sync.ts";
+import { LICENSES_DIR, licenseJson } from "../src/sync-tools.ts";
 
 const base = fileURLToPath(new URL("../templates/ui-prism", import.meta.url));
 const snapshot = prismSnapshot();
@@ -19,6 +20,7 @@ try {
   mkdirSync(target, { recursive: true });
   for (const file of snapshot.components) cpSync(join(snapshot.dir, "src/components/ui", file), join(target, file));
   cpSync(join(snapshot.dir, "prism.json"), join(base, "prism.json"));
+  writeFileSync(join(LICENSES_DIR, "defied-prism.json"), licenseJson(snapshot.license));
   console.log(`Synced ${snapshot.components.length} components from @defied/prism-cli@${snapshot.version}`);
 } finally {
   rmSync(snapshot.dir, { recursive: true, force: true });

@@ -79,9 +79,14 @@ export const verification = pgTable(
 
 // Rate limiting counters (Better Auth `rateLimit.storage: "database"`): they survive restarts and are shared by every
 // instance of the app, unlike the in-memory default.
-export const rateLimit = pgTable("rate_limit", {
-  id: text("id").primaryKey(),
-  key: text("key").notNull().unique(),
-  count: integer("count").notNull(),
-  lastRequest: bigint("last_request", { mode: "number" }).notNull(),
-});
+export const rateLimit = pgTable(
+  "rate_limit",
+  {
+    id: text("id").primaryKey(),
+    key: text("key").notNull().unique(),
+    count: integer("count").notNull(),
+    lastRequest: bigint("last_request", { mode: "number" }).notNull(),
+  },
+  // Better Auth deletes expired counters by last_request on every new window: without an index, a full scan.
+  (table) => [index("rate_limit_last_request_idx").on(table.lastRequest)],
+);

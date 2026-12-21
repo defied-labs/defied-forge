@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ProjectConfig, RunOptions } from "@defied-forge/stack-config";
-import { PACKAGE_MANAGERS } from "@defied-forge/templates";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { PACKAGE_MANAGERS, POSTGRES_APP_ROLE_SQL } from "@defied-forge/templates";
+import { afterAll, beforeAll, describe, expect, it, type RunnerTask } from "vitest";
 
 /**
  * Generate & build, for one stack: `forge create app --yes --install $FORGE_BUILD_ARGS`, then
@@ -64,6 +64,31 @@ const pm = PACKAGE_MANAGERS[config.packageManager];
 const hasDocker = config.addons.includes("docker");
 const hasAuth = config.auth === "better-auth";
 const needsDockerForDb = config.database === "postgres-drizzle";
+/**
+ * The auth checks run only for an auth stack. A wrong `hasAuth`, a describe skipped by mistake or a renamed condition
+ * would turn every one of them into a skip and the run green: in CI (generate-build, the matrix), an auth stack fails
+ * unless each of them ran. Locally, `-t` filters and FORGE_SKIP_DOCKER may skip them.
+ */
+const AUTH_TESTS: string[] = [];
+function authIt(name: string, fn: () => Promise<void> | void, timeout?: number) {
+  AUTH_TESTS.push(name);
+  return it.runIf(hasAuth)(name, fn, timeout);
+}
+const allTests = (task: RunnerTask): RunnerTask[] =>
+  task.type === "test" ? [task] : "tasks" in task ? task.tasks.flatMap(allTests) : [];
+// biome-ignore lint/correctness/noEmptyPattern: Vitest requires a destructuring pattern first; the suite is the second argument.
+afterAll(({}, file) => {
+  if (process.env.CI !== "true") return;
+  expect(SKIP_DOCKER, "FORGE_SKIP_DOCKER skips the running app: never in CI").toBe(false);
+  if (!hasAuth) return;
+  const ran = new Set(
+    allTests(file)
+      .filter((task) => task.result?.state === "pass" || task.result?.state === "fail")
+      .map((task) => task.name),
+  );
+  expect(AUTH_TESTS.length).toBeGreaterThan(10);
+  expect(AUTH_TESTS.filter((name) => !ran.has(name))).toEqual([]);
+});
 /** The Next.js app's folder: the repository root, or apps/web in a Turborepo. */
 const webDir = config.layout === "turborepo" ? "apps/web" : "";
 /** A separate API server (apps/api) and its built entry point, when the backend runs on its own. */
@@ -131,6 +156,11 @@ afterAll(async () => {
 }, 5 * MINUTES);
 
 describe(`${JSON.stringify(config)}: repository`, () => {
+  // hasAuth gates the auth checks: it must say what was generated, not just what the CLI resolved.
+  it("hasAuth matches the project on disk (src/lib/auth.ts)", () => {
+    expect(existsSync(join(app, webDir, "src", "lib", "auth.ts"))).toBe(hasAuth);
+  });
+
   it.runIf(run.git)(
     "first commit has the lockfile (and .env.example), never a .env or a local database, at any depth",
     () => {
@@ -233,6 +263,17 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
     }
   }, 10 * MINUTES);
 
+  it("sends the security headers and no X-Powered-By", async () => {
+    const response = await fetch(`${base}/`);
+    expect(response.headers.get("x-powered-by")).toBeNull();
+    expect(response.headers.get("x-frame-options")).toBe("DENY");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin");
+    expect(response.headers.get("content-security-policy")).toBe("frame-ancestors 'none'");
+    // `next start`: a production build.
+    expect(response.headers.get("strict-transport-security")).toBe("max-age=63072000; includeSubDomains");
+  });
+
   it(`serves / with the ${config.ui} stylesheet`, async () => {
     const html = await (await fetch(`${base}/`)).text();
     expect(html).toContain("<title>app</title>");
@@ -260,6 +301,8 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
       const response = await fetch(`${apiBase}/health`);
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual(expectedApiHealth);
+      // Express (under NestJS) sends X-Powered-By by default: it names the framework to every scanner.
+      expect(response.headers.get("x-powered-by")).toBeNull();
     },
   );
 
@@ -271,7 +314,7 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
     },
   );
 
-  it.runIf(hasAuth)("signs up, signs in, reads the session and shows it on the home page", async () => {
+  authIt("signs up, signs in, reads the session and shows it on the home page", async () => {
     const email = `forge-${randomBytes(4).toString("hex")}@example.com`;
     const password = "correct horse battery staple";
     const signUp = await authPost(base, "sign-up/email", { name: "Forge Test", email, password });
@@ -296,7 +339,7 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
 
   // Submitted before the page's JS loads (slow network, Enter pressed early), a form without method="post" is a GET:
   // the password lands in the URL, the browser history and every proxy/CDN access log.
-  it.runIf(hasAuth)("the server-rendered sign-in and sign-up forms never submit the password as a GET", async () => {
+  authIt("the server-rendered sign-in and sign-up forms never submit the password as a GET", async () => {
     for (const page of ["sign-in", "sign-up"]) {
       const html = await (await fetch(`${base}/${page}`)).text();
       const forms = html.match(/<form\b[^>]*>[\s\S]*?<\/form>/g) ?? [];
@@ -316,67 +359,96 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
     }
   });
 
-  it.runIf(hasAuth)(
-    "OAuth: a configured provider sends you to its authorize URL, an unconfigured one stays off",
-    async () => {
-      const github = await authPost(base, "sign-in/social", { provider: "github", callbackURL: "/" });
-      expect(github.status, await github.clone().text()).toBe(200);
-      const { url } = (await github.json()) as { url: string };
-      const authorize = new URL(url);
-      expect(`${authorize.origin}${authorize.pathname}`).toBe("https://github.com/login/oauth/authorize");
-      expect(authorize.searchParams.get("client_id")).toBe(FAKE_GITHUB.GITHUB_CLIENT_ID);
-      expect(authorize.searchParams.get("redirect_uri")).toBe(`${base}/api/auth/callback/github`);
+  authIt("OAuth: a configured provider sends you to its authorize URL, an unconfigured one stays off", async () => {
+    const github = await authPost(base, "sign-in/social", { provider: "github", callbackURL: "/" });
+    expect(github.status, await github.clone().text()).toBe(200);
+    const { url } = (await github.json()) as { url: string };
+    const authorize = new URL(url);
+    expect(`${authorize.origin}${authorize.pathname}`).toBe("https://github.com/login/oauth/authorize");
+    expect(authorize.searchParams.get("client_id")).toBe(FAKE_GITHUB.GITHUB_CLIENT_ID);
+    expect(authorize.searchParams.get("redirect_uri")).toBe(`${base}/api/auth/callback/github`);
 
-      const google = await authPost(base, "sign-in/social", { provider: "google", callbackURL: "/" });
-      expect(google.ok).toBe(false);
+    const google = await authPost(base, "sign-in/social", { provider: "google", callbackURL: "/" });
+    expect(google.ok).toBe(false);
 
-      // React separates the two text nodes with <!-- -->: "Continue with <!-- -->GitHub".
-      const signIn = (await (await fetch(`${base}/sign-in`)).text()).replaceAll("<!-- -->", "");
-      expect(signIn).toContain("Continue with GitHub");
-      expect(signIn).not.toContain("Continue with Google");
-    },
-  );
+    // React separates the two text nodes with <!-- -->: "Continue with <!-- -->GitHub".
+    const signIn = (await (await fetch(`${base}/sign-in`)).text()).replaceAll("<!-- -->", "");
+    expect(signIn).toContain("Continue with GitHub");
+    expect(signIn).not.toContain("Continue with Google");
+  });
 
-  it.runIf(hasAuth)(
-    "rate limiting blocks a burst of sign-ins and keeps its counters in the database (rate_limit)",
-    async () => {
-      // A client IP of its own (the local .env names x-forwarded-for), so earlier tests don't share its counter.
-      const ip = `203.0.113.${1 + ((randomBytes(1)[0] ?? 0) % 254)}`;
-      const statuses: number[] = [];
-      for (let attempt = 0; attempt < 5; attempt++) {
-        const response = await authPost(
-          base,
-          "sign-in/email",
-          { email: "nobody@example.com", password: "not the password" },
-          { "x-forwarded-for": ip },
-        );
-        statuses.push(response.status);
-      }
-      // Better Auth allows 3 sign-in attempts per 10 seconds per IP.
-      expect(statuses).toContain(429);
-      expect(Number(sqlScalar("select count(*) from rate_limit"))).toBeGreaterThan(0);
-    },
-  );
-
-  it.runIf(hasAuth)(
-    "production trusts only BETTER_AUTH_URL: a localhost origin on another port is refused",
-    async () => {
+  authIt("rate limiting blocks a burst of sign-ins and keeps its counters in the database (rate_limit)", async () => {
+    // A client IP of its own (the local .env names x-forwarded-for), so earlier tests don't share its counter.
+    const ip = `203.0.113.${1 + ((randomBytes(1)[0] ?? 0) % 254)}`;
+    const statuses: number[] = [];
+    for (let attempt = 0; attempt < 5; attempt++) {
       const response = await authPost(
         base,
-        "sign-up/email",
-        {
-          name: "Forge Test",
-          email: `forge-${randomBytes(4).toString("hex")}@example.com`,
-          password: "long password 1",
-        },
-        { origin: "http://localhost:3101", "x-forwarded-for": "203.0.113.250" },
+        "sign-in/email",
+        { email: "nobody@example.com", password: "not the password" },
+        { "x-forwarded-for": ip },
       );
-      expect(response.status).toBe(403);
-      expect(await response.text()).toContain("Invalid origin");
-    },
-  );
+      statuses.push(response.status);
+    }
+    // Better Auth allows 3 sign-in attempts per 10 seconds per IP.
+    expect(statuses).toContain(429);
+    expect(Number(sqlScalar("select count(*) from rate_limit"))).toBeGreaterThan(0);
+  });
 
-  it.runIf(hasAuth)(
+  // drizzle-kit migrate and the app run as `app`: it owns the database and its tables, and is no superuser.
+  it.runIf(config.database === "postgres-drizzle")("the app connects to Postgres as a role without superuser", () => {
+    expect(sqlScalar("select rolsuper from pg_roles where rolname = 'app'")).toBe("f");
+    expect(sqlScalar("select datdba::regrole::text from pg_database where datname = 'app'")).toBe("app");
+    if (hasAuth) expect(sqlScalar("select tableowner from pg_tables where tablename = 'user'")).toBe("app");
+  });
+
+  // Better Auth's limiter runs before routing: without the path rule, each made-up path wrote a counter row.
+  authIt("a request to an unknown /api/auth path writes no rate-limit counter", async () => {
+    const before = Number(sqlScalar("select count(*) from rate_limit"));
+    for (let i = 0; i < 3; i++) {
+      const response = await authPost(
+        base,
+        `forge-nope-${randomBytes(4).toString("hex")}`,
+        {},
+        {
+          "x-forwarded-for": `198.18.0.${1 + i}`,
+        },
+      );
+      expect(response.status).toBe(404);
+    }
+    expect(Number(sqlScalar("select count(*) from rate_limit"))).toBe(before);
+  });
+
+  authIt("sign-up refuses a name over 100 characters (422) and accepts 100", async () => {
+    const body = (name: string) => ({
+      name,
+      email: `forge-${randomBytes(4).toString("hex")}@example.com`,
+      password: "correct horse battery staple",
+    });
+    const headers = { "x-forwarded-for": "198.18.1.1" };
+    const long = await authPost(base, "sign-up/email", body("n".repeat(101)), headers);
+    expect(long.status, await long.clone().text()).toBe(422);
+    expect(await long.text()).toContain("name is longer than 100 characters");
+    const exact = await authPost(base, "sign-up/email", body("n".repeat(100)), headers);
+    expect(exact.status, await exact.clone().text()).toBe(200);
+  });
+
+  authIt("production trusts only BETTER_AUTH_URL: a localhost origin on another port is refused", async () => {
+    const response = await authPost(
+      base,
+      "sign-up/email",
+      {
+        name: "Forge Test",
+        email: `forge-${randomBytes(4).toString("hex")}@example.com`,
+        password: "long password 1",
+      },
+      { origin: "http://localhost:3101", "x-forwarded-for": "203.0.113.250" },
+    );
+    expect(response.status).toBe(403);
+    expect(await response.text()).toContain("Invalid origin");
+  });
+
+  authIt(
     "development: `dev --port` on a port other than BETTER_AUTH_URL's signs up; any other origin is still refused",
     async () => {
       // The user's case: .env says http://localhost:3000 and the app runs elsewhere (3000 taken, `dev --port 3101`).
@@ -474,7 +546,7 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
     6 * MINUTES,
   );
 
-  it.runIf(hasAuth)(
+  authIt(
     "production: OAuth callbacks use BETTER_AUTH_URL, whatever port the server runs on",
     async () => {
       const port = await freePort();
@@ -501,7 +573,7 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
     3 * MINUTES,
   );
 
-  it.runIf(hasAuth)(
+  authIt(
     "production with no usable client-IP source does not start: a spoofable x-forwarded-for is never the fallback",
     async () => {
       // The local .env names x-forwarded-for; a real deployment has nothing until someone chooses.
@@ -538,7 +610,7 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
     3 * MINUTES,
   );
 
-  it.runIf(hasAuth)(
+  authIt(
     "TEST or NODE_ENV=test at runtime leaves the origin checks on: no cross-site sign-up, no foreign callbackURL",
     async () => {
       const port = await freePort();
@@ -563,8 +635,8 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
     3 * MINUTES,
   );
 
-  it.runIf(hasAuth)(
-    "TRUSTED_PROXIES alone: each client behind the proxy has its own limit, whatever NODE_ENV says at runtime",
+  authIt(
+    "TRUSTED_PROXIES alone: each client gets its own limit from x-forwarded-for, whatever NODE_ENV says at runtime",
     async () => {
       const port = await freePort();
       const proxied = `http://127.0.0.1:${port}`;
@@ -579,7 +651,9 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
         await waitForPage(`${proxied}/`, 60_000).catch((error: Error) => {
           throw new Error(`${error.message}\nnext start output:\n${server.log()}`);
         });
-        // The proxy appends the address it saw: "<client>, 10.0.0.5" reaches the app.
+        // No proxy runs here: the test sends what a proxy at 10.0.0.5 would forward ("<client>, 10.0.0.5"). A client
+        // reaching this port directly could send the same header, which is why the README says the proxy must be the
+        // only way to reach the app.
         const attempt = (client: string) =>
           authPost(
             proxied,
@@ -593,6 +667,39 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
         expect(statuses, server.log()).toContain(429);
         // Another client through the same proxy is not locked out by the first one.
         expect((await attempt(`198.51.100.${(Number(client.split(".")[3]) % 250) + 2}`)).status).toBe(401);
+      } finally {
+        await stopProcessTree(server.process);
+      }
+    },
+    3 * MINUTES,
+  );
+
+  // Better Auth reads x-forwarded-for by default: only a client IP from AUTH_IP_HEADER proves auth.ts wires it.
+  authIt(
+    "AUTH_IP_HEADER=x-real-ip: the limit follows x-real-ip, whatever x-forwarded-for says",
+    async () => {
+      const port = await freePort();
+      const base = `http://127.0.0.1:${port}`;
+      const server = startNext(port, { BETTER_AUTH_URL: base, AUTH_IP_HEADER: "x-real-ip", TRUSTED_PROXIES: "" });
+      try {
+        await waitForPage(`${base}/`, 60_000).catch((error: Error) => {
+          throw new Error(`${error.message}\nnext start output:\n${server.log()}`);
+        });
+        const attempt = (realIp: string, forwarded: string) =>
+          authPost(
+            base,
+            "sign-in/email",
+            { email: "nobody@example.com", password: "not the password" },
+            { "x-real-ip": realIp, "x-forwarded-for": forwarded },
+          );
+        const octet = 1 + ((randomBytes(1)[0] ?? 0) % 250);
+        const client = `192.0.2.${octet}`;
+        // A new x-forwarded-for on every attempt does not reset the limit of a fixed x-real-ip.
+        const statuses: number[] = [];
+        for (let i = 0; i < 5; i++) statuses.push((await attempt(client, `198.18.2.${1 + i}`)).status);
+        expect(statuses, server.log()).toContain(429);
+        // Another x-real-ip, with the x-forwarded-for of the locked-out attempts, is a client of its own.
+        expect((await attempt(`192.0.2.${(octet % 250) + 2}`, "198.18.2.1")).status).toBe(401);
       } finally {
         await stopProcessTree(server.process);
       }
@@ -813,6 +920,19 @@ async function startDatabase(): Promise<void> {
     if (Date.now() > deadline) throw new Error("Postgres did not become ready");
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
+  // What compose's init script does: the CLI's .env connects as `app`, not as the superuser.
+  const role = exec("docker", [
+    "exec",
+    postgresContainer,
+    "psql",
+    "-U",
+    "postgres",
+    "-d",
+    "app",
+    "-c",
+    POSTGRES_APP_ROLE_SQL,
+  ]);
+  if (role.code !== 0) throw new Error(`creating the app role failed:\n${role.output}`);
 }
 
 function authPost(base: string, path: string, body: Record<string, string>, headers: Record<string, string> = {}) {

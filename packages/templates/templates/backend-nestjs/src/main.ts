@@ -1,11 +1,14 @@
 import "reflect-metadata";
 import "./env.js";
 import { NestFactory } from "@nestjs/core";
+import type { NestExpressApplication } from "@nestjs/platform-express";
 import { AppModule } from "./app.module.js";
 
 // The API as its own NestJS server (apps/api). Controllers and providers are registered in AppModule.
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  // Express sends X-Powered-By by default: no need to name the framework to every scanner.
+  app.disable("x-powered-by");
   const port = Number(process.env.PORT ?? 4000);
   await app.listen(port);
   console.log(`API listening on http://localhost:${port}`);

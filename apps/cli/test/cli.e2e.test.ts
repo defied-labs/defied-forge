@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -371,13 +372,20 @@ describe("project generation (built CLI)", () => {
     expect(secret("one")).toMatch(/^[A-Za-z0-9+/]{43}=$/); // 32 random bytes, base64
     expect(first.stdout + first.stderr).not.toContain(secret("one"));
     expect(readFileSync(join(cwd, "one", ".env"), "utf8")).toMatch(
-      /^DATABASE_URL=postgres:\/\/postgres:postgres@localhost:5432\/app$/m,
+      /^DATABASE_URL=postgres:\/\/app:app@localhost:5432\/app$/m,
     );
     expect(secret("one")).not.toBe(secret("two"));
     expect(readFileSync(join(cwd, "one", ".env.example"), "utf8")).toMatch(/^BETTER_AUTH_SECRET=$/m);
     const committed = git(join(cwd, "one"), "ls-files").stdout.split("\n");
     expect(committed).toContain(".env.example");
     expect(committed).not.toContain(".env");
+  });
+
+  // The .env holds the auth secret: on a shared machine, other accounts must not read it. Windows has no POSIX modes.
+  it.skipIf(process.platform === "win32")("writes the local .env readable by its owner only (0600)", () => {
+    expect(defied("create", "shop", "--yes", "--no-git").code).toBe(0);
+    expect(statSync(join(cwd, "shop", ".env")).mode & 0o777).toBe(0o600);
+    expect(statSync(join(cwd, "shop", ".env.example")).mode & 0o077).not.toBe(0);
   });
 
   it("names the client IP header only in the local .env: .env.example leaves it to whoever deploys", () => {

@@ -63,13 +63,17 @@ export async function materialize(
   }
 
   const env = localEnvFile(generated.env);
+  const envPath = `${generated.envDir}${LOCAL_ENV_FILE}`;
   const tree = new Map([
     ...generated.tree,
     [CONFIG_FILE, forgeJson(config)],
-    ...(env === undefined ? [] : [[`${generated.envDir}${LOCAL_ENV_FILE}`, env] as const]),
+    ...(env === undefined ? [] : [[envPath, env] as const]),
   ]);
   const folder = basename(target);
-  const written = await print.busy(`Creating ${folder}/`, writeProject(target, tree));
+  const written = await print.busy(
+    `Creating ${folder}/`,
+    writeProject(target, tree, { privateFiles: new Set(env === undefined ? [] : [envPath]) }),
+  );
   if (!written.ok) {
     print.err(<ErrorList errors={written.errors} />);
     return EXIT.error;

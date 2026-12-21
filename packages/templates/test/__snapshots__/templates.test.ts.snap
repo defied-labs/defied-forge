@@ -18,7 +18,7 @@ services:
     environment:
       NODE_ENV: production
       API_URL: http://api:4000
-      DATABASE_URL: postgres://postgres:postgres@db:5432/app
+      DATABASE_URL: postgres://app:app@db:5432/app
     depends_on:
       db:
         condition: service_healthy
@@ -35,7 +35,7 @@ services:
         required: false
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgres://postgres:postgres@db:5432/app
+      DATABASE_URL: postgres://app:app@db:5432/app
     depends_on:
       db:
         condition: service_healthy
@@ -52,6 +52,10 @@ services:
       - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    # Creates the app role on first start. An existing volume keeps its roles: \`docker compose down -v\` resets it.
+    configs:
+      - source: postgres-app-role
+        target: /docker-entrypoint-initdb.d/app-role.sql
     healthcheck:
       # TCP, not the socket: on first start the image runs a socket-only init server, then restarts it.
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d app"]
@@ -66,12 +70,17 @@ services:
     working_dir: /app/packages/db
     command: ["pnpm", "db:migrate"]
     environment:
-      DATABASE_URL: postgres://postgres:postgres@db:5432/app
+      DATABASE_URL: postgres://app:app@db:5432/app
     depends_on:
       db:
         condition: service_healthy
 volumes:
   pgdata:
+configs:
+  postgres-app-role:
+    content: |
+      CREATE ROLE app LOGIN PASSWORD 'app' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+      ALTER DATABASE app OWNER TO app;
 "
 `;
 
@@ -92,7 +101,7 @@ services:
     # Inside the stack, services reach each other by name (db, api), not localhost.
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgres://postgres:postgres@db:5432/app
+      DATABASE_URL: postgres://app:app@db:5432/app
     depends_on:
       db:
         condition: service_healthy
@@ -109,6 +118,10 @@ services:
       - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    # Creates the app role on first start. An existing volume keeps its roles: \`docker compose down -v\` resets it.
+    configs:
+      - source: postgres-app-role
+        target: /docker-entrypoint-initdb.d/app-role.sql
     healthcheck:
       # TCP, not the socket: on first start the image runs a socket-only init server, then restarts it.
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d app"]
@@ -122,12 +135,17 @@ services:
       target: build
     command: ["pnpm", "db:migrate"]
     environment:
-      DATABASE_URL: postgres://postgres:postgres@db:5432/app
+      DATABASE_URL: postgres://app:app@db:5432/app
     depends_on:
       db:
         condition: service_healthy
 volumes:
   pgdata:
+configs:
+  postgres-app-role:
+    content: |
+      CREATE ROLE app LOGIN PASSWORD 'app' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+      ALTER DATABASE app OWNER TO app;
 "
 `;
 
@@ -186,7 +204,7 @@ npm-debug.log*
 pnpm-debug.log*
 ",
   ".env.example": "# Postgres connection string.
-DATABASE_URL=postgres://postgres:postgres@localhost:5432/app
+DATABASE_URL=postgres://app:app@localhost:5432/app
 
 # Signs sessions and cookies, at least 32 characters. Generate one with \`openssl rand -base64 32\`; never commit the real value.
 BETTER_AUTH_SECRET=
@@ -292,6 +310,7 @@ RUN pnpm build
 
 FROM node:22-alpine AS runner
 WORKDIR /app
+# Every interface of the container: publish the port to your proxy only (README, Deploying), e.g. -p 127.0.0.1:3000:3000.
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
 RUN addgroup -S -g 1001 nodejs && adduser -S -u 1001 -G nodejs nextjs
 COPY --from=build --chown=nextjs:nodejs /app/public ./public
@@ -333,7 +352,10 @@ Start a local Postgres with \`docker compose up -d db\` (it matches \`DATABASE_U
 - \`db:generate\` writes a new migration to \`drizzle/\` after you change the schema; commit it.
 - \`db:push\` applies the schema directly, without migrations: for prototyping on a throwaway database only. Don't mix
   it with \`db:migrate\` on the same database (the migration then finds its tables already there).
-- \`db:studio\` opens a data browser.
+
+There is no \`db:studio\` script on purpose: \`drizzle-kit studio\` answers any website open in your browser (it allows
+every origin and private-network requests) and runs the SQL it is sent, so a page could read or change the database.
+If you run it, close other tabs first and point it at a database you can lose.
 
 ## Authentication
 
@@ -367,8 +389,9 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
 
 - \`BETTER_AUTH_SECRET\`: \`.env\` has a random one for this machine. Use a different one in production
   (\`openssl rand -base64 32\`), set in your platform's environment, never in the image or the repository. The app
-  refuses to start in production with a missing or short (under 32 characters) secret, or with
-  \`BETTER_AUTH_SECRETS\` set.
+  refuses to start in production with a missing, short (under 32 characters) or repetitive (under 16 distinct
+  characters) secret, or with \`BETTER_AUTH_SECRETS\` or \`BETTER_AUTH_TRUSTED_ORIGINS\` set (list extra origins in
+  \`trustedOrigins\` in \`src/lib/auth.ts\` instead).
 - \`BETTER_AUTH_URL\`: the public \`https://\` URL (\`http://\` only for localhost). The app refuses to start in
   production without it, and requests from any other origin are rejected.
 - Sign-in is rate limited per client IP, and in production the server won't start until you say where that IP comes
@@ -378,14 +401,21 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
     reach the app, or anyone can send that header), \`x-real-ip\` set by your nginx. Not \`x-forwarded-for\` alone:
     the app refuses it on a server (below).
   - Proxies that append to \`x-forwarded-for\`: \`TRUSTED_PROXIES\` with the addresses or CIDR ranges of every hop
-    between the internet and the app, CDN ranges included. Ranges must be at least /8 (IPv4) or /32 (IPv6), and
+    between the internet and the app, CDN ranges included. Ranges must be at least /8 (IPv4) or /29 (IPv6), and
     should be only your own proxies': an address anyone can rent (a public cloud range) could pick its own client IP.
+  - Either way, the proxy must be the only way to reach the app: a client that reaches its port directly sends its own
+    header (with \`TRUSTED_PROXIES\`, its own \`x-forwarded-for\`) and picks a new IP on every request. Keep the port
+    private: \`next start -H 127.0.0.1\` (or \`HOSTNAME=127.0.0.1\` for \`.next/standalone\`'s \`server.js\`) when the
+    proxy runs on the same machine; with Docker, publish the port to the proxy only (\`-p 127.0.0.1:3000:3000\`, or no
+    \`-p\` and the proxy on the same Docker network) and firewall it everywhere else.
   - If Better Auth can't find one client IP (a hop missing from \`TRUSTED_PROXIES\`, or \`x-forwarded-for\` with several
     addresses and no \`TRUSTED_PROXIES\`), it logs a warning once and every visitor shares one limit: 3 sign-ins per 10
     seconds for everyone. Check the logs after deploying.
   - The local \`.env\` says \`x-forwarded-for\`: fine on this machine, and accepted only while \`BETTER_AUTH_URL\` is on
     localhost (a production run here). On a server the app refuses it without \`TRUSTED_PROXIES\`: proxies append
     to it and clients can send their own, so anyone could pick a new IP on every request and never be limited.
+- Never serve \`next dev\` on a public URL: rate limiting and every check above are off under it. It refuses to start
+  when \`BETTER_AUTH_URL\` isn't on localhost.
 - Never deploy a development build (\`next build --debug-prerender\`, or \`experimental.allowDevelopmentBuild\` in
   \`next.config\`): it turns off every production check above. \`next start\` refuses to serve one. To debug
   one on your machine, start it with \`ALLOW_DEVELOPMENT_BUILD=1\` on the command line (never in \`.env\`, which
@@ -451,7 +481,7 @@ services:
     # Inside the stack, services reach each other by name (db, api), not localhost.
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgres://postgres:postgres@db:5432/app
+      DATABASE_URL: postgres://app:app@db:5432/app
     depends_on:
       db:
         condition: service_healthy
@@ -468,6 +498,10 @@ services:
       - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    # Creates the app role on first start. An existing volume keeps its roles: \`docker compose down -v\` resets it.
+    configs:
+      - source: postgres-app-role
+        target: /docker-entrypoint-initdb.d/app-role.sql
     healthcheck:
       # TCP, not the socket: on first start the image runs a socket-only init server, then restarts it.
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d app"]
@@ -481,12 +515,17 @@ services:
       target: build
     command: ["pnpm", "db:migrate"]
     environment:
-      DATABASE_URL: postgres://postgres:postgres@db:5432/app
+      DATABASE_URL: postgres://app:app@db:5432/app
     depends_on:
       db:
         condition: service_healthy
 volumes:
   pgdata:
+configs:
+  postgres-app-role:
+    content: |
+      CREATE ROLE app LOGIN PASSWORD 'app' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+      ALTER DATABASE app OWNER TO app;
 ",
   "drizzle.config.ts": "import { defineConfig } from "drizzle-kit";
 
@@ -566,10 +605,11 @@ CREATE TABLE "verification" (
 ALTER TABLE "account" ADD CONSTRAINT "account_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "session" ADD CONSTRAINT "session_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "account_user_id_idx" ON "account" USING btree ("user_id");--> statement-breakpoint
+CREATE INDEX "rate_limit_last_request_idx" ON "rate_limit" USING btree ("last_request");--> statement-breakpoint
 CREATE INDEX "session_user_id_idx" ON "session" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "verification_identifier_idx" ON "verification" USING btree ("identifier");",
   "drizzle/meta/0000_snapshot.json": "{
-  "id": "48f05954-bb5e-43b2-b90f-21fe402d385d",
+  "id": "04c0239b-7449-469c-93f4-d1b8ac264325",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -726,7 +766,23 @@ CREATE INDEX "verification_identifier_idx" ON "verification" USING btree ("ident
           "notNull": true
         }
       },
-      "indexes": {},
+      "indexes": {
+        "rate_limit_last_request_idx": {
+          "name": "rate_limit_last_request_idx",
+          "columns": [
+            {
+              "expression": "last_request",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
@@ -996,7 +1052,7 @@ CREATE INDEX "verification_identifier_idx" ON "verification" USING btree ("ident
     {
       "idx": 0,
       "version": "7",
-      "when": 1796307229826,
+      "when": 1797866274441,
       "tag": "0000_init",
       "breakpoints": true
     }
@@ -1004,11 +1060,29 @@ CREATE INDEX "verification_identifier_idx" ON "verification" USING btree ("ident
 }",
   "next.config.ts": "import type { NextConfig } from "next";
 
+// On every response. HSTS only in production builds (\`next build\` and \`next start\` run with NODE_ENV=production):
+// browsers ignore it over http, and it would pin https on a development host they reach over https.
+const SECURITY_HEADERS = [
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  // No other site may frame the app (clickjacking): the old header and its CSP form.
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  ...(process.env.NODE_ENV === "production"
+    ? [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" }]
+    : []),
+];
+
 const nextConfig: NextConfig = {
   // Type-safe <Link href>: a typo in a route fails \`check-types\` instead of shipping a 404.
   typedRoutes: true,
   // \`next dev\` would write an AGENTS.md into the project whenever it detects an AI coding agent.
   agentRules: false,
+  // No \`X-Powered-By: Next.js\`.
+  poweredByHeader: false,
+  async headers() {
+    return [{ source: "/:path*", headers: SECURITY_HEADERS }];
+  },
   // Self-contained server in .next/standalone, used by the Dockerfile.
   output: "standalone",
 };
@@ -1035,7 +1109,6 @@ export default nextConfig;
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
-    "db:studio": "drizzle-kit studio",
     "dev": "next dev",
     "format": "biome check --write .",
     "lint": "biome check .",
@@ -1589,12 +1662,17 @@ export const verification = pgTable(
 
 // Rate limiting counters (Better Auth \`rateLimit.storage: "database"\`): they survive restarts and are shared by every
 // instance of the app, unlike the in-memory default.
-export const rateLimit = pgTable("rate_limit", {
-  id: text("id").primaryKey(),
-  key: text("key").notNull().unique(),
-  count: integer("count").notNull(),
-  lastRequest: bigint("last_request", { mode: "number" }).notNull(),
-});
+export const rateLimit = pgTable(
+  "rate_limit",
+  {
+    id: text("id").primaryKey(),
+    key: text("key").notNull().unique(),
+    count: integer("count").notNull(),
+    lastRequest: bigint("last_request", { mode: "number" }).notNull(),
+  },
+  // Better Auth deletes expired counters by last_request on every new window: without an index, a full scan.
+  (table) => [index("rate_limit_last_request_idx").on(table.lastRequest)],
+);
 ",
   "src/db/index.ts": "import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -1656,6 +1734,63 @@ export async function register() {
 // Same origin as the app, so no baseURL is needed.
 export const authClient = createAuthClient();
 ",
+  "src/lib/auth-env.test.ts": "import { afterEach, describe, expect, it, vi } from "vitest";
+import { assertAuthEnv, authEnvProblems } from "./auth-env";
+
+// The checks that stop a production server from starting with unsafe auth settings (src/instrumentation.ts runs them).
+// Keep these passing when you change auth-env.ts: each one is a way to deploy an app anyone can break into.
+
+/** What a deployment behind a proxy that sets X-Real-IP needs. */
+const DEPLOYED = {
+  NODE_ENV: "production" as const,
+  BETTER_AUTH_URL: "https://app.example.com",
+  BETTER_AUTH_SECRET: "q7Vb3kR9zX2mT8wLp4Hs6Nc1Jd5Fg0Ya+Ue/Ko=",
+  AUTH_IP_HEADER: "x-real-ip",
+};
+
+describe("authEnvProblems", () => {
+  it("accepts a complete production environment", () => {
+    expect(authEnvProblems(DEPLOYED)).toEqual([]);
+    expect(authEnvProblems({ ...DEPLOYED, AUTH_IP_HEADER: "", TRUSTED_PROXIES: "10.0.0.0/8" })).toEqual([]);
+  });
+
+  it.each([
+    ["no URL", { BETTER_AUTH_URL: "" }, "BETTER_AUTH_URL is not set"],
+    ["a public http URL (the session cookie loses Secure)", { BETTER_AUTH_URL: "http://app.example.com" }, "https://"],
+    ["no secret", { BETTER_AUTH_SECRET: "" }, "BETTER_AUTH_SECRET"],
+    ["a short secret", { BETTER_AUTH_SECRET: "too-short" }, "BETTER_AUTH_SECRET"],
+    [
+      "Better Auth's public default secret",
+      { BETTER_AUTH_SECRET: "better-auth-secret-12345678901234567890" },
+      "BETTER_AUTH_SECRET",
+    ],
+    ["a repetitive secret", { BETTER_AUTH_SECRET: "password".repeat(5) }, "distinct characters"],
+    ["no client IP source", { AUTH_IP_HEADER: "" }, "AUTH_IP_HEADER or TRUSTED_PROXIES"],
+    ["x-forwarded-for with no trusted proxy", { AUTH_IP_HEADER: "x-forwarded-for" }, "TRUSTED_PROXIES"],
+    ["every address as a proxy", { AUTH_IP_HEADER: "", TRUSTED_PROXIES: "0.0.0.0/0" }, "TRUSTED_PROXIES accepts"],
+    [
+      "extra trusted origins from the environment",
+      { BETTER_AUTH_TRUSTED_ORIGINS: "https://evil.example" },
+      "BETTER_AUTH_TRUSTED_ORIGINS",
+    ],
+  ])("refuses %s", (_case, change, message) => {
+    const problems = authEnvProblems({ ...DEPLOYED, ...change });
+    expect(problems.join("\\n")).toContain(message);
+  });
+});
+
+describe("assertAuthEnv", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("stops a production server that has a problem, and lets a correct one start", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    expect(() => assertAuthEnv({ NODE_ENV: "production" })).toThrow("Auth can't run in production");
+    expect(() => assertAuthEnv(DEPLOYED)).not.toThrow();
+  });
+});
+",
   "src/lib/auth-env.ts": "import { findInvalidTrustedProxies, normalizeIP } from "@better-auth/core/utils/ip";
 
 /** A comma-separated variable as a list: undefined when it holds nothing but blanks and commas. */
@@ -1671,8 +1806,8 @@ export const list = (value: string | undefined) => {
 const HEADER_NAME = /^[!#$%&'*+.^_\`|~0-9A-Za-z-]+$/;
 
 // Narrowest prefix a proxy range may have. Wider ranges hold addresses anyone can rent (a cloud VM, a free IPv6
-// tunnel): trusted as a proxy, such an address picks its own client IP. Cloudflare's widest IPv6 ranges are /32.
-const MIN_PREFIX = { ipv4: 8, ipv6: 32 };
+// tunnel): trusted as a proxy, such an address picks its own client IP. Cloudflare publishes 2a06:98c0::/29.
+const MIN_PREFIX = { ipv4: 8, ipv6: 29 };
 
 /**
  * An entry whose CIDR range is wider than MIN_PREFIX. IPv4 or IPv6 as Better Auth reads it: normalizeIP turns
@@ -1716,6 +1851,11 @@ function isLocalURL(value: string | undefined): boolean {
   return url?.protocol === "http:" && LOCALHOST.has(url.hostname);
 }
 
+/** Whether a URL points at this machine, over http or https (a local TLS proxy). */
+function isLocalHost(value: string): boolean {
+  return URL.canParse(value) && LOCALHOST.has(new URL(value).hostname);
+}
+
 /** BETTER_AUTH_URL problems: unset, not a URL, or plain HTTP (the session cookie loses Secure) outside localhost. */
 function urlProblems(value: string | undefined): string[] {
   if (!value) return ["BETTER_AUTH_URL is not set: use the app's public URL (https://...)."];
@@ -1723,6 +1863,9 @@ function urlProblems(value: string | undefined): string[] {
   if (url?.protocol === "https:" || isLocalURL(value)) return [];
   return [\`BETTER_AUTH_URL must be an https:// URL (http:// only for localhost): \${value} is not one.\`];
 }
+
+// A random base64 or hex secret of 32+ characters has at least 16 distinct ones; "a" * 32 or "password" * 4 don't.
+const MIN_DISTINCT = 16;
 
 /** Secret problems. Better Auth prefers BETTER_AUTH_SECRETS when it is set, so that one would bypass these checks. */
 function secretProblems(env: NodeJS.ProcessEnv): string[] {
@@ -1732,11 +1875,26 @@ function secretProblems(env: NodeJS.ProcessEnv): string[] {
     problems.push(
       "BETTER_AUTH_SECRET must be a random value of at least 32 characters: generate one with openssl rand -base64 32.",
     );
+  } else if (new Set(secret).size < MIN_DISTINCT) {
+    problems.push(
+      \`BETTER_AUTH_SECRET has fewer than \${MIN_DISTINCT} distinct characters, so it is guessable: generate one with openssl rand -base64 32.\`,
+    );
   }
   if (env.BETTER_AUTH_SECRETS) {
     problems.push("BETTER_AUTH_SECRETS is not supported here: unset it and use BETTER_AUTH_SECRET.");
   }
   return problems;
+}
+
+/**
+ * Better Auth trusts every origin in BETTER_AUTH_TRUSTED_ORIGINS for callbackURL and CSRF checks: one variable away
+ * from letting another site (or http://localhost) post to the app. Extra origins go in auth.ts, where they're reviewed.
+ */
+function originProblems(env: NodeJS.ProcessEnv): string[] {
+  if (!env.BETTER_AUTH_TRUSTED_ORIGINS?.trim()) return [];
+  return [
+    "BETTER_AUTH_TRUSTED_ORIGINS is not supported here: unset it and list extra origins in trustedOrigins (src/lib/auth.ts).",
+  ];
 }
 
 /**
@@ -1746,7 +1904,7 @@ function secretProblems(env: NodeJS.ProcessEnv): string[] {
  * secret too: Better Auth refuses its public default only when NODE_ENV says production at runtime.
  */
 export function authEnvProblems(env: NodeJS.ProcessEnv = process.env): string[] {
-  const problems = [...urlProblems(env.BETTER_AUTH_URL), ...secretProblems(env)];
+  const problems = [...urlProblems(env.BETTER_AUTH_URL), ...secretProblems(env), ...originProblems(env)];
   const headers = list(env.AUTH_IP_HEADER) ?? [];
   const proxies = list(env.TRUSTED_PROXIES) ?? [];
   problems.push(...headerProblems(headers));
@@ -1801,6 +1959,12 @@ function developmentBuildAllowed(env: NodeJS.ProcessEnv): boolean {
  * reads "development", whatever the environment says when the server starts.
  */
 export function assertAuthEnv(env: NodeJS.ProcessEnv = process.env): void {
+  // \`next dev\` has rate limiting, origin checks and the checks below off: on a public URL it is an unguarded server.
+  if (process.env.__NEXT_DEV_SERVER === "1" && env.BETTER_AUTH_URL && !isLocalHost(env.BETTER_AUTH_URL)) {
+    throw new Error(
+      \`next dev serves BETTER_AUTH_URL=\${env.BETTER_AUTH_URL} with rate limiting and the production auth checks off. Use http://localhost under next dev; deploy with next build and next start.\`,
+    );
+  }
   if (isDevelopmentBuild()) {
     if (developmentBuildAllowed(env)) return;
     throw new Error(
@@ -1813,7 +1977,7 @@ export function assertAuthEnv(env: NodeJS.ProcessEnv = process.env): void {
 }
 
 // What the CLI writes in .env. Only these follow the dev server's port: a value someone changed (another port for
-// port forwarding or docker -p, https://localhost behind a TLS proxy, a tunnel) says where the browser reaches the app.
+// port forwarding or docker -p, https://localhost behind a TLS proxy) says where the browser reaches the app.
 const DEFAULT_LOCAL_URLS = new Set(["http://localhost:3000/", "http://127.0.0.1:3000/"]);
 
 /** The base URL Better Auth would read from the environment, in its order; empty when none is set. */
@@ -1849,20 +2013,72 @@ export function devOAuthNotice(providers: readonly string[], env: NodeJS.Process
   ].join("\\n");
 }
 ",
+  "src/lib/auth-rate-limit.ts": "import { normalizePathname } from "@better-auth/core/utils/url";
+
+type Rule = { window: number; max: number };
+/** \`getAuth().api\` (each endpoint carries its \`path\`), or a list of them. */
+type Endpoints = Readonly<Record<string, { path?: string }>> | readonly { path?: string }[];
+
+/** Better Auth's route path (\`/reset-password/:token\`) as a regular expression: a parameter is one path segment. */
+function pattern(path: string): RegExp {
+  const literal = path.replace(/[.*+?^\${}()|[\\]\\\\]/g, "\\\\$&").replace(/:[^/]+/g, "[^/]+");
+  return new RegExp(\`^\${literal}$\`);
+}
+
+/**
+ * A \`rateLimit.customRules\` rule for every path: Better Auth's own endpoints keep the limit it chose (sign-in: 3 per
+ * 10 seconds), anything else is not counted. Its rate limiter runs before routing and writes a counter row per client
+ * and path, so without this each request to a made-up /api/auth/<anything> would add a row to rate_limit.
+ * \`endpoints\` is read per request (the Better Auth instance doesn't exist yet when its options are written); the
+ * patterns are built once per endpoints object.
+ */
+export function onlyAuthEndpoints(endpoints: () => Endpoints) {
+  let cache: { source: Endpoints; patterns: RegExp[] } | undefined;
+  return (request: Request, current: Rule): Rule | false => {
+    const source = endpoints();
+    if (cache?.source !== source) {
+      const paths = Object.values(source).flatMap((endpoint) => (endpoint.path ? [endpoint.path] : []));
+      cache = { source, patterns: paths.map(pattern) };
+    }
+    const path = normalizePathname(request.url, "/api/auth");
+    return cache.patterns.some((known) => known.test(path)) ? current : false;
+  };
+}
+",
   "src/lib/auth.ts": "import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { assertAuthEnv, devBaseURL, list } from "./auth-env";
+import { onlyAuthEndpoints } from "./auth-rate-limit";
 import { socialProviders } from "./oauth";
+
+// Better Auth stores the name and image URL as sent: capped on sign-up and profile updates (422 above the limit).
+const MAX_LENGTH = { name: 100, image: 2048 };
+
+// The instance's endpoints for the rate-limit rule, set once it exists. Typed on its own: reading getAuth() inside the
+// options would make the instance's type depend on itself.
+let endpoints: Readonly<Record<string, { path?: string }>> = {};
+
+const profileLimits = createAuthMiddleware(async (ctx) => {
+  if (ctx.path !== "/sign-up/email" && ctx.path !== "/update-user") return;
+  const body: Record<string, unknown> = ctx.body ?? {};
+  for (const [field, max] of Object.entries(MAX_LENGTH)) {
+    const value = body[field];
+    if (typeof value === "string" && value.length > max) {
+      throw new APIError("UNPROCESSABLE_ENTITY", { message: \`\${field} is longer than \${max} characters.\` });
+    }
+  }
+});
 
 // BETTER_AUTH_SECRET, BETTER_AUTH_URL and the client IP source are read from the environment (.env locally).
 function createAuth() {
   // Production settings are checked when the server starts (src/instrumentation.ts); again here, in case it runs
   // without instrumentation.
   assertAuthEnv();
-  return betterAuth({
+  const auth = betterAuth({
     // Development: BETTER_AUTH_URL on the dev server's port, so OAuth callbacks come back to it (\`dev --port 3101\`).
     // Production builds: undefined, Better Auth reads BETTER_AUTH_URL.
     baseURL: devBaseURL(),
@@ -1879,11 +2095,17 @@ function createAuth() {
     socialProviders: socialProviders(),
     // Email sign-ups aren't verified, so a GitHub/Google sign-in with the same email must never be linked to them
     // automatically: whoever registered that email with a password would get the account. Better Auth's default, pinned.
-    account: { accountLinking: { requireLocalEmailVerified: true } },
+    // OAuth access and refresh tokens encrypted with BETTER_AUTH_SECRET: a database dump doesn't hand them out.
+    account: { accountLinking: { requireLocalEmailVerified: true }, encryptOAuthTokens: true },
     // Counters in the database (rate_limit table), not in memory: limits survive restarts and hold across instances.
     // On in every production build: Better Auth's own default reads NODE_ENV at runtime, so NODE_ENV=staging on
     // \`next start\` would turn it off while the checks above (build-time NODE_ENV) still pass.
-    rateLimit: { enabled: process.env.NODE_ENV === "production", storage: "database" },
+    // Only Better Auth's own endpoints are counted: a request to any other /api/auth path writes no row (auth-rate-limit.ts).
+    rateLimit: {
+      enabled: process.env.NODE_ENV === "production",
+      storage: "database",
+      customRules: { "/**": onlyAuthEndpoints(() => endpoints) },
+    },
     advanced: {
       // Origin/CSRF checks and the callbackURL allow-list on in every production build: Better Auth's own default
       // turns them off when TEST is set or NODE_ENV is "test" at runtime, which \`next start\` and server.js accept.
@@ -1898,9 +2120,12 @@ function createAuth() {
         ipv6Subnet: 48,
       },
     },
+    hooks: { before: profileLimits },
     // Keep last: lets Server Actions set the session cookie.
     plugins: [nextCookies()],
   });
+  endpoints = auth.api;
+  return auth;
 }
 
 export type Auth = ReturnType<typeof createAuth>;
@@ -1998,7 +2223,7 @@ export default defineConfig({
 
 exports[`golden: the default stack > key files > .env.example 1`] = `
 "# Postgres connection string.
-DATABASE_URL=postgres://postgres:postgres@localhost:5432/app
+DATABASE_URL=postgres://app:app@localhost:5432/app
 
 # Signs sessions and cookies, at least 32 characters. Generate one with \`openssl rand -base64 32\`; never commit the real value.
 BETTER_AUTH_SECRET=
@@ -2084,7 +2309,7 @@ services:
     # Inside the stack, services reach each other by name (db, api), not localhost.
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgres://postgres:postgres@db:5432/app
+      DATABASE_URL: postgres://app:app@db:5432/app
     depends_on:
       db:
         condition: service_healthy
@@ -2101,6 +2326,10 @@ services:
       - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    # Creates the app role on first start. An existing volume keeps its roles: \`docker compose down -v\` resets it.
+    configs:
+      - source: postgres-app-role
+        target: /docker-entrypoint-initdb.d/app-role.sql
     healthcheck:
       # TCP, not the socket: on first start the image runs a socket-only init server, then restarts it.
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d app"]
@@ -2114,23 +2343,46 @@ services:
       target: build
     command: ["pnpm", "db:migrate"]
     environment:
-      DATABASE_URL: postgres://postgres:postgres@db:5432/app
+      DATABASE_URL: postgres://app:app@db:5432/app
     depends_on:
       db:
         condition: service_healthy
 volumes:
   pgdata:
+configs:
+  postgres-app-role:
+    content: |
+      CREATE ROLE app LOGIN PASSWORD 'app' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+      ALTER DATABASE app OWNER TO app;
 "
 `;
 
 exports[`golden: the default stack > key files > next.config.ts 1`] = `
 "import type { NextConfig } from "next";
 
+// On every response. HSTS only in production builds (\`next build\` and \`next start\` run with NODE_ENV=production):
+// browsers ignore it over http, and it would pin https on a development host they reach over https.
+const SECURITY_HEADERS = [
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  // No other site may frame the app (clickjacking): the old header and its CSP form.
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  ...(process.env.NODE_ENV === "production"
+    ? [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" }]
+    : []),
+];
+
 const nextConfig: NextConfig = {
   // Type-safe <Link href>: a typo in a route fails \`check-types\` instead of shipping a 404.
   typedRoutes: true,
   // \`next dev\` would write an AGENTS.md into the project whenever it detects an AI coding agent.
   agentRules: false,
+  // No \`X-Powered-By: Next.js\`.
+  poweredByHeader: false,
+  async headers() {
+    return [{ source: "/:path*", headers: SECURITY_HEADERS }];
+  },
   // Self-contained server in .next/standalone, used by the Dockerfile.
   output: "standalone",
 };
@@ -2160,7 +2412,6 @@ exports[`golden: the default stack > key files > package.json 1`] = `
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
-    "db:studio": "drizzle-kit studio",
     "dev": "next dev",
     "format": "biome check --write .",
     "lint": "biome check .",
@@ -2297,7 +2548,9 @@ exports[`golden: the default stack > produces exactly this file list 1`] = `
   "src/db/schema.ts",
   "src/instrumentation.ts",
   "src/lib/auth-client.ts",
+  "src/lib/auth-env.test.ts",
   "src/lib/auth-env.ts",
+  "src/lib/auth-rate-limit.ts",
   "src/lib/auth.ts",
   "src/lib/oauth.ts",
   "src/lib/site.test.ts",
@@ -2323,7 +2576,7 @@ npm-debug.log*
 pnpm-debug.log*
 ",
   ".env.example": "# Postgres connection string.
-DATABASE_URL=postgres://postgres:postgres@localhost:5432/app
+DATABASE_URL=postgres://app:app@localhost:5432/app
 
 # Signs sessions and cookies, at least 32 characters. Generate one with \`openssl rand -base64 32\`; never commit the real value.
 BETTER_AUTH_SECRET=
@@ -2429,6 +2682,7 @@ RUN pnpm build
 
 FROM node:22-alpine AS runner
 WORKDIR /app
+# Every interface of the container: publish the port to your proxy only (README, Deploying), e.g. -p 127.0.0.1:3000:3000.
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
 RUN addgroup -S -g 1001 nodejs && adduser -S -u 1001 -G nodejs nextjs
 COPY --from=build --chown=nextjs:nodejs /app/public ./public
@@ -2470,7 +2724,10 @@ Start a local Postgres with \`docker compose up -d db\` (it matches \`DATABASE_U
 - \`db:generate\` writes a new migration to \`drizzle/\` after you change the schema; commit it.
 - \`db:push\` applies the schema directly, without migrations: for prototyping on a throwaway database only. Don't mix
   it with \`db:migrate\` on the same database (the migration then finds its tables already there).
-- \`db:studio\` opens a data browser.
+
+There is no \`db:studio\` script on purpose: \`drizzle-kit studio\` answers any website open in your browser (it allows
+every origin and private-network requests) and runs the SQL it is sent, so a page could read or change the database.
+If you run it, close other tabs first and point it at a database you can lose.
 
 ## Authentication
 
@@ -2504,8 +2761,9 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
 
 - \`BETTER_AUTH_SECRET\`: \`.env\` has a random one for this machine. Use a different one in production
   (\`openssl rand -base64 32\`), set in your platform's environment, never in the image or the repository. The app
-  refuses to start in production with a missing or short (under 32 characters) secret, or with
-  \`BETTER_AUTH_SECRETS\` set.
+  refuses to start in production with a missing, short (under 32 characters) or repetitive (under 16 distinct
+  characters) secret, or with \`BETTER_AUTH_SECRETS\` or \`BETTER_AUTH_TRUSTED_ORIGINS\` set (list extra origins in
+  \`trustedOrigins\` in \`src/lib/auth.ts\` instead).
 - \`BETTER_AUTH_URL\`: the public \`https://\` URL (\`http://\` only for localhost). The app refuses to start in
   production without it, and requests from any other origin are rejected.
 - Sign-in is rate limited per client IP, and in production the server won't start until you say where that IP comes
@@ -2515,14 +2773,21 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
     reach the app, or anyone can send that header), \`x-real-ip\` set by your nginx. Not \`x-forwarded-for\` alone:
     the app refuses it on a server (below).
   - Proxies that append to \`x-forwarded-for\`: \`TRUSTED_PROXIES\` with the addresses or CIDR ranges of every hop
-    between the internet and the app, CDN ranges included. Ranges must be at least /8 (IPv4) or /32 (IPv6), and
+    between the internet and the app, CDN ranges included. Ranges must be at least /8 (IPv4) or /29 (IPv6), and
     should be only your own proxies': an address anyone can rent (a public cloud range) could pick its own client IP.
+  - Either way, the proxy must be the only way to reach the app: a client that reaches its port directly sends its own
+    header (with \`TRUSTED_PROXIES\`, its own \`x-forwarded-for\`) and picks a new IP on every request. Keep the port
+    private: \`next start -H 127.0.0.1\` (or \`HOSTNAME=127.0.0.1\` for \`.next/standalone\`'s \`server.js\`) when the
+    proxy runs on the same machine; with Docker, publish the port to the proxy only (\`-p 127.0.0.1:3000:3000\`, or no
+    \`-p\` and the proxy on the same Docker network) and firewall it everywhere else.
   - If Better Auth can't find one client IP (a hop missing from \`TRUSTED_PROXIES\`, or \`x-forwarded-for\` with several
     addresses and no \`TRUSTED_PROXIES\`), it logs a warning once and every visitor shares one limit: 3 sign-ins per 10
     seconds for everyone. Check the logs after deploying.
   - The local \`.env\` says \`x-forwarded-for\`: fine on this machine, and accepted only while \`BETTER_AUTH_URL\` is on
     localhost (a production run here). On a server the app refuses it without \`TRUSTED_PROXIES\`: proxies append
     to it and clients can send their own, so anyone could pick a new IP on every request and never be limited.
+- Never serve \`next dev\` on a public URL: rate limiting and every check above are off under it. It refuses to start
+  when \`BETTER_AUTH_URL\` isn't on localhost.
 - Never deploy a development build (\`next build --debug-prerender\`, or \`experimental.allowDevelopmentBuild\` in
   \`next.config\`): it turns off every production check above. \`next start\` refuses to serve one. To debug
   one on your machine, start it with \`ALLOW_DEVELOPMENT_BUILD=1\` on the command line (never in \`.env\`, which
@@ -2616,7 +2881,7 @@ services:
     # Inside the stack, services reach each other by name (db, api), not localhost.
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgres://postgres:postgres@db:5432/app
+      DATABASE_URL: postgres://app:app@db:5432/app
     depends_on:
       db:
         condition: service_healthy
@@ -2633,6 +2898,10 @@ services:
       - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    # Creates the app role on first start. An existing volume keeps its roles: \`docker compose down -v\` resets it.
+    configs:
+      - source: postgres-app-role
+        target: /docker-entrypoint-initdb.d/app-role.sql
     healthcheck:
       # TCP, not the socket: on first start the image runs a socket-only init server, then restarts it.
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d app"]
@@ -2646,12 +2915,17 @@ services:
       target: build
     command: ["pnpm", "db:migrate"]
     environment:
-      DATABASE_URL: postgres://postgres:postgres@db:5432/app
+      DATABASE_URL: postgres://app:app@db:5432/app
     depends_on:
       db:
         condition: service_healthy
 volumes:
   pgdata:
+configs:
+  postgres-app-role:
+    content: |
+      CREATE ROLE app LOGIN PASSWORD 'app' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+      ALTER DATABASE app OWNER TO app;
 ",
   "drizzle.config.ts": "import { defineConfig } from "drizzle-kit";
 
@@ -2731,10 +3005,11 @@ CREATE TABLE "verification" (
 ALTER TABLE "account" ADD CONSTRAINT "account_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "session" ADD CONSTRAINT "session_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "account_user_id_idx" ON "account" USING btree ("user_id");--> statement-breakpoint
+CREATE INDEX "rate_limit_last_request_idx" ON "rate_limit" USING btree ("last_request");--> statement-breakpoint
 CREATE INDEX "session_user_id_idx" ON "session" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "verification_identifier_idx" ON "verification" USING btree ("identifier");",
   "drizzle/meta/0000_snapshot.json": "{
-  "id": "48f05954-bb5e-43b2-b90f-21fe402d385d",
+  "id": "04c0239b-7449-469c-93f4-d1b8ac264325",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -2891,7 +3166,23 @@ CREATE INDEX "verification_identifier_idx" ON "verification" USING btree ("ident
           "notNull": true
         }
       },
-      "indexes": {},
+      "indexes": {
+        "rate_limit_last_request_idx": {
+          "name": "rate_limit_last_request_idx",
+          "columns": [
+            {
+              "expression": "last_request",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
@@ -3161,7 +3452,7 @@ CREATE INDEX "verification_identifier_idx" ON "verification" USING btree ("ident
     {
       "idx": 0,
       "version": "7",
-      "when": 1796307229826,
+      "when": 1797866274441,
       "tag": "0000_init",
       "breakpoints": true
     }
@@ -3169,11 +3460,29 @@ CREATE INDEX "verification_identifier_idx" ON "verification" USING btree ("ident
 }",
   "next.config.ts": "import type { NextConfig } from "next";
 
+// On every response. HSTS only in production builds (\`next build\` and \`next start\` run with NODE_ENV=production):
+// browsers ignore it over http, and it would pin https on a development host they reach over https.
+const SECURITY_HEADERS = [
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  // No other site may frame the app (clickjacking): the old header and its CSP form.
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  ...(process.env.NODE_ENV === "production"
+    ? [{ key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" }]
+    : []),
+];
+
 const nextConfig: NextConfig = {
   // Type-safe <Link href>: a typo in a route fails \`check-types\` instead of shipping a 404.
   typedRoutes: true,
   // \`next dev\` would write an AGENTS.md into the project whenever it detects an AI coding agent.
   agentRules: false,
+  // No \`X-Powered-By: Next.js\`.
+  poweredByHeader: false,
+  async headers() {
+    return [{ source: "/:path*", headers: SECURITY_HEADERS }];
+  },
   // Self-contained server in .next/standalone, used by the Dockerfile.
   output: "standalone",
 };
@@ -3200,7 +3509,6 @@ export default nextConfig;
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
-    "db:studio": "drizzle-kit studio",
     "dev": "next dev",
     "format": "biome check --write .",
     "lint": "biome check .",
@@ -3893,12 +4201,17 @@ export const verification = pgTable(
 
 // Rate limiting counters (Better Auth \`rateLimit.storage: "database"\`): they survive restarts and are shared by every
 // instance of the app, unlike the in-memory default.
-export const rateLimit = pgTable("rate_limit", {
-  id: text("id").primaryKey(),
-  key: text("key").notNull().unique(),
-  count: integer("count").notNull(),
-  lastRequest: bigint("last_request", { mode: "number" }).notNull(),
-});
+export const rateLimit = pgTable(
+  "rate_limit",
+  {
+    id: text("id").primaryKey(),
+    key: text("key").notNull().unique(),
+    count: integer("count").notNull(),
+    lastRequest: bigint("last_request", { mode: "number" }).notNull(),
+  },
+  // Better Auth deletes expired counters by last_request on every new window: without an index, a full scan.
+  (table) => [index("rate_limit_last_request_idx").on(table.lastRequest)],
+);
 ",
   "src/db/index.ts": "import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -3960,6 +4273,63 @@ export async function register() {
 // Same origin as the app, so no baseURL is needed.
 export const authClient = createAuthClient();
 ",
+  "src/lib/auth-env.test.ts": "import { afterEach, describe, expect, it, vi } from "vitest";
+import { assertAuthEnv, authEnvProblems } from "./auth-env";
+
+// The checks that stop a production server from starting with unsafe auth settings (src/instrumentation.ts runs them).
+// Keep these passing when you change auth-env.ts: each one is a way to deploy an app anyone can break into.
+
+/** What a deployment behind a proxy that sets X-Real-IP needs. */
+const DEPLOYED = {
+  NODE_ENV: "production" as const,
+  BETTER_AUTH_URL: "https://app.example.com",
+  BETTER_AUTH_SECRET: "q7Vb3kR9zX2mT8wLp4Hs6Nc1Jd5Fg0Ya+Ue/Ko=",
+  AUTH_IP_HEADER: "x-real-ip",
+};
+
+describe("authEnvProblems", () => {
+  it("accepts a complete production environment", () => {
+    expect(authEnvProblems(DEPLOYED)).toEqual([]);
+    expect(authEnvProblems({ ...DEPLOYED, AUTH_IP_HEADER: "", TRUSTED_PROXIES: "10.0.0.0/8" })).toEqual([]);
+  });
+
+  it.each([
+    ["no URL", { BETTER_AUTH_URL: "" }, "BETTER_AUTH_URL is not set"],
+    ["a public http URL (the session cookie loses Secure)", { BETTER_AUTH_URL: "http://app.example.com" }, "https://"],
+    ["no secret", { BETTER_AUTH_SECRET: "" }, "BETTER_AUTH_SECRET"],
+    ["a short secret", { BETTER_AUTH_SECRET: "too-short" }, "BETTER_AUTH_SECRET"],
+    [
+      "Better Auth's public default secret",
+      { BETTER_AUTH_SECRET: "better-auth-secret-12345678901234567890" },
+      "BETTER_AUTH_SECRET",
+    ],
+    ["a repetitive secret", { BETTER_AUTH_SECRET: "password".repeat(5) }, "distinct characters"],
+    ["no client IP source", { AUTH_IP_HEADER: "" }, "AUTH_IP_HEADER or TRUSTED_PROXIES"],
+    ["x-forwarded-for with no trusted proxy", { AUTH_IP_HEADER: "x-forwarded-for" }, "TRUSTED_PROXIES"],
+    ["every address as a proxy", { AUTH_IP_HEADER: "", TRUSTED_PROXIES: "0.0.0.0/0" }, "TRUSTED_PROXIES accepts"],
+    [
+      "extra trusted origins from the environment",
+      { BETTER_AUTH_TRUSTED_ORIGINS: "https://evil.example" },
+      "BETTER_AUTH_TRUSTED_ORIGINS",
+    ],
+  ])("refuses %s", (_case, change, message) => {
+    const problems = authEnvProblems({ ...DEPLOYED, ...change });
+    expect(problems.join("\\n")).toContain(message);
+  });
+});
+
+describe("assertAuthEnv", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("stops a production server that has a problem, and lets a correct one start", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    expect(() => assertAuthEnv({ NODE_ENV: "production" })).toThrow("Auth can't run in production");
+    expect(() => assertAuthEnv(DEPLOYED)).not.toThrow();
+  });
+});
+",
   "src/lib/auth-env.ts": "import { findInvalidTrustedProxies, normalizeIP } from "@better-auth/core/utils/ip";
 
 /** A comma-separated variable as a list: undefined when it holds nothing but blanks and commas. */
@@ -3975,8 +4345,8 @@ export const list = (value: string | undefined) => {
 const HEADER_NAME = /^[!#$%&'*+.^_\`|~0-9A-Za-z-]+$/;
 
 // Narrowest prefix a proxy range may have. Wider ranges hold addresses anyone can rent (a cloud VM, a free IPv6
-// tunnel): trusted as a proxy, such an address picks its own client IP. Cloudflare's widest IPv6 ranges are /32.
-const MIN_PREFIX = { ipv4: 8, ipv6: 32 };
+// tunnel): trusted as a proxy, such an address picks its own client IP. Cloudflare publishes 2a06:98c0::/29.
+const MIN_PREFIX = { ipv4: 8, ipv6: 29 };
 
 /**
  * An entry whose CIDR range is wider than MIN_PREFIX. IPv4 or IPv6 as Better Auth reads it: normalizeIP turns
@@ -4020,6 +4390,11 @@ function isLocalURL(value: string | undefined): boolean {
   return url?.protocol === "http:" && LOCALHOST.has(url.hostname);
 }
 
+/** Whether a URL points at this machine, over http or https (a local TLS proxy). */
+function isLocalHost(value: string): boolean {
+  return URL.canParse(value) && LOCALHOST.has(new URL(value).hostname);
+}
+
 /** BETTER_AUTH_URL problems: unset, not a URL, or plain HTTP (the session cookie loses Secure) outside localhost. */
 function urlProblems(value: string | undefined): string[] {
   if (!value) return ["BETTER_AUTH_URL is not set: use the app's public URL (https://...)."];
@@ -4027,6 +4402,9 @@ function urlProblems(value: string | undefined): string[] {
   if (url?.protocol === "https:" || isLocalURL(value)) return [];
   return [\`BETTER_AUTH_URL must be an https:// URL (http:// only for localhost): \${value} is not one.\`];
 }
+
+// A random base64 or hex secret of 32+ characters has at least 16 distinct ones; "a" * 32 or "password" * 4 don't.
+const MIN_DISTINCT = 16;
 
 /** Secret problems. Better Auth prefers BETTER_AUTH_SECRETS when it is set, so that one would bypass these checks. */
 function secretProblems(env: NodeJS.ProcessEnv): string[] {
@@ -4036,11 +4414,26 @@ function secretProblems(env: NodeJS.ProcessEnv): string[] {
     problems.push(
       "BETTER_AUTH_SECRET must be a random value of at least 32 characters: generate one with openssl rand -base64 32.",
     );
+  } else if (new Set(secret).size < MIN_DISTINCT) {
+    problems.push(
+      \`BETTER_AUTH_SECRET has fewer than \${MIN_DISTINCT} distinct characters, so it is guessable: generate one with openssl rand -base64 32.\`,
+    );
   }
   if (env.BETTER_AUTH_SECRETS) {
     problems.push("BETTER_AUTH_SECRETS is not supported here: unset it and use BETTER_AUTH_SECRET.");
   }
   return problems;
+}
+
+/**
+ * Better Auth trusts every origin in BETTER_AUTH_TRUSTED_ORIGINS for callbackURL and CSRF checks: one variable away
+ * from letting another site (or http://localhost) post to the app. Extra origins go in auth.ts, where they're reviewed.
+ */
+function originProblems(env: NodeJS.ProcessEnv): string[] {
+  if (!env.BETTER_AUTH_TRUSTED_ORIGINS?.trim()) return [];
+  return [
+    "BETTER_AUTH_TRUSTED_ORIGINS is not supported here: unset it and list extra origins in trustedOrigins (src/lib/auth.ts).",
+  ];
 }
 
 /**
@@ -4050,7 +4443,7 @@ function secretProblems(env: NodeJS.ProcessEnv): string[] {
  * secret too: Better Auth refuses its public default only when NODE_ENV says production at runtime.
  */
 export function authEnvProblems(env: NodeJS.ProcessEnv = process.env): string[] {
-  const problems = [...urlProblems(env.BETTER_AUTH_URL), ...secretProblems(env)];
+  const problems = [...urlProblems(env.BETTER_AUTH_URL), ...secretProblems(env), ...originProblems(env)];
   const headers = list(env.AUTH_IP_HEADER) ?? [];
   const proxies = list(env.TRUSTED_PROXIES) ?? [];
   problems.push(...headerProblems(headers));
@@ -4105,6 +4498,12 @@ function developmentBuildAllowed(env: NodeJS.ProcessEnv): boolean {
  * reads "development", whatever the environment says when the server starts.
  */
 export function assertAuthEnv(env: NodeJS.ProcessEnv = process.env): void {
+  // \`next dev\` has rate limiting, origin checks and the checks below off: on a public URL it is an unguarded server.
+  if (process.env.__NEXT_DEV_SERVER === "1" && env.BETTER_AUTH_URL && !isLocalHost(env.BETTER_AUTH_URL)) {
+    throw new Error(
+      \`next dev serves BETTER_AUTH_URL=\${env.BETTER_AUTH_URL} with rate limiting and the production auth checks off. Use http://localhost under next dev; deploy with next build and next start.\`,
+    );
+  }
   if (isDevelopmentBuild()) {
     if (developmentBuildAllowed(env)) return;
     throw new Error(
@@ -4117,7 +4516,7 @@ export function assertAuthEnv(env: NodeJS.ProcessEnv = process.env): void {
 }
 
 // What the CLI writes in .env. Only these follow the dev server's port: a value someone changed (another port for
-// port forwarding or docker -p, https://localhost behind a TLS proxy, a tunnel) says where the browser reaches the app.
+// port forwarding or docker -p, https://localhost behind a TLS proxy) says where the browser reaches the app.
 const DEFAULT_LOCAL_URLS = new Set(["http://localhost:3000/", "http://127.0.0.1:3000/"]);
 
 /** The base URL Better Auth would read from the environment, in its order; empty when none is set. */
@@ -4153,20 +4552,72 @@ export function devOAuthNotice(providers: readonly string[], env: NodeJS.Process
   ].join("\\n");
 }
 ",
+  "src/lib/auth-rate-limit.ts": "import { normalizePathname } from "@better-auth/core/utils/url";
+
+type Rule = { window: number; max: number };
+/** \`getAuth().api\` (each endpoint carries its \`path\`), or a list of them. */
+type Endpoints = Readonly<Record<string, { path?: string }>> | readonly { path?: string }[];
+
+/** Better Auth's route path (\`/reset-password/:token\`) as a regular expression: a parameter is one path segment. */
+function pattern(path: string): RegExp {
+  const literal = path.replace(/[.*+?^\${}()|[\\]\\\\]/g, "\\\\$&").replace(/:[^/]+/g, "[^/]+");
+  return new RegExp(\`^\${literal}$\`);
+}
+
+/**
+ * A \`rateLimit.customRules\` rule for every path: Better Auth's own endpoints keep the limit it chose (sign-in: 3 per
+ * 10 seconds), anything else is not counted. Its rate limiter runs before routing and writes a counter row per client
+ * and path, so without this each request to a made-up /api/auth/<anything> would add a row to rate_limit.
+ * \`endpoints\` is read per request (the Better Auth instance doesn't exist yet when its options are written); the
+ * patterns are built once per endpoints object.
+ */
+export function onlyAuthEndpoints(endpoints: () => Endpoints) {
+  let cache: { source: Endpoints; patterns: RegExp[] } | undefined;
+  return (request: Request, current: Rule): Rule | false => {
+    const source = endpoints();
+    if (cache?.source !== source) {
+      const paths = Object.values(source).flatMap((endpoint) => (endpoint.path ? [endpoint.path] : []));
+      cache = { source, patterns: paths.map(pattern) };
+    }
+    const path = normalizePathname(request.url, "/api/auth");
+    return cache.patterns.some((known) => known.test(path)) ? current : false;
+  };
+}
+",
   "src/lib/auth.ts": "import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { assertAuthEnv, devBaseURL, list } from "./auth-env";
+import { onlyAuthEndpoints } from "./auth-rate-limit";
 import { socialProviders } from "./oauth";
+
+// Better Auth stores the name and image URL as sent: capped on sign-up and profile updates (422 above the limit).
+const MAX_LENGTH = { name: 100, image: 2048 };
+
+// The instance's endpoints for the rate-limit rule, set once it exists. Typed on its own: reading getAuth() inside the
+// options would make the instance's type depend on itself.
+let endpoints: Readonly<Record<string, { path?: string }>> = {};
+
+const profileLimits = createAuthMiddleware(async (ctx) => {
+  if (ctx.path !== "/sign-up/email" && ctx.path !== "/update-user") return;
+  const body: Record<string, unknown> = ctx.body ?? {};
+  for (const [field, max] of Object.entries(MAX_LENGTH)) {
+    const value = body[field];
+    if (typeof value === "string" && value.length > max) {
+      throw new APIError("UNPROCESSABLE_ENTITY", { message: \`\${field} is longer than \${max} characters.\` });
+    }
+  }
+});
 
 // BETTER_AUTH_SECRET, BETTER_AUTH_URL and the client IP source are read from the environment (.env locally).
 function createAuth() {
   // Production settings are checked when the server starts (src/instrumentation.ts); again here, in case it runs
   // without instrumentation.
   assertAuthEnv();
-  return betterAuth({
+  const auth = betterAuth({
     // Development: BETTER_AUTH_URL on the dev server's port, so OAuth callbacks come back to it (\`dev --port 3101\`).
     // Production builds: undefined, Better Auth reads BETTER_AUTH_URL.
     baseURL: devBaseURL(),
@@ -4183,11 +4634,17 @@ function createAuth() {
     socialProviders: socialProviders(),
     // Email sign-ups aren't verified, so a GitHub/Google sign-in with the same email must never be linked to them
     // automatically: whoever registered that email with a password would get the account. Better Auth's default, pinned.
-    account: { accountLinking: { requireLocalEmailVerified: true } },
+    // OAuth access and refresh tokens encrypted with BETTER_AUTH_SECRET: a database dump doesn't hand them out.
+    account: { accountLinking: { requireLocalEmailVerified: true }, encryptOAuthTokens: true },
     // Counters in the database (rate_limit table), not in memory: limits survive restarts and hold across instances.
     // On in every production build: Better Auth's own default reads NODE_ENV at runtime, so NODE_ENV=staging on
     // \`next start\` would turn it off while the checks above (build-time NODE_ENV) still pass.
-    rateLimit: { enabled: process.env.NODE_ENV === "production", storage: "database" },
+    // Only Better Auth's own endpoints are counted: a request to any other /api/auth path writes no row (auth-rate-limit.ts).
+    rateLimit: {
+      enabled: process.env.NODE_ENV === "production",
+      storage: "database",
+      customRules: { "/**": onlyAuthEndpoints(() => endpoints) },
+    },
     advanced: {
       // Origin/CSRF checks and the callbackURL allow-list on in every production build: Better Auth's own default
       // turns them off when TEST is set or NODE_ENV is "test" at runtime, which \`next start\` and server.js accept.
@@ -4202,9 +4659,12 @@ function createAuth() {
         ipv6Subnet: 48,
       },
     },
+    hooks: { before: profileLimits },
     // Keep last: lets Server Actions set the session cookie.
     plugins: [nextCookies()],
   });
+  endpoints = auth.api;
+  return auth;
 }
 
 export type Auth = ReturnType<typeof createAuth>;
@@ -4345,7 +4805,9 @@ exports[`golden: the default stack with shadcn/ui > produces exactly this file l
   "src/db/schema.ts",
   "src/instrumentation.ts",
   "src/lib/auth-client.ts",
+  "src/lib/auth-env.test.ts",
   "src/lib/auth-env.ts",
+  "src/lib/auth-rate-limit.ts",
   "src/lib/auth.ts",
   "src/lib/oauth.ts",
   "src/lib/site.test.ts",

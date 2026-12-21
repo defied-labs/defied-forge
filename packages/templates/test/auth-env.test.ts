@@ -5,7 +5,7 @@ import { assertAuthEnv, authEnvProblems, isDevelopmentBuild } from "../templates
 
 const base = {
   BETTER_AUTH_URL: "https://app.example.com",
-  BETTER_AUTH_SECRET: "s".repeat(44), // what the CLI writes: 32 random bytes, base64
+  BETTER_AUTH_SECRET: "q3T9vZ1mK8pR2xW7nB4cY6hJ0sL5dF3gA9eU1iO7tMw=", // what the CLI writes: 32 random bytes, base64
 };
 
 describe("authEnvProblems (generated src/lib/auth-env.ts)", () => {
@@ -14,8 +14,11 @@ describe("authEnvProblems (generated src/lib/auth-env.ts)", () => {
     { TRUSTED_PROXIES: "10.0.0.5" },
     { TRUSTED_PROXIES: "10.0.0.0/8, 2001:db8::/32" },
     { TRUSTED_PROXIES: "::ffff:10.0.0.5" },
-    // Cloudflare's published ranges are the widest a real deployment lists.
-    { TRUSTED_PROXIES: "173.245.48.0/20, 104.16.0.0/13, 2400:cb00::/32, 2c0f:f248::/32" },
+    // Cloudflare's published ranges (cloudflare.com/ips, 21/12/2026) are the widest a real deployment lists.
+    {
+      TRUSTED_PROXIES:
+        "173.245.48.0/20, 104.16.0.0/13, 172.64.0.0/13, 2400:cb00::/32, 2606:4700::/32, 2803:f800::/32, 2405:b500::/32, 2405:8100::/32, 2a06:98c0::/29, 2c0f:f248::/32",
+    },
     { TRUSTED_PROXIES: "2001:db8::/32" },
     // Better Auth reads these IPv4-mapped forms as IPv4 ranges (normalizeIP), so the IPv4 minimum applies.
     { TRUSTED_PROXIES: "::ffff:10.0.0.0/8, ::ffff:a00:0/8" },
@@ -47,9 +50,9 @@ describe("authEnvProblems (generated src/lib/auth-env.ts)", () => {
     [{ TRUSTED_PROXIES: "0.0.0.0/1, 128.0.0.0/1" }, /TRUSTED_PROXIES/],
     [{ TRUSTED_PROXIES: "10.0.0.0/7" }, /TRUSTED_PROXIES/],
     [{ TRUSTED_PROXIES: "2001::/15" }, /TRUSTED_PROXIES/],
-    // Wider than /32 includes ranges anyone can rent (2001::/16 holds Hurricane Electric's free tunnels).
+    // Wider than /29 includes ranges anyone can rent (2001::/16 holds Hurricane Electric's free tunnels).
     [{ TRUSTED_PROXIES: "2001:db8::/16" }, /TRUSTED_PROXIES/],
-    [{ TRUSTED_PROXIES: "2600::/31" }, /TRUSTED_PROXIES/],
+    [{ TRUSTED_PROXIES: "2600::/28" }, /TRUSTED_PROXIES/],
     // IPv6 with a dotted tail, not ::ffff:-mapped: Better Auth reads them as IPv6 (2600::/8), not IPv4.
     [{ TRUSTED_PROXIES: "2600::1.2.3.4/8" }, /TRUSTED_PROXIES/],
     [{ TRUSTED_PROXIES: "2a01::0.0.0.0/8" }, /TRUSTED_PROXIES/],
@@ -75,6 +78,33 @@ describe("authEnvProblems (generated src/lib/auth-env.ts)", () => {
     const problems = authEnvProblems({ ...base, AUTH_IP_HEADER: "x-real-ip", ...secret });
     expect(problems.join("\n")).toMatch(/BETTER_AUTH_SECRET/);
   });
+
+  // Long enough, and guessable: a repeated character or a short pattern. A random base64/hex secret has 16+ distinct
+  // characters (32 random bytes in base64: ≈ 27 on average).
+  it.each(["a".repeat(32), "ab".repeat(20), "password".repeat(4), "0123456789abcde".repeat(3)])(
+    "refuses a secret with fewer than 16 distinct characters: %s",
+    (secret) => {
+      const problems = authEnvProblems({ ...base, AUTH_IP_HEADER: "x-real-ip", BETTER_AUTH_SECRET: secret });
+      expect(problems.join("\n")).toMatch(/BETTER_AUTH_SECRET.*distinct/);
+    },
+  );
+
+  it.each(["0123456789abcdef".repeat(2), "2f9c1e7a8b4d6035e1f2a9c7b8d4e6f0a1b2c3d4e5f60718293a4b5c6d7e8f90"])(
+    "accepts a hex or base64 random secret: %s",
+    (secret) => {
+      expect(authEnvProblems({ ...base, AUTH_IP_HEADER: "x-real-ip", BETTER_AUTH_SECRET: secret })).toEqual([]);
+    },
+  );
+
+  // Better Auth adds BETTER_AUTH_TRUSTED_ORIGINS to the trusted origins (callbackURL, CSRF): http://localhost there
+  // would let any local page post forms to the app. Extra origins belong in auth.ts, where they are reviewed.
+  it.each(["https://admin.example.com", "http://localhost:3000", "*"])(
+    "refuses BETTER_AUTH_TRUSTED_ORIGINS=%s",
+    (origins) => {
+      const problems = authEnvProblems({ ...base, AUTH_IP_HEADER: "x-real-ip", BETTER_AUTH_TRUSTED_ORIGINS: origins });
+      expect(problems.join("\n")).toMatch(/BETTER_AUTH_TRUSTED_ORIGINS/);
+    },
+  );
 
   // Better Auth prefers BETTER_AUTH_SECRETS (rotation list) over BETTER_AUTH_SECRET, so it would bypass the checks.
   it("refuses BETTER_AUTH_SECRETS, which would replace the checked secret", () => {
@@ -130,6 +160,84 @@ describe("x-forwarded-for in AUTH_IP_HEADER (generated src/lib/auth-env.ts)", ()
   ])("accepts it on this machine, or with TRUSTED_PROXIES: %o", (env) => {
     expect(authEnvProblems({ ...base, AUTH_IP_HEADER: "x-forwarded-for", ...env })).toEqual([]);
   });
+});
+
+// NODE_ENV is inlined at build time; here it is read at call time, so stubbing it reproduces a production build.
+// Before these, only the Docker build test noticed assertAuthEnv not throwing in production.
+describe("assertAuthEnv in a production build (generated src/lib/auth-env.ts)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  const production = () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("__NEXT_DEV_SERVER", "");
+    vi.stubEnv("NEXT_RUNTIME", "nodejs");
+  };
+
+  it("refuses to start with nothing configured, listing every problem", () => {
+    production();
+    expect(() => assertAuthEnv({})).toThrow(
+      /Auth can't run in production:\n- BETTER_AUTH_URL[\s\S]*BETTER_AUTH_SECRET/,
+    );
+  });
+
+  it("starts with a usable configuration", () => {
+    production();
+    expect(() => assertAuthEnv({ ...base, AUTH_IP_HEADER: "x-real-ip" })).not.toThrow();
+  });
+
+  // ALLOW_DEVELOPMENT_BUILD counts only for a development build, and only on http://localhost.
+  it("ignores ALLOW_DEVELOPMENT_BUILD in a production build", () => {
+    production();
+    expect(() => assertAuthEnv({ ALLOW_DEVELOPMENT_BUILD: "1", BETTER_AUTH_URL: "http://localhost:3000" })).toThrow(
+      /BETTER_AUTH_SECRET/,
+    );
+  });
+
+  it("refuses ALLOW_DEVELOPMENT_BUILD=1 for a development build with a public BETTER_AUTH_URL", () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("__NEXT_DEV_SERVER", "");
+    vi.stubEnv("NEXT_RUNTIME", "nodejs");
+    expect(() => assertAuthEnv({ ALLOW_DEVELOPMENT_BUILD: "1", BETTER_AUTH_URL: "https://app.example.com" })).toThrow(
+      /development build/,
+    );
+    expect(() =>
+      assertAuthEnv({ ALLOW_DEVELOPMENT_BUILD: "1", BETTER_AUTH_URL: "http://localhost:3000" }),
+    ).not.toThrow();
+  });
+});
+
+// `next dev` turns rate limiting and every production check off: serving a public URL with it is production without
+// the guards.
+describe("assertAuthEnv under next dev (generated src/lib/auth-env.ts)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  const nextDev = () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("__NEXT_DEV_SERVER", "1");
+    vi.stubEnv("NEXT_RUNTIME", "nodejs");
+  };
+
+  it.each([
+    "https://app.example.com",
+    "http://192.168.1.20:3000",
+    "https://abc.ngrok.app",
+    "http://localhost.evil.example",
+  ])("refuses BETTER_AUTH_URL=%s", (url) => {
+    nextDev();
+    expect(() => assertAuthEnv({ BETTER_AUTH_URL: url })).toThrow(/next dev.*localhost/s);
+  });
+
+  it.each([undefined, "http://localhost:3000", "http://127.0.0.1:4100", "http://[::1]:3000", "https://localhost:3443"])(
+    "runs with BETTER_AUTH_URL=%s",
+    (url) => {
+      nextDev();
+      expect(() => assertAuthEnv({ BETTER_AUTH_URL: url })).not.toThrow();
+    },
+  );
 });
 
 // Next inlines all three at build time; here they are read at call time, so stubbing them reproduces each build.

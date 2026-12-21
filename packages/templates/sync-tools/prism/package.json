@@ -1,0 +1,8 @@
+{
+  "name": "forge-sync-prism",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@defied/prism-cli": "0.5.1"
+  }
+}

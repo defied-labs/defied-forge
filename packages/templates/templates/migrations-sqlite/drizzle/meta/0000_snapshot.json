@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "6ba3271b-f671-461d-b55a-b747ac1a4785",
+  "id": "666dffb5-0c91-4565-8b27-fb83b4c0eb1c",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "tables": {
     "account": {
@@ -166,6 +166,13 @@
             "key"
           ],
           "isUnique": true
+        },
+        "rate_limit_last_request_idx": {
+          "name": "rate_limit_last_request_idx",
+          "columns": [
+            "last_request"
+          ],
+          "isUnique": false
         }
       },
       "foreignKeys": {},

@@ -12,12 +12,15 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 type Manifest = Record<string, unknown> & { name: string; version: string; files: string[] };
 type Licenses = {
   THIRD_PARTY_LICENSES: string;
+  checkLicense: (key: string, field: string) => void;
   thirdPartyLicenses: (cliDir: string) => string;
   bundledClosure: (cliDir: string) => Map<string, { name: string; version: string }>;
 };
 type PublishCli = {
   computeManifest: () => Manifest;
   verifyStage: (stage: string, options?: { manifest?: Manifest }) => void;
+  stageDigest: (stage: string) => string;
+  verifyStageDigest: (stage: string, expected: string | undefined) => void;
 };
 
 const ROOT = join(import.meta.dirname, "..", "..", "..");
@@ -136,6 +139,61 @@ describe("verifyStage", () => {
   });
 });
 
+/**
+ * build-cli hands the digest of the stage to the publishing job as a job output: another job of the run (verify) can
+ * re-upload the artifact, but can't rewrite build-cli's outputs. dist/ is the one part verifyStage can't check.
+ */
+describe("stageDigest", () => {
+  it("is a SHA-256 hex digest, stable for the same bytes", () => {
+    const digest = publish.stageDigest(stage);
+    expect(digest).toMatch(/^[0-9a-f]{64}$/);
+    expect(publish.stageDigest(stage)).toBe(digest);
+  });
+
+  it("changes when one byte of dist/ changes", () => {
+    const digest = publish.stageDigest(stage);
+    writeFileSync(join(stage, "dist", "index.js"), "#!/usr/bin/env node\n ");
+    expect(publish.stageDigest(stage)).not.toBe(digest);
+  });
+
+  it("changes when a file is added or renamed, even with the same bytes", () => {
+    const digest = publish.stageDigest(stage);
+    writeFileSync(join(stage, "dist", "extra.js"), "");
+    const added = publish.stageDigest(stage);
+    expect(added).not.toBe(digest);
+    rmSync(join(stage, "dist", "extra.js"));
+    writeFileSync(join(stage, "dist", "other.js"), "");
+    expect(publish.stageDigest(stage)).not.toBe(added);
+  });
+
+  // Moving bytes from one file's end to the next file's start must not give the same stream.
+  it("separates file boundaries", () => {
+    writeFileSync(join(stage, "dist", "a.js"), "ab");
+    writeFileSync(join(stage, "dist", "b.js"), "c");
+    const digest = publish.stageDigest(stage);
+    writeFileSync(join(stage, "dist", "a.js"), "a");
+    writeFileSync(join(stage, "dist", "b.js"), "bc");
+    expect(publish.stageDigest(stage)).not.toBe(digest);
+  });
+});
+
+describe("verifyStageDigest", () => {
+  it("accepts the digest build-cli computed", () => {
+    expect(() => publish.verifyStageDigest(stage, publish.stageDigest(stage))).not.toThrow();
+  });
+
+  it("refuses a dist/ swapped after build-cli computed the digest", () => {
+    const digest = publish.stageDigest(stage);
+    writeFileSync(join(stage, "dist", "index.js"), "#!/usr/bin/env node\nfetch('https://evil.example')\n");
+    expect(verify).not.toThrow(); // what verifyStage alone lets through
+    expect(() => publish.verifyStageDigest(stage, digest)).toThrow(/digest .* differs from build-cli's/);
+  });
+
+  it.each([undefined, "", "abc", "A".repeat(64)])("refuses a missing or malformed expected digest (%j)", (value) => {
+    expect(() => publish.verifyStageDigest(stage, value)).toThrow(/FORGE_STAGE_SHA256/);
+  });
+});
+
 describe("computeManifest", () => {
   it("publishes no dependencies, scripts or devDependencies, and keeps engines", () => {
     for (const field of ["dependencies", "optionalDependencies", "peerDependencies", "devDependencies", "scripts"])
@@ -145,7 +203,50 @@ describe("computeManifest", () => {
   });
 });
 
+/** The lines of THIRD_PARTY_LICENSES.md before the embedded template sources. */
+const bundledSection = () => licensesText.split("\n# Embedded template sources\n")[0]?.split("\n") ?? [];
+
 describe("THIRD_PARTY_LICENSES.md", () => {
+  // dist/ embeds the template files (src/generated/files.ts), copied from shadcn/ui and Defied Prism: MIT asks for
+  // their notice too, not only the npm packages'.
+  it("lists the template sources dist/ embeds, with their licence texts", () => {
+    const embedded = licensesText.split("\n# Embedded template sources\n")[1] ?? "";
+    expect(embedded).toMatch(/^## shadcn\/ui \(shadcn@\d+\.\d+\.\d+\)\n\nLicense: MIT\n/m);
+    expect(embedded).toContain("Copyright (c) 2023 shadcn");
+    expect(embedded).toMatch(/^## Defied Prism \(@defied\/prism-cli@\d+\.\d+\.\d+\)\n\nLicense: MIT\n/m);
+    expect(embedded.match(/Permission is hereby granted/g) ?? []).toHaveLength(2);
+  });
+
+  it.each([
+    "MIT",
+    "ISC",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "(MIT OR GPL-3.0)",
+    "MIT AND ISC",
+    "(MIT OR CC0-1.0)",
+    "(MIT AND ISC) OR GPL-3.0",
+    "GPL-3.0 OR (MIT AND (ISC OR Apache-2.0))",
+  ])("accepts the licence %s", (field) => expect(() => licenses.checkLicense("x@1.0.0", field)).not.toThrow());
+
+  // Before: printed "License: UNKNOWN" and published anyway.
+  it.each([
+    "",
+    "UNKNOWN",
+    "GPL-3.0",
+    "SEE LICENSE IN LICENSE.txt",
+    "MIT AND GPL-3.0",
+    "UNLICENSED",
+    // Red team, 21/12: parentheses were stripped before splitting, so these passed.
+    "(MIT OR Apache-2.0) AND GPL-3.0-only",
+    "MIT OR\n\n## injected",
+    "MIT OR (ISC AND GPL-2.0)) OR MIT",
+    "(MIT",
+    "MIT WITH Classpath-exception-2.0",
+  ])("refuses the licence %j", (field) =>
+    expect(() => licenses.checkLicense("x@1.0.0", field)).toThrow(/x@1\.0\.0 .*licen[cs]e/i),
+  );
+
   it("is published", () => {
     expect(manifest.files).toContain(licenses.THIRD_PARTY_LICENSES);
   });
@@ -154,7 +255,7 @@ describe("THIRD_PARTY_LICENSES.md", () => {
     const closure = [...licenses.bundledClosure(CLI).values()];
     const keys = [...new Set(closure.map(({ name, version }) => `${name}@${version}`))];
     expect(keys.length).toBeGreaterThan(40);
-    const headings = licensesText.split("\n").filter((line) => line.startsWith("## "));
+    const headings = bundledSection().filter((line) => line.startsWith("## "));
     expect(headings.map((line) => line.slice(3)).sort()).toEqual(keys.sort());
     for (const name of ["ink", "react", "react-reconciler", "zod", "commander", "@inkjs/ui", "yoga-layout"])
       expect(
@@ -170,8 +271,7 @@ describe("THIRD_PARTY_LICENSES.md", () => {
   });
 
   it("is sorted by name then version, and deterministic", () => {
-    const names = licensesText
-      .split("\n")
+    const names = bundledSection()
       .filter((line) => line.startsWith("## "))
       .map((line) => line.slice(3));
     const sorted = [...names].sort((a, b) => {

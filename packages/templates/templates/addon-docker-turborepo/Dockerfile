@@ -17,6 +17,7 @@ COPY . .
 # The web app's image: last, so a plain `docker build .` produces it.
 FROM node:22-alpine AS runner
 WORKDIR /app
+# Every interface of the container: publish the port to your proxy only (README, Deploying), e.g. -p 127.0.0.1:3000:3000.
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
 RUN addgroup -S -g 1001 nodejs && adduser -S -u 1001 -G nodejs nextjs
 # Standalone output traced from the monorepo root keeps the apps/web path.

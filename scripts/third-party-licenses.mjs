@@ -1,6 +1,8 @@
 /**
  * THIRD_PARTY_LICENSES.md for the published CLI (scripts/publish-cli.mjs): every package tsup bundles into dist/
- * (apps/cli/scripts/bundled.ts and their runtime dependencies, resolved from the real install) with its licence file.
+ * (apps/cli/scripts/bundled.ts and their runtime dependencies, resolved from the real install) with its licence file,
+ * then the third-party template sources dist/ embeds (packages/templates/licenses/*.json, written by the sync scripts).
+ * A licence outside ALLOWED_LICENSES, or none, fails the release.
  */
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -17,6 +19,63 @@ const NO_LICENSE_FILE = new Map([
 ]);
 
 const LICENSE_FILE = /^(licen[cs]e|copying)([.\-_].*)?$/i;
+
+/** Permissive licences only: anything else (or no licence) needs a decision before it ships inside the CLI. */
+export const ALLOWED_LICENSES = new Set(["MIT", "ISC", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause"]);
+
+/**
+ * Whether an SPDX expression is allowed: `OR` needs one allowed side, `AND` both, parentheses group. Anything else
+ * (WITH exceptions, LicenseRef, stray characters such as a newline that would end up in the Markdown) is refused.
+ */
+const isAllowed = (field) => {
+  if (!/^[A-Za-z0-9.+\-() ]+$/.test(field)) return false;
+  const tokens = field.match(/\(|\)|[^\s()]+/g) ?? [];
+  let at = 0;
+  const fail = () => {
+    throw new Error("not an SPDX expression");
+  };
+  const factor = () => {
+    const token = tokens[at++];
+    if (token === "(") {
+      const value = expression();
+      if (tokens[at++] !== ")") fail();
+      return value;
+    }
+    if (token === undefined || ["AND", "OR", "WITH", ")"].includes(token)) fail();
+    return ALLOWED_LICENSES.has(token);
+  };
+  const term = () => {
+    let value = factor();
+    while (tokens[at] === "AND") {
+      at++;
+      value = factor() && value;
+    }
+    return value;
+  };
+  const expression = () => {
+    let value = term();
+    while (tokens[at] === "OR") {
+      at++;
+      value = term() || value;
+    }
+    return value;
+  };
+  try {
+    const value = expression();
+    return at === tokens.length && value;
+  } catch {
+    return false;
+  }
+};
+
+/** Throws unless `field` (a package.json licence) is allowlisted. */
+export function checkLicense(key, field) {
+  if (!field.trim()) throw new Error(`${key} has no licence in package.json`);
+  if (!isAllowed(field))
+    throw new Error(
+      `${key} is bundled under licence ${JSON.stringify(field)}, not one of ${[...ALLOWED_LICENSES].join(", ")}`,
+    );
+}
 
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
 
@@ -99,13 +158,34 @@ function licenseText(dir, manifest, key) {
   return `${licenseField(manifest)} (stated in package.json; the package ships no licence file)\nAuthor: ${authorOf(manifest) || "unknown"}\n${NO_LICENSE_FILE.get(key)}`;
 }
 
+/**
+ * The template sources dist/ embeds: packages/templates/licenses/*.json ({ name, from, license, text }), by file name.
+ */
+function embeddedSources(cliDir) {
+  const dir = join(cliDir, "..", "..", "packages", "templates", "licenses");
+  const files = existsSync(dir)
+    ? readdirSync(dir)
+        .filter((file) => file.endsWith(".json"))
+        .sort()
+    : [];
+  if (files.length === 0) throw new Error(`no embedded template licences in ${dir}`);
+  return files.map((file) => {
+    const source = readJson(join(dir, file));
+    checkLicense(`${source.name} (${source.from})`, source.license ?? "");
+    if (!source.text?.trim()) throw new Error(`${file} has no licence text`);
+    return `## ${source.name} (${source.from})\n\nLicense: ${source.license}\n\n\`\`\`\`text\n${source.text.replace(/\r\n?/g, "\n").trimEnd()}\n\`\`\`\`\n`;
+  });
+}
+
 /** THIRD_PARTY_LICENSES.md: one section per bundled name@version, sorted by name then version. */
 export function thirdPartyLicenses(cliDir) {
   const packages = new Map();
   for (const [dir, manifest] of bundledClosure(cliDir)) {
     const key = `${manifest.name}@${manifest.version}`;
     // pnpm installs a package once per peer set: same name@version, same files.
-    if (!packages.has(key)) packages.set(key, { manifest, text: licenseText(dir, manifest, key) });
+    if (packages.has(key)) continue;
+    checkLicense(key, licenseField(manifest));
+    packages.set(key, { manifest, text: licenseText(dir, manifest, key) });
   }
   const sorted = [...packages.values()].sort(
     (a, b) =>
@@ -114,11 +194,14 @@ export function thirdPartyLicenses(cliDir) {
   );
   const sections = sorted.map(
     ({ manifest, text }) =>
-      `## ${manifest.name}@${manifest.version}\n\nLicense: ${licenseField(manifest) || "UNKNOWN"}\n\n\`\`\`\`text\n${text}\n\`\`\`\`\n`,
+      `## ${manifest.name}@${manifest.version}\n\nLicense: ${licenseField(manifest)}\n\n\`\`\`\`text\n${text}\n\`\`\`\`\n`,
   );
   return [
     "# Third-party licenses\n",
     `@defied/forge-cli bundles these ${sorted.length} packages into dist/.\n`,
     ...sections,
+    "# Embedded template sources\n",
+    "dist/ also embeds the project templates; these parts come from third-party sources.\n",
+    ...embeddedSources(cliDir),
   ].join("\n");
 }

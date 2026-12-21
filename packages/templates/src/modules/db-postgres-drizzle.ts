@@ -8,16 +8,35 @@ import { authBetterAuth } from "./auth-better-auth";
 import { composeDatabase } from "./db-compose";
 import { databaseFiles, databasePackageJson, usesDbPackage } from "./db-package";
 
-/** drizzle-kit scripts, wherever drizzle.config.ts lives (the app, or packages/db). */
+/**
+ * drizzle-kit scripts, wherever drizzle.config.ts lives (the app, or packages/db). No `studio`: it serves any website
+ * the browser has open (CORS *, Private Network Access) and runs the SQL it is sent (README, Database).
+ */
 export const DB_SCRIPTS = {
   "db:push": "drizzle-kit push",
   "db:generate": "drizzle-kit generate",
   "db:migrate": "drizzle-kit migrate",
-  "db:studio": "drizzle-kit studio",
 };
 
-/** Local development database (compose service below). Credentials are for local use only. */
-const LOCAL_URL = "postgres://postgres:postgres@localhost:5432/app";
+/**
+ * Local development database (compose service below), as the `app` role: it owns the database, nothing more. The
+ * image's superuser (postgres) is for administration only. Credentials are for local use only.
+ */
+const LOCAL_URL = "postgres://app:app@localhost:5432/app";
+
+/** The role the app and its migrations use, created on the volume's first start (docker-entrypoint-initdb.d). */
+export const POSTGRES_APP_ROLE_SQL = `CREATE ROLE app LOGIN PASSWORD 'app' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+ALTER DATABASE app OWNER TO app;`;
+
+/** Top-level compose keys: the data volume and the init script as an inline config (Compose 2.23+). */
+const COMPOSE_TOP_LEVEL = `volumes:
+  pgdata:
+configs:
+  postgres-app-role:
+    content: |
+${POSTGRES_APP_ROLE_SQL.split("\n")
+  .map((line) => `      ${line}`)
+  .join("\n")}`;
 
 const composeService = (migrateCommand: string, workingDir: string) => `db:
   image: postgres:17-alpine
@@ -30,6 +49,10 @@ const composeService = (migrateCommand: string, workingDir: string) => `db:
     - "127.0.0.1:5432:5432"
   volumes:
     - pgdata:/var/lib/postgresql/data
+  # Creates the app role on first start. An existing volume keeps its roles: \`docker compose down -v\` resets it.
+  configs:
+    - source: postgres-app-role
+      target: /docker-entrypoint-initdb.d/app-role.sql
   healthcheck:
     # TCP, not the socket: on first start the image runs a socket-only init server, then restarts it.
     test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d app"]
@@ -43,7 +66,7 @@ migrate:
     target: build
 ${workingDir}  command: ${migrateCommand}
   environment:
-    DATABASE_URL: postgres://postgres:postgres@db:5432/app
+    DATABASE_URL: postgres://app:app@db:5432/app
   depends_on:
     db:
       condition: service_healthy`;
@@ -70,7 +93,7 @@ function slots(config: ProjectConfig): Record<string, string> {
     );
     fills["compose-app-env"] = compose.environment;
     fills["compose-app"] = compose.rest;
-    fills["compose-volumes"] = "volumes:\n  pgdata:";
+    fills["compose-volumes"] = COMPOSE_TOP_LEVEL;
   }
   return fills;
 }

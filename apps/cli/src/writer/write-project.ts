@@ -9,9 +9,14 @@ import type { Result } from "@defied-forge/stack-config";
  * Writes `tree` to `target` all-or-nothing: files go to a hidden sibling folder
  * first, which is renamed into place only once complete. A crash or error never
  * leaves a half-written project, and `target` is touched only if it is missing
- * or a real, empty directory (never a symlink or junction).
+ * or a real, empty directory (never a symlink or junction). `privateFiles` (the local
+ * .env: secrets) are created readable by their owner only (0600; POSIX modes, Windows ignores them).
  */
-export async function writeProject(target: string, tree: VirtualTree): Promise<Result<void>> {
+export async function writeProject(
+  target: string,
+  tree: VirtualTree,
+  options: Readonly<{ privateFiles?: ReadonlySet<string> }> = {},
+): Promise<Result<void>> {
   const name = basename(target);
   const unusable = nameProblem(target);
   if (unusable) return { ok: false, errors: [unusable] };
@@ -39,7 +44,8 @@ export async function writeProject(target: string, tree: VirtualTree): Promise<R
     for (const [path, contents] of tree) {
       const file = join(staging, ...path.split("/"));
       await mkdir(dirname(file), { recursive: true });
-      await writeFile(file, contents, { flag: "wx" });
+      // The mode applies when the file is created ("wx": always), so the secret is never readable by others.
+      await writeFile(file, contents, { flag: "wx", mode: options.privateFiles?.has(path) ? 0o600 : 0o666 });
     }
     await rmdir(target);
     await renameWithRetry(staging, target);

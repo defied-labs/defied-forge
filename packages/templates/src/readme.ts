@@ -20,7 +20,10 @@ const DB_SCRIPTS_README = `- \`db:migrate\` applies the migrations in \`drizzle/
 - \`db:generate\` writes a new migration to \`drizzle/\` after you change the schema; commit it.
 - \`db:push\` applies the schema directly, without migrations: for prototyping on a throwaway database only. Don't mix
   it with \`db:migrate\` on the same database (the migration then finds its tables already there).
-- \`db:studio\` opens a data browser.
+
+There is no \`db:studio\` script on purpose: \`drizzle-kit studio\` answers any website open in your browser (it allows
+every origin and private-network requests) and runs the SQL it is sent, so a page could read or change the database.
+If you run it, close other tabs first and point it at a database you can lose.
 `;
 
 export const README_DATABASE = (withDocker: boolean, inPackage: boolean) => {
@@ -89,8 +92,9 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
 
 - \`BETTER_AUTH_SECRET\`: \`.env\` has a random one for this machine. Use a different one in production
   (\`openssl rand -base64 32\`), set in your platform's environment, never in the image or the repository. The app
-  refuses to start in production with a missing or short (under 32 characters) secret, or with
-  \`BETTER_AUTH_SECRETS\` set.
+  refuses to start in production with a missing, short (under 32 characters) or repetitive (under 16 distinct
+  characters) secret, or with \`BETTER_AUTH_SECRETS\` or \`BETTER_AUTH_TRUSTED_ORIGINS\` set (list extra origins in
+  \`trustedOrigins\` in \`src/lib/auth.ts\` instead).
 - \`BETTER_AUTH_URL\`: the public \`https://\` URL (\`http://\` only for localhost). The app refuses to start in
   production without it, and requests from any other origin are rejected.
 - Sign-in is rate limited per client IP, and in production the server won't start until you say where that IP comes
@@ -100,14 +104,21 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
     reach the app, or anyone can send that header), \`x-real-ip\` set by your nginx. Not \`x-forwarded-for\` alone:
     the app refuses it on a server (below).
   - Proxies that append to \`x-forwarded-for\`: \`TRUSTED_PROXIES\` with the addresses or CIDR ranges of every hop
-    between the internet and the app, CDN ranges included. Ranges must be at least /8 (IPv4) or /32 (IPv6), and
+    between the internet and the app, CDN ranges included. Ranges must be at least /8 (IPv4) or /29 (IPv6), and
     should be only your own proxies': an address anyone can rent (a public cloud range) could pick its own client IP.
+  - Either way, the proxy must be the only way to reach the app: a client that reaches its port directly sends its own
+    header (with \`TRUSTED_PROXIES\`, its own \`x-forwarded-for\`) and picks a new IP on every request. Keep the port
+    private: \`next start -H 127.0.0.1\` (or \`HOSTNAME=127.0.0.1\` for \`.next/standalone\`'s \`server.js\`) when the
+    proxy runs on the same machine; with Docker, publish the port to the proxy only (\`-p 127.0.0.1:3000:3000\`, or no
+    \`-p\` and the proxy on the same Docker network) and firewall it everywhere else.
   - If Better Auth can't find one client IP (a hop missing from \`TRUSTED_PROXIES\`, or \`x-forwarded-for\` with several
     addresses and no \`TRUSTED_PROXIES\`), it logs a warning once and every visitor shares one limit: 3 sign-ins per 10
     seconds for everyone. Check the logs after deploying.
   - The local \`.env\` says \`x-forwarded-for\`: fine on this machine, and accepted only while \`BETTER_AUTH_URL\` is on
     localhost (a production run here). On a server the app refuses it without \`TRUSTED_PROXIES\`: proxies append
     to it and clients can send their own, so anyone could pick a new IP on every request and never be limited.
+- Never serve \`next dev\` on a public URL: rate limiting and every check above are off under it. It refuses to start
+  when \`BETTER_AUTH_URL\` isn't on localhost.
 - Never deploy a development build (\`next build --debug-prerender\`, or \`experimental.allowDevelopmentBuild\` in
   \`next.config\`): it turns off every production check above. \`next start\` refuses to serve one. To debug
   one on your machine, start it with \`ALLOW_DEVELOPMENT_BUILD=1\` on the command line (never in \`.env\`, which
