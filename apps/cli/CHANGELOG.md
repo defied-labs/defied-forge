@@ -1,5 +1,16 @@
 # @defied/forge-cli
 
+## 0.1.5
+
+### Patch Changes
+
+- c8d910b: Better Auth projects refuse more unsafe production settings at startup: a BETTER_AUTH_SECRET with fewer than 16 distinct characters, BETTER_AUTH_TRUSTED_ORIGINS (extra origins go in src/lib/auth.ts), IPv6 TRUSTED_PROXIES ranges wider than /29, and `next dev` with a BETTER_AUTH_URL that isn't localhost. Requests to paths that aren't Better Auth endpoints no longer add rate-limit rows, names over 100 characters and image URLs over 2048 are refused (422), OAuth tokens are stored encrypted, and rate_limit has an index on lastRequest.
+- c8d910b: The local .env the CLI writes (it holds the auth secret) is readable by its owner only (0600) on macOS and Linux.
+- c8d910b: Postgres projects connect as an `app` role that owns the database but is not a superuser (created by Docker Compose's init script). `db:studio` is gone: drizzle-kit studio accepts SQL from any website you visit while it runs.
+- c8d910b: THIRD_PARTY_LICENSES.md now also credits the shadcn/ui and Defied Prism sources embedded in the CLI's templates, and the release refuses any bundled package whose licence isn't MIT, ISC, BSD or Apache-2.0 (it used to print "UNKNOWN"). Bundled packages are pinned to exact versions, and the published package is the one the build job hashed.
+- c8d910b: Generated apps send X-Content-Type-Options, X-Frame-Options, a frame-ancestors CSP, Referrer-Policy and (in production) HSTS, and no X-Powered-By (Next.js and the NestJS API). The README says the proxy must be the only way to reach the app, and how to bind it to 127.0.0.1.
+- c8d910b: With Vitest and Better Auth, projects ship src/lib/auth-env.test.ts, which tests the checks that stop a production server from starting with unsafe auth settings.
+
 ## 0.1.4
 
 ### Patch Changes
