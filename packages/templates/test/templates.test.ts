@@ -488,7 +488,7 @@ describe("drizzle-kit studio", () => {
         if (path.endsWith("package.json")) expect(content, `${config.layout} ${path}`).not.toMatch(/studio/);
       expect(tree.get("README.md"), config.layout).toMatch(/drizzle-kit studio[\s\S]*any website/);
     }
-  });
+  }, 60_000); // Thousands of generations: ~1s locally, over 5s on CI runners (see "every combination").
 });
 
 describe("production: migrations on deploy, rate limits in the database", () => {

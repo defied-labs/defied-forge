@@ -31,7 +31,13 @@ const SECRET_VARS = ["BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "BETTER_AUTH_TRUST
  * so child processes must not inherit them.
  */
 const VITEST_VARS = new Set(["BASE_URL", "MODE", "DEV", "PROD", "SSR", "NODE_ENV", "TEST"]);
-const isInjected = (key: string) => SECRET_VARS.includes(key) || VITEST_VARS.has(key) || key.startsWith("VITEST");
+/**
+ * `pnpm test:build` exports this repo's pnpm settings to its children as npm_config_* (minimumReleaseAge: 10080 among
+ * them), and the generated project's `pnpm install` would obey them. A user's `forge create` never sees them.
+ */
+const isRepoPnpmConfig = (key: string) => key.toLowerCase().startsWith("npm_config_");
+const isInjected = (key: string) =>
+  SECRET_VARS.includes(key) || VITEST_VARS.has(key) || key.startsWith("VITEST") || isRepoPnpmConfig(key);
 
 let root = "";
 let app = "";
