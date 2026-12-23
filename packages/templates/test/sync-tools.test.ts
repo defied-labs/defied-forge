@@ -39,6 +39,15 @@ const SECRETS = {
 const HOME = join(tmpdir(), "forge-sync-home-test");
 
 describe("syncEnv", () => {
+  // Red team, 22/12: the shadcn CLI runs its own `npm install` for the components' dependencies, outside any
+  // lockfile. The same 7-day floor as the sync-tools lockfiles and pnpm's minimumReleaseAge reaches it through env.
+  it("makes every npm the CLIs run refuse versions younger than 7 days, whatever the caller set", () => {
+    const now = new Date("2026-12-23T10:00:00.000Z");
+    const env = syncEnv(HOME, { PATH: "/usr/bin", npm_config_before: "2099-01-01" }, now);
+    expect(env.npm_config_before).toBe("2026-12-16T10:00:00.000Z");
+    expect(lockBefore(now)).toBe(`--before=${env.npm_config_before}`);
+  });
+
   it("keeps no variable outside its allowlist: no token reaches a third-party CLI", () => {
     const env = syncEnv(HOME, { ...SECRETS, PATH: "/usr/bin", HOME: "/home/x" });
     for (const name of Object.keys(SECRETS)) expect(env[name], name).toBeUndefined();

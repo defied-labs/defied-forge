@@ -48,8 +48,11 @@ const ALLOWED = new Set([
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** npm's --before for the sync-tools lockfiles: no version younger than 7 days (pnpm-workspace's minimumReleaseAge). */
-export const lockBefore = (now: Date) => `--before=${new Date(now.getTime() - WEEK_MS).toISOString()}`;
+/** No version younger than 7 days, like pnpm-workspace's minimumReleaseAge: the cut-off date npm's `before` takes. */
+const weekBefore = (now: Date) => new Date(now.getTime() - WEEK_MS).toISOString();
+
+/** npm's --before for the sync-tools lockfiles. */
+export const lockBefore = (now: Date) => `--before=${weekBefore(now)}`;
 
 /** Third-party code from the network runs on a maintainer's machine only when asked for by name. */
 export function assertSyncAllowed(env: NodeJS.ProcessEnv = process.env): void {
@@ -78,10 +81,11 @@ export function syncHome(parent: string): string {
   return home;
 }
 
-export function syncEnv(home: string, source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+export function syncEnv(home: string, source: NodeJS.ProcessEnv = process.env, now = new Date()): NodeJS.ProcessEnv {
   const kept = Object.entries(source).filter(([name]) => ALLOWED.has(name.toUpperCase()));
   const paths = homePaths(home);
-  // CI=1: the CLIs never wait on a prompt. npm_config_ignore_scripts also reaches the `npm install` the CLIs run.
+  // CI=1: the CLIs never wait on a prompt. npm_config_ignore_scripts and npm_config_before also reach the
+  // `npm install` the CLIs run themselves (shadcn installs the components' dependencies, outside any lockfile).
   return {
     ...Object.fromEntries(kept),
     HOME: home,
@@ -93,6 +97,7 @@ export function syncEnv(home: string, source: NodeJS.ProcessEnv = process.env): 
     npm_config_cache: paths.cache,
     CI: "1",
     npm_config_ignore_scripts: "true",
+    npm_config_before: weekBefore(now),
   };
 }
 

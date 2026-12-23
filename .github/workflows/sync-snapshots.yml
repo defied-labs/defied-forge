@@ -6,7 +6,8 @@ name: Sync template snapshots
 #
 # Two jobs on purpose. `sync` runs the third-party CLIs (installed from sync-tools/*/package-lock.json, no install
 # scripts, no token in their environment) with a read-only token and uploads the diff. `pr` holds the write token,
-# runs no package code at all and applies only paths under the template snapshots.
+# runs no package code, applies only the exact paths the syncs write, then rebuilds src/generated/files.ts (code the
+# CLI runs) with this checkout's embed script, never from the patch.
 # A PR opened with GITHUB_TOKEN doesn't trigger other workflows: close and reopen it (or push to it) to run CI.
 on:
   schedule:
@@ -41,7 +42,6 @@ jobs:
       # Node built-ins and type stripping only: no workspace install.
       - run: node packages/templates/scripts/sync-shadcn.mts
       - run: node packages/templates/scripts/sync-prism.mts
-      - run: node packages/templates/scripts/embed.mts
       - id: diff
         run: |
           git add -A packages/templates
@@ -73,15 +73,42 @@ jobs:
           path: ${{ runner.temp }}/snapshots
       - name: Apply only template snapshot paths
         run: |
-          git apply --index "$RUNNER_TEMP/snapshots/snapshots.patch"
+          # The patch is untrusted: git apply's messages (whitespace warnings echo patch lines) are prefixed, so none of
+          # them starts a log line and is read as a workflow command (::add-mask::, ::stop-commands::...).
+          if ! applied=$(git apply --index "$RUNNER_TEMP/snapshots/snapshots.patch" 2>&1); then
+            printf '%s\n' "$applied" | sed 's/^/git apply: /'; echo "::error::the patch doesn't apply"; exit 1
+          fi
+          printf '%s\n' "$applied" | sed '/^$/d; s/^/git apply: /'
           # Symlinks, submodules or mode changes could point a template at anything on a user's machine.
           if git diff --cached --summary | grep -E 'mode (120000|160000)|mode change'; then
             echo "::error::refusing a symlink, submodule or mode change"; exit 1
           fi
-          outside=$(git diff --cached --name-only --no-renames | grep -Ev '^packages/templates/(templates/ui-shadcn/|templates/ui-prism/|licenses/(shadcn-ui|defied-prism)\.json$|src/generated/files\.ts$)' || true)
-          if [ -n "$outside" ]; then
-            echo "::error::refusing paths outside the template snapshots"; printf '%s\n' "$outside"; exit 1
+          # Exactly what sync-shadcn.mts and sync-prism.mts write. Not files.ts (code the CLI runs: rebuilt below), not
+          # the hand-written index.ts barrels, and no dot-<name> segment: it becomes .<name> (.npmrc, .github...) in
+          # every generated project.
+          allowed='^packages/templates/(templates/(ui-shadcn|ui-prism)/src/components/ui/[A-Za-z0-9][A-Za-z0-9-]*\.tsx|templates/ui-shadcn/(components\.json|src/lib/utils\.ts|src/app/globals\.css)|templates/ui-prism/prism\.json|licenses/(shadcn-ui|defied-prism)\.json)$'
+          paths=$(git diff --cached --name-only --no-renames)
+          refused=$(printf '%s\n' "$paths" | grep -Ev "$allowed" || true)
+          dotted=$(printf '%s\n' "$paths" | grep -E '(^|/)dot-' || true)
+          # Bundlers try index.tsx before the barrel's index.ts (tsc doesn't), and Index.tsx is index.tsx on macOS/Windows.
+          barrel=$(printf '%s\n' "$paths" | grep -Ei '/components/ui/index\.' || true)
+          # Windows device names: Git for Windows can't check them out, and generation would fail for every user.
+          device=$(printf '%s\n' "$paths" | grep -Ei '/(con|prn|aux|nul|com[0-9]|lpt[0-9])\.[^/]*$' || true)
+          if [ -n "$refused$dotted$barrel$device" ]; then
+            # Prefixed: a path printed at the start of a line could be read as a workflow command (::...).
+            echo "::error::refusing paths the syncs don't write"
+            printf '%s\n' "$refused" "$dotted" "$barrel" "$device" | sed '/^$/d; s/^/refused: /'
+            exit 1
           fi
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      # This checkout's script (the patch can't touch it), Node built-ins only: the templates are read as data.
+      - name: Rebuild files.ts from the applied snapshots
+        run: |
+          node packages/templates/scripts/embed.mts
+          git add packages/templates/src/generated/files.ts
       - name: Push and open the PR
         env:
           GH_TOKEN: ${{ github.token }}

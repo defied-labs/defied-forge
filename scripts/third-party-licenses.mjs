@@ -159,6 +159,26 @@ function licenseText(dir, manifest, key) {
 }
 
 /**
+ * One section: "## heading", the licence, then the text in a code fence longer than any backtick run in it (four at
+ * least, as before), so no licence text can close the fence and turn into Markdown. Heading and licence come from
+ * package.json files and licenses/*.json (written by the sync job): plain characters on one line only.
+ */
+export function licenseSection(heading, license, text) {
+  for (const [what, value] of [
+    ["heading", heading],
+    ["licence", license],
+  ]) {
+    if (/[\r\n]/.test(value)) throw new Error(`${what} ${JSON.stringify(value)} has a line break`);
+    // npm names, versions and SPDX expressions only: no <, [, !, `, & or *, so nothing renders as HTML or a link.
+    if (!/^[\w@ ./()+~:-]+$/.test(value))
+      throw new Error(`${what} ${JSON.stringify(value)} has a character a licence heading doesn't need`);
+  }
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = "`".repeat(Math.max(4, longest + 1));
+  return `## ${heading}\n\nLicense: ${license}\n\n${fence}text\n${text}\n${fence}\n`;
+}
+
+/**
  * The template sources dist/ embeds: packages/templates/licenses/*.json ({ name, from, license, text }), by file name.
  */
 function embeddedSources(cliDir) {
@@ -173,7 +193,11 @@ function embeddedSources(cliDir) {
     const source = readJson(join(dir, file));
     checkLicense(`${source.name} (${source.from})`, source.license ?? "");
     if (!source.text?.trim()) throw new Error(`${file} has no licence text`);
-    return `## ${source.name} (${source.from})\n\nLicense: ${source.license}\n\n\`\`\`\`text\n${source.text.replace(/\r\n?/g, "\n").trimEnd()}\n\`\`\`\`\n`;
+    return licenseSection(
+      `${source.name} (${source.from})`,
+      source.license,
+      source.text.replace(/\r\n?/g, "\n").trimEnd(),
+    );
   });
 }
 
@@ -192,9 +216,8 @@ export function thirdPartyLicenses(cliDir) {
       a.manifest.name.localeCompare(b.manifest.name, "en") ||
       a.manifest.version.localeCompare(b.manifest.version, "en", { numeric: true }),
   );
-  const sections = sorted.map(
-    ({ manifest, text }) =>
-      `## ${manifest.name}@${manifest.version}\n\nLicense: ${licenseField(manifest)}\n\n\`\`\`\`text\n${text}\n\`\`\`\`\n`,
+  const sections = sorted.map(({ manifest, text }) =>
+    licenseSection(`${manifest.name}@${manifest.version}`, licenseField(manifest), text),
   );
   return [
     "# Third-party licenses\n",

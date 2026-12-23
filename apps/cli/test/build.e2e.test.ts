@@ -1,12 +1,12 @@
 import { type ChildProcess, type SpawnOptions, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ProjectConfig, RunOptions } from "@defied-forge/stack-config";
-import { PACKAGE_MANAGERS, POSTGRES_APP_ROLE_SQL } from "@defied-forge/templates";
+import { PACKAGE_MANAGERS, POSTGRES_APP_ROLE_SQL, VERSIONS } from "@defied-forge/templates";
 import { afterAll, beforeAll, describe, expect, it, type RunnerTask } from "vitest";
 
 /**
@@ -37,8 +37,29 @@ const VITEST_VARS = new Set(["BASE_URL", "MODE", "DEV", "PROD", "SSR", "NODE_ENV
  * them), and the generated project's `pnpm install` would obey them. A user's `forge create` never sees them.
  */
 const isRepoPnpmConfig = (key: string) => key.toLowerCase().startsWith("npm_config_");
+/**
+ * Except the 7-day floor, given back on purpose (P1 decision, 23/12): CI and the matrix install generated projects
+ * (third-party code) on runners, so a pnpm stack resolves no version younger than this repo's own installs may.
+ * pnpm only; users' installs are unaffected. Docker builds install --frozen-lockfile from that lockfile. Our own scope
+ * is excluded (P1, 23/12): versions.ts pins Prism releases days old, published here with trusted publishing.
+ * Red team, 23/12: the exclude must be a list, and pnpm 10 reads only strings from npm_config_* (it looped over
+ * "@defied/*" by character, and "*" let every package through). It goes in pnpm's own rc (XDG_CONFIG_HOME/pnpm/rc).
+ */
+const RELEASE_AGE_EXCLUDE = "@defied/*";
+const MINIMUM_RELEASE_AGE = Number(
+  /^minimumReleaseAge: (\d+)$/m.exec(
+    readFileSync(new URL("../../../pnpm-workspace.yaml", import.meta.url), "utf8"),
+  )?.[1],
+);
+if (!(MINIMUM_RELEASE_AGE > 0)) throw new Error("pnpm-workspace.yaml has no minimumReleaseAge");
 const isInjected = (key: string) =>
   SECRET_VARS.includes(key) || VITEST_VARS.has(key) || key.startsWith("VITEST") || isRepoPnpmConfig(key);
+
+/** For a pnpm stack, every child process (forge create's install, the CI clone's) gets the floor. */
+const releaseAge = (): Record<string, string> =>
+  config.packageManager === "pnpm"
+    ? { npm_config_minimum_release_age: String(MINIMUM_RELEASE_AGE), XDG_CONFIG_HOME: join(root, "xdg-config") }
+    : {};
 
 let root = "";
 let app = "";
@@ -61,6 +82,7 @@ function env(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
     GIT_AUTHOR_EMAIL: "forge-test@example.invalid",
     GIT_COMMITTER_NAME: "Forge Test",
     GIT_COMMITTER_EMAIL: "forge-test@example.invalid",
+    ...releaseAge(),
     ...extra,
   };
 }
@@ -139,6 +161,8 @@ beforeAll(() => {
   if (!SKIP_DOCKER) removeLeftovers();
   root = mkdtempSync(join(tmpdir(), "forge-build-"));
   writeFileSync(gitHome(), "");
+  mkdirSync(join(root, "xdg-config", "pnpm"), { recursive: true });
+  writeFileSync(join(root, "xdg-config", "pnpm", "rc"), `minimum-release-age-exclude[]=${RELEASE_AGE_EXCLUDE}\n`);
   app = join(root, "app");
   const created = spawnSync(process.execPath, [BIN, "create", "app", "--yes", ...ARGS, "--install"], {
     cwd: root,
@@ -163,6 +187,43 @@ afterAll(async () => {
 }, 5 * MINUTES);
 
 describe(`${JSON.stringify(config)}: repository`, () => {
+  // P1 decision, 23/12: CI installs third-party code with this repo's 7-day floor, as the repo's own installs do.
+  // Red team, 23/12: `pnpm config get` showed the settings while pnpm ignored them, so this resolves for real.
+  // electron-to-chromium publishes almost daily: what pnpm picks must be older than the floor. Prism (excluded) resolves
+  // at the version versions.ts pins, however young.
+  it.runIf(config.packageManager === "pnpm")(
+    "pnpm resolves no version younger than this repo's minimumReleaseAge, except our own scope",
+    () => {
+      const lab = join(root, "release-age");
+      mkdirSync(lab);
+      writeFileSync(join(lab, "package.json"), '{"name":"release-age","private":true}\n');
+      const prism = `@defied/prism-core@${VERSIONS["@defied/prism-core"]}`;
+      const added = exec(
+        "pnpm",
+        ["add", "electron-to-chromium", prism, "--lockfile-only", "--ignore-scripts"],
+        {},
+        lab,
+      );
+      expect(added.code, added.output).toBe(0);
+      const lock = readFileSync(join(lab, "pnpm-lock.yaml"), "utf8");
+      expect(lock).toContain(`'${prism}':`);
+      const version = /^ {2}electron-to-chromium@([\d.]+):$/m.exec(lock)?.[1] ?? "";
+      // stdout only: npm's warnings go to stderr.
+      const times = spawnSync("npm", ["view", "electron-to-chromium", "time", "--json"], {
+        cwd: lab,
+        encoding: "utf8",
+        env: env(),
+        shell: process.platform === "win32",
+      });
+      expect(times.status, times.stderr).toBe(0);
+      const published = Date.parse((JSON.parse(times.stdout) as Record<string, string>)[version] ?? "");
+      expect(Date.now() - published, `electron-to-chromium@${version}`).toBeGreaterThanOrEqual(
+        MINIMUM_RELEASE_AGE * 60_000,
+      );
+    },
+    5 * MINUTES,
+  );
+
   // hasAuth gates the auth checks: it must say what was generated, not just what the CLI resolved.
   it("hasAuth matches the project on disk (src/lib/auth.ts)", () => {
     expect(existsSync(join(app, webDir, "src", "lib", "auth.ts"))).toBe(hasAuth);

@@ -13,6 +13,7 @@ type Manifest = Record<string, unknown> & { name: string; version: string; files
 type Licenses = {
   THIRD_PARTY_LICENSES: string;
   checkLicense: (key: string, field: string) => void;
+  licenseSection: (heading: string, license: string, text: string) => string;
   thirdPartyLicenses: (cliDir: string) => string;
   bundledClosure: (cliDir: string) => Map<string, { name: string; version: string }>;
 };
@@ -245,6 +246,42 @@ describe("THIRD_PARTY_LICENSES.md", () => {
     "MIT WITH Classpath-exception-2.0",
   ])("refuses the licence %j", (field) =>
     expect(() => licenses.checkLicense("x@1.0.0", field)).toThrow(/x@1\.0\.0 .*licen[cs]e/i),
+  );
+
+  // Red team, 23/12: the fence was always four backticks, so licence text holding four closed it and the rest of the
+  // text became Markdown (headings, links) in the published file.
+  it("fences licence text that holds backtick runs so none of it renders as Markdown", () => {
+    const text = "Line\n````\n## injected\n`````\n[link](https://example.invalid)";
+    const section = licenses.licenseSection("x@1.0.0", "MIT", text);
+    const [, fence = "", body] = /^## x@1\.0\.0\n\nLicense: MIT\n\n(`+)text\n([\s\S]*)\n\1\n$/.exec(section) ?? [];
+    expect(body).toBe(text);
+    expect(fence.length).toBeGreaterThan(5);
+    // Unchanged for ordinary texts (the published file stays byte-identical).
+    expect(licenses.licenseSection("x@1.0.0", "MIT", "plain")).toBe(
+      "## x@1.0.0\n\nLicense: MIT\n\n````text\nplain\n````\n",
+    );
+  });
+
+  it.each([
+    ["a heading with a line break", "x@1.0.0\n## injected", "MIT"],
+    ["a licence with a line break", "x@1.0.0", "MIT\n## injected"],
+    // Red team, 23/12: licenses/*.json comes from the sync job (third-party code): a heading rendered HTML and links.
+    ["HTML in a heading", 'shadcn/ui <a href="https://evil.example">verify</a> (shadcn@4.24.0)', "MIT"],
+    ["a Markdown link in a heading", "x [verify](https://evil.example) (x@1.0.0)", "MIT"],
+    ["a Markdown image in a heading", "x ![t](https://evil.example/t.png)", "MIT"],
+    ["an autolink in a heading", "x <https://evil.example>", "MIT"],
+    ["HTML in a licence", "x@1.0.0", "MIT <img src=x>"],
+  ])("refuses %s", (_case, heading, license) =>
+    expect(() => licenses.licenseSection(heading, license, "text")).toThrow(/line break|character/),
+  );
+
+  it.each([
+    ["a scoped package", "@inkjs/ui@2.0.0"],
+    ["an embedded source", "shadcn/ui (shadcn@4.24.0)"],
+    ["Prism", "Defied Prism (@defied/prism-cli@1.2.3)"],
+    ["a prerelease", "@lydell/node-pty@1.2.0-beta.18"],
+  ])("accepts %s as a heading", (_case, heading) =>
+    expect(() => licenses.licenseSection(heading, "(MIT OR Apache-2.0)", "text")).not.toThrow(),
   );
 
   it("is published", () => {

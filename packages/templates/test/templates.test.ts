@@ -732,6 +732,31 @@ describe("GitHub Actions in generated projects", () => {
       }
     },
   );
+
+  // Adversarial, 22/12: checkout leaves the job's token in .git/config, where every later step (the install's
+  // packages, the build, the tests) can read it. The generated CI never pushes, so it never needs it.
+  it.each(PACKAGE_MANAGERS)("%s: checkout keeps no credentials for later steps", (pm) => {
+    const ci =
+      generateProject({ ...DEFAULT_STACK, packageManager: pm, addons: ["github-actions"] }).tree.get(
+        ".github/workflows/ci.yml",
+      ) ?? "";
+    const checkouts = [...ci.matchAll(/uses: actions\/checkout@\S+.*\n((?: {8}.*\n)*)/g)];
+    expect(checkouts.length).toBeGreaterThan(0);
+    for (const [, block = ""] of checkouts)
+      expect(block).toMatch(/^ {8}with:\n(?: {10}#.*\n)* {10}persist-credentials: false$/m);
+  });
+
+  // Red team, 23/12: setup-bun caches its own binary by default and runs it (with the job token in its env) on every
+  // later run. A dependency's install script could overwrite it once and stay for good.
+  it("bun: setup-bun keeps no cache", () => {
+    const ci =
+      generateProject({ ...DEFAULT_STACK, packageManager: "bun", addons: ["github-actions"] }).tree.get(
+        ".github/workflows/ci.yml",
+      ) ?? "";
+    const steps = [...ci.matchAll(/uses: oven-sh\/setup-bun@\S+.*\n((?: {8}.*\n)*)/g)];
+    expect(steps).toHaveLength(1);
+    for (const [, block = ""] of steps) expect(block).toMatch(/^ {10}no-cache: true$/m);
+  });
 });
 
 describe("setup-node in generated CI", () => {

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type EmbeddedLicense, installTool, runTool, toolLicense } from "./sync-tools.ts";
-import { SHADCN_CLI_VERSION, SHADCN_COMPONENTS, VERSIONS } from "./versions.ts";
+import { NPM_VERSION, SHADCN_CLI_VERSION, SHADCN_COMPONENTS, VERSIONS } from "./versions.ts";
 
 /** Files the snapshot keeps, relative to the project root (components are listed separately). */
 export const SHADCN_FILES = ["components.json", "src/lib/utils.ts", "src/app/globals.css"] as const;
@@ -17,11 +17,18 @@ export type ShadcnSnapshot = Readonly<{
   license: EmbeddedLicense;
 }>;
 
-/** The smallest Next + Tailwind 4 project `shadcn init` accepts, at the versions generated projects use. */
-function writeScratchProject(dir: string): void {
-  const pkg = {
+type Manifest = Readonly<{ dependencies?: Record<string, string>; devDependencies?: Record<string, string> }>;
+
+/**
+ * The scratch project's package.json. shadcn picks the package manager it installs with by walking up from here
+ * (lockfiles, then this field): naming npm stops the search in this folder, so a pnpm or bun lockfile in a parent of
+ * the temp folder can't switch it to a manager that ignores npm_config_before (the 7-day floor, sync-tools.ts).
+ */
+export function scratchPackageJson() {
+  return {
     name: "shadcn-snapshot",
     private: true,
+    packageManager: `npm@${NPM_VERSION}`,
     dependencies: { next: VERSIONS.next, react: VERSIONS.react, "react-dom": VERSIONS["react-dom"] },
     devDependencies: {
       tailwindcss: VERSIONS.tailwindcss,
@@ -29,7 +36,21 @@ function writeScratchProject(dir: string): void {
       typescript: VERSIONS.typescript,
     },
   };
-  writeFileSync(join(dir, "package.json"), JSON.stringify(pkg));
+}
+
+/** A registry version or a ^/~ range of one: what npm's `before` applies to. */
+const REGISTRY_SPEC = /^[\^~]?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
+/** `name@spec` for every dependency not taken from the registry by version (URLs, git, files, aliases, tags). */
+export function unpinnedSpecs(pkg: Manifest): string[] {
+  return Object.entries({ ...pkg.dependencies, ...pkg.devDependencies })
+    .filter(([, spec]) => !REGISTRY_SPEC.test(spec))
+    .map(([name, spec]) => `${name}@${spec}`);
+}
+
+/** The smallest Next + Tailwind 4 project `shadcn init` accepts, at the versions generated projects use. */
+function writeScratchProject(dir: string): void {
+  writeFileSync(join(dir, "package.json"), JSON.stringify(scratchPackageJson()));
   writeFileSync(join(dir, "tsconfig.json"), JSON.stringify({ compilerOptions: { paths: { "@/*": ["./src/*"] } } }));
   writeFileSync(join(dir, "postcss.config.mjs"), 'export default { plugins: { "@tailwindcss/postcss": {} } };\n');
   writeFileSync(join(dir, "next.config.ts"), "export default {};\n");
@@ -52,7 +73,9 @@ export function shadcnSnapshot(): ShadcnSnapshot {
     const components = readdirSync(join(dir, "src/components/ui"))
       .filter((file) => file.endsWith(".tsx"))
       .sort();
-    const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as Record<string, Record<string, string>>;
+    const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as Manifest;
+    const unpinned = unpinnedSpecs(pkg);
+    if (unpinned.length > 0) throw new Error(`shadcn added dependencies not from the registry: ${unpinned.join(", ")}`);
     const scratch = new Set(["next", "react", "react-dom", "tailwindcss", "@tailwindcss/postcss", "typescript"]);
     const dependencies = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies })
       .filter((name) => !scratch.has(name))

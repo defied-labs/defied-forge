@@ -70,7 +70,9 @@ ${SETUP_NODE}`,
     ciSetup: `${SETUP_NODE}
 - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
   with:
-    bun-version: ${BUN_VERSION}`,
+    bun-version: ${BUN_VERSION}
+    # Otherwise it caches its own binary and runs it on later runs: an install script could overwrite it once.
+    no-cache: true`,
     composeRun: (script, ...args) => json(["bun", "run", script, ...args]),
     shellRun: (script, ...args) => ["bun", "run", script, ...args].join(" "),
   },
