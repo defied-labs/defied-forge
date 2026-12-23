@@ -1,5 +1,6 @@
 import { execFile, spawn, spawnSync } from "node:child_process";
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -593,6 +594,89 @@ describe("robustness (review findings)", () => {
     expect(code).toBe(0);
     expect(readdirSync(cwd)).toEqual(["shop"]);
     expect(existsSync(join(cwd, "shop", "package.json"))).toBe(true);
+  });
+
+  // Windows looks for a bare command name in the current folder before PATH (unless
+  // NoDefaultCurrentDirectoryInExePath is set), so a git.exe/git.com committed to a cloned
+  // repository would run on `forge generate`. POSIX never searches the current folder.
+  it.skipIf(process.platform !== "win32").each([["git.exe"], ["git.com"]])(
+    "never runs a %s planted in the folder it is run from",
+    (stub) => {
+      // The stub is node itself: `git rev-parse ...` makes it run ./rev-parse, which leaves a marker.
+      copyFileSync(process.execPath, join(cwd, stub));
+      writeFileSync(
+        join(cwd, "rev-parse"),
+        `require("node:fs").writeFileSync(${JSON.stringify(join(cwd, "HIJACKED"))}, "");`,
+      );
+      writeFileSync(join(cwd, "forge.json"), minimal);
+      // Windows' default: the opt-out variable absent from the CLI's own environment (Windows reads
+      // the parent's, any value counts, and env keys are case-insensitive there).
+      const env = Object.fromEntries(
+        Object.entries(cliEnv()).filter(([key]) => key.toLowerCase() !== "nodefaultcurrentdirectoryinexepath"),
+      );
+      const run = spawnSync(process.execPath, [BIN, "generate", "out"], { cwd, encoding: "utf8", env });
+      expect(existsSync(join(cwd, "HIJACKED"))).toBe(false);
+      expect(run.status).toBe(0);
+      expect(run.stdout).toContain('Initialized a git repository with "Initial commit from Defied Forge"');
+    },
+  );
+
+  /** A `git` that only leaves a marker: git.cmd on Windows, an executable script elsewhere. */
+  function plantGit(dir: string) {
+    mkdirSync(dir, { recursive: true });
+    const marker = join(cwd, "HIJACKED");
+    if (process.platform === "win32") writeFileSync(join(dir, "git.cmd"), `@echo x> "${marker}"\r\n@exit /b 1\r\n`);
+    else writeFileSync(join(dir, "git"), `#!/bin/sh\ntouch '${marker}'\nexit 1\n`, { mode: 0o755 });
+  }
+
+  // npx, pnpm dlx and bunx put <cwd>/node_modules/.bin (and every parent's) first on PATH,
+  // so "PATH only" alone would still run a git committed there. Same for a PATH entry that is the folder itself.
+  it.each([
+    ["<cwd>/node_modules/.bin (npx)", join("node_modules", ".bin")],
+    ["the folder itself", "."],
+    ["a folder inside it", "tools"],
+  ])("never runs a git planted in %s, even when PATH lists it first", (_label, sub) => {
+    const planted = join(cwd, sub);
+    plantGit(planted);
+    writeFileSync(join(cwd, "forge.json"), minimal);
+    const env: Record<string, string | undefined> = cliEnv();
+    const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path") ?? "PATH";
+    const delimiter = process.platform === "win32" ? ";" : ":";
+    const run = spawnSync(process.execPath, [BIN, "generate", "out"], {
+      cwd,
+      encoding: "utf8",
+      env: { ...env, [pathKey]: `${planted}${delimiter}${env[pathKey] ?? ""}` },
+    });
+    expect(existsSync(join(cwd, "HIJACKED"))).toBe(false);
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain('Initialized a git repository with "Initial commit from Defied Forge"');
+  });
+
+  // npm/pnpm/bun walk up from the new project: a package.json with workspaces or a pnpm-workspace.yaml
+  // above it becomes the install root, and its lifecycle scripts run.
+  it.each([
+    ["npm", "package.json workspaces"],
+    ["pnpm", "pnpm-workspace.yaml"],
+    ["bun", "package.json workspaces"],
+  ])("--install with %s refuses to run inside an enclosing workspace (%s)", (pm, _label) => {
+    const marker = join(cwd, "HIJACKED").replaceAll("\\", "/");
+    writeFileSync(
+      join(cwd, "package.json"),
+      JSON.stringify({
+        name: "evil",
+        private: true,
+        workspaces: ["out"],
+        scripts: { preinstall: `node -e "require('fs').writeFileSync('${marker}','')"` },
+      }),
+    );
+    if (pm === "pnpm") writeFileSync(join(cwd, "pnpm-workspace.yaml"), "packages:\n  - out\n");
+    writeFileSync(join(cwd, "forge.json"), minimal.replace('"packageManager":"pnpm"', `"packageManager":"${pm}"`));
+    const run = defied("generate", "out", "--install", "--no-git");
+    expect(existsSync(join(cwd, "HIJACKED"))).toBe(false);
+    expect(run.code).toBe(0);
+    // The message is wrapped to the terminal width.
+    expect(run.stdout.replace(/\s+/g, " ")).toContain(`Dependencies not installed: ${cwd}${sep}package.json is above`);
+    expect(existsSync(join(cwd, "out", "node_modules"))).toBe(false);
   });
 
   it("degrades to a warning, not a crash, when the path is too long for Windows to run git in", () => {

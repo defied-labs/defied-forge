@@ -192,7 +192,12 @@ function stagePackage(root, stageRoot, stage) {
 }
 
 function alreadyPublished(name, version) {
-  const result = spawnSync("npm", ["view", `${name}@${version}`, "version"], { encoding: "utf8", shell: windows });
+  const result = spawnSync("npm", ["view", `${name}@${version}`, "version"], {
+    // An explicit cwd in this repository: Windows looks for commands in the current folder first.
+    cwd: ROOT,
+    encoding: "utf8",
+    shell: windows,
+  });
   return result.status === 0 && result.stdout.trim() === version;
 }
 

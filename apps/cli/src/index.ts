@@ -14,7 +14,11 @@ import { Command, InvalidArgumentError, Option } from "commander";
 import { type CreateOptions, EXIT, type Io, runCreate } from "./commands/create.js";
 import { type GenerateOptions, runGenerate } from "./commands/generate.js";
 import { TAGLINE, VERSION } from "./meta.js";
+import { disableCurrentFolderLookup } from "./spawn.js";
 import { abortActiveWrites, hasWritten } from "./writer/write-project.js";
+
+// Before anything can start a process: bundled dependencies run commands by bare name too.
+disableCurrentFolderLookup();
 
 // Ctrl+C outside the wizard (Ink handles it there): never leave a staging folder or an empty target behind.
 // It also lands here when it arrives before the wizard has taken the keyboard, so it says the same thing.

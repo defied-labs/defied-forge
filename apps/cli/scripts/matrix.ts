@@ -142,8 +142,8 @@ function runShard(set: MatrixSet, shard: number): string[] {
     if (result.status !== 0) failed.push(flags);
     // A shard builds up to 9 stacks with Docker: drop images and build cache between them so the runner's disk lasts.
     if (process.env.CI) {
-      spawnSync("docker", ["image", "prune", "--all", "--force"], { stdio: "ignore" });
-      spawnSync("docker", ["builder", "prune", "--all", "--force"], { stdio: "ignore" });
+      spawnSync("docker", ["image", "prune", "--all", "--force"], { cwd: cliDir, stdio: "ignore" });
+      spawnSync("docker", ["builder", "prune", "--all", "--force"], { cwd: cliDir, stdio: "ignore" });
     }
   }
   return failed;
