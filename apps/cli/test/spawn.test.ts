@@ -21,19 +21,23 @@ function touch(...segments: string[]): string {
 }
 
 describe("resolveCommand on Windows", () => {
-  it("searches PATH only: a git.exe in the current folder is never a candidate", () => {
-    touch("cwd", "git.exe");
-    const real = touch("bin", "git.exe");
-    const env = { PATH: join(root, "bin"), PATHEXT: ".COM;.EXE;.BAT;.CMD" };
-    const previous = process.cwd();
-    process.chdir(join(root, "cwd"));
-    try {
-      expect(resolveCommand("git", env, "win32")).toBe(win32.join(join(root, "bin"), "git.exe"));
-      expect(real).toBeTruthy();
-    } finally {
-      process.chdir(previous);
-    }
-  });
+  // Real files behind win32 paths: only Windows can find them (on Linux, win32.join gives "\\tmp\\...").
+  it.skipIf(process.platform !== "win32")(
+    "searches PATH only: a git.exe in the current folder is never a candidate",
+    () => {
+      touch("cwd", "git.exe");
+      const real = touch("bin", "git.exe");
+      const env = { PATH: join(root, "bin"), PATHEXT: ".COM;.EXE;.BAT;.CMD" };
+      const previous = process.cwd();
+      process.chdir(join(root, "cwd"));
+      try {
+        expect(resolveCommand("git", env, "win32")).toBe(win32.join(join(root, "bin"), "git.exe"));
+        expect(real).toBeTruthy();
+      } finally {
+        process.chdir(previous);
+      }
+    },
+  );
 
   it("skips relative PATH entries, which are the current folder again", () => {
     touch("git.exe");
@@ -46,16 +50,19 @@ describe("resolveCommand on Windows", () => {
     }
   });
 
-  it("follows PATH order, then PATHEXT order inside a directory, and reads keys case-insensitively", () => {
-    touch("a", "pnpm.cmd");
-    touch("a", "pnpm.exe");
-    touch("b", "pnpm.com");
-    const env = { Path: `"${join(root, "a")}";${join(root, "b")}`, pathext: ".EXE;.CMD" };
-    expect(resolveCommand("pnpm", env, "win32")).toBe(win32.join(join(root, "a"), "pnpm.exe"));
-    expect(resolveCommand("pnpm", { ...env, pathext: ".CMD;.EXE" }, "win32")).toBe(
-      win32.join(join(root, "a"), "pnpm.cmd"),
-    );
-  });
+  it.skipIf(process.platform !== "win32")(
+    "follows PATH order, then PATHEXT order inside a directory, and reads keys case-insensitively",
+    () => {
+      touch("a", "pnpm.cmd");
+      touch("a", "pnpm.exe");
+      touch("b", "pnpm.com");
+      const env = { Path: `"${join(root, "a")}";${join(root, "b")}`, pathext: ".EXE;.CMD" };
+      expect(resolveCommand("pnpm", env, "win32")).toBe(win32.join(join(root, "a"), "pnpm.exe"));
+      expect(resolveCommand("pnpm", { ...env, pathext: ".CMD;.EXE" }, "win32")).toBe(
+        win32.join(join(root, "a"), "pnpm.cmd"),
+      );
+    },
+  );
 
   it("only starts .com/.exe/.bat/.cmd, whatever PATHEXT lists", () => {
     touch("bin", "git.ps1");
@@ -130,8 +137,9 @@ describe("spawnPlan", () => {
 });
 
 describe("resolveCommand drops PATH entries a cloned repository controls", () => {
-  // POSIX PATH is ':'-separated, so the POSIX case runs only where temp paths have no "C:".
-  const platforms = process.platform === "win32" ? (["win32"] as const) : (["win32", "linux"] as const);
+  // Each platform's case runs on that platform: win32 paths only resolve to real files on Windows, and POSIX PATH is
+  // ':'-separated, so it can't hold "C:" temp paths.
+  const platforms = process.platform === "win32" ? (["win32"] as const) : (["linux"] as const);
   it.each(platforms)("node_modules segments and untrusted folders (%s)", (platform) => {
     const ok = touch("ok", platform === "win32" ? "git.exe" : "git");
     for (const sub of [["node_modules", ".bin"], ["Node_Modules", "x"], ["repo"], ["repo", "tools"]]) {
@@ -148,6 +156,25 @@ describe("resolveCommand drops PATH entries a cloned repository controls", () =>
     const env = { PATH, PATHEXT: ".EXE" };
     const found = resolveCommand("git", env, platform, [join(root, "repo")]);
     expect(found).toBe(platform === "win32" ? win32.join(join(root, "ok"), "git.exe") : ok);
+  });
+
+  // pnpm/action-setup puts pnpm in /home/runner/setup-pnpm/node_modules/.bin: a tool's own install, not the run folder's.
+  it.each(platforms)("keeps a node_modules/.bin outside the run folder and its parents (%s)", (platform) => {
+    const name = platform === "win32" ? "git.exe" : "git";
+    touch("work", "node_modules", ".bin", name); // a parent of the repository: npx prepends it
+    const tool = touch("setup-pnpm", "node_modules", ".bin", name);
+    const separator = platform === "win32" ? ";" : ":";
+    const PATH = [join(root, "work", "node_modules", ".bin"), join(root, "setup-pnpm", "node_modules", ".bin")].join(
+      separator,
+    );
+    const found = resolveCommand("git", { PATH, PATHEXT: ".EXE" }, platform, [join(root, "work", "repo")]);
+    expect(found).toBe(
+      platform === "win32" ? win32.join(join(root, "setup-pnpm", "node_modules", ".bin"), name) : tool,
+    );
+    // The same tool folder is dropped once it is under the run folder's parent.
+    const toolOnly = { PATH: join(root, "setup-pnpm", "node_modules", ".bin"), PATHEXT: ".EXE" };
+    const nested = resolveCommand("git", toolOnly, platform, [join(root, "setup-pnpm", "x")]);
+    expect(nested).toBeUndefined();
   });
 
   it.skipIf(process.platform === "win32")("compares untrusted folders case-sensitively on POSIX", () => {

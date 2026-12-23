@@ -57,10 +57,27 @@ function isWithin(path: string, folder: string, platform: Platform): boolean {
 }
 
 /**
+ * Whether `entry` is inside a node_modules folder that sits in an `untrusted` folder or
+ * one of its parents: npx, pnpm dlx and bunx prepend <cwd>/node_modules/.bin and every
+ * parent's, which a cloned repository (or whoever owns a parent folder) controls. A tool's
+ * own install elsewhere (pnpm/action-setup's /home/runner/setup-pnpm/node_modules/.bin)
+ * stays usable.
+ */
+function isRunFolderNodeModules(entry: string, platform: Platform, untrusted: readonly string[]): boolean {
+  const paths = platform === "win32" ? win32 : posix;
+  const segments = paths.resolve(entry).split(/[\\/]/);
+  return segments.some((segment, index) => {
+    if (segment.toLowerCase() !== "node_modules") return false;
+    const owner = segments.slice(0, index).join(paths.sep) || paths.sep;
+    return untrusted.some((folder) => isWithin(folder, owner, platform));
+  });
+}
+
+/**
  * PATH entries a command may come from. Dropped: relative entries ("." or "bin": the
- * current folder again), anything with a node_modules segment (npx, pnpm dlx and bunx
- * prepend <cwd>/node_modules/.bin and every parent's, which a cloned repository controls),
- * and anything that is, or is inside, one of the `untrusted` folders.
+ * current folder again), node_modules folders in an `untrusted` folder or any of its
+ * parents (see isRunFolderNodeModules), and anything that is, or is inside, one of the
+ * `untrusted` folders.
  */
 function pathDirectories(env: Env, platform: Platform, untrusted: readonly string[]): string[] {
   const paths = platform === "win32" ? win32 : posix;
@@ -69,7 +86,7 @@ function pathDirectories(env: Env, platform: Platform, untrusted: readonly strin
     .split(platform === "win32" ? ";" : ":")
     .map((entry) => (platform === "win32" ? entry.trim().replace(/^"(.*)"$/, "$1") : entry))
     .filter((entry) => entry !== "" && paths.isAbsolute(entry))
-    .filter((entry) => !entry.split(/[\\/]/).some((segment) => segment.toLowerCase() === "node_modules"))
+    .filter((entry) => !isRunFolderNodeModules(entry, platform, untrusted))
     .filter((entry) => !untrusted.some((folder) => isWithin(entry, folder, platform)));
 }
 
@@ -83,8 +100,8 @@ function windowsExtensions(env: Env): string[] {
 
 /**
  * The absolute path `name` runs as, searched in trusted PATH entries only (see
- * pathDirectories: never the current folder, a node_modules/.bin or an `untrusted`
- * folder), or undefined when it isn't installed. On Windows, PATHEXT order inside
+ * pathDirectories: never the current folder, the run folder's node_modules/.bin or an
+ * `untrusted` folder), or undefined when it isn't installed. On Windows, PATHEXT order inside
  * each directory, limited to .com/.exe/.bat/.cmd.
  */
 export function resolveCommand(
