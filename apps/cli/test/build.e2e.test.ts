@@ -23,6 +23,7 @@ const BIN = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 const MINUTES = 60_000;
 const SKIP_DOCKER = process.env.FORGE_SKIP_DOCKER === "1";
 const FAKE_GITHUB = { GITHUB_CLIENT_ID: "forge-test-client", GITHUB_CLIENT_SECRET: "forge-test-secret" };
+const FAKE_GOOGLE = { GOOGLE_CLIENT_ID: "forge-test-google", GOOGLE_CLIENT_SECRET: "forge-test-google-secret" };
 const ARGS = (process.env.FORGE_BUILD_ARGS ?? "").split(/\s+/).filter(Boolean);
 const SECRET_VARS = ["BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "BETTER_AUTH_TRUSTED_ORIGINS", "DATABASE_URL"];
 /**
@@ -425,6 +426,34 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
     expect(Number(sqlScalar("select count(*) from rate_limit"))).toBe(before);
   });
 
+  // Path parameters: a counter row per made-up value. The reset link's token is never counted, a callback only for
+  // a provider that is turned on (GitHub here; Google is off).
+  authIt("made-up OAuth callbacks and reset-link tokens write no rate-limit counter", async () => {
+    const before = Number(sqlScalar("select count(*) from rate_limit"));
+    const random = () => randomBytes(6).toString("hex");
+    // Each reached Better Auth (its redirects, not Next's 404): no row because of the rule, not because of routing.
+    const requests: [string, number][] = [
+      [`callback/${random()}`, 302],
+      ["callback/google", 302],
+      [`reset-password/${random()}?callbackURL=/`, 302],
+    ];
+    for (const [i, [path, status]] of requests.entries()) {
+      const response = await fetch(`${base}/api/auth/${path}`, {
+        redirect: "manual",
+        headers: { "x-forwarded-for": `198.18.2.${1 + i}` },
+      });
+      expect(response.status, path).toBe(status);
+    }
+    expect(Number(sqlScalar("select count(*) from rate_limit"))).toBe(before);
+    // The callback of the provider that is on is still limited.
+    const github = await fetch(`${base}/api/auth/callback/github`, {
+      redirect: "manual",
+      headers: { "x-forwarded-for": "198.18.2.9" },
+    });
+    expect(github.status).toBe(302);
+    expect(Number(sqlScalar("select count(*) from rate_limit"))).toBe(before + 1);
+  });
+
   authIt("sign-up refuses a name over 100 characters (422) and accepts 100", async () => {
     const body = (name: string) => ({
       name,
@@ -572,6 +601,43 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
         const { url } = (await github.json()) as { url: string };
         expect(new URL(url).searchParams.get("redirect_uri")).toBe(`${configured}/api/auth/callback/github`);
         expect(server.log()).not.toContain("/api/auth/callback/");
+      } finally {
+        await stopProcessTree(server.process);
+      }
+    },
+    3 * MINUTES,
+  );
+
+  // Posting a Google ID token skips state and PKCE (its nonce is optional): only the redirect flow is allowed.
+  authIt(
+    "Google sign-in with a posted ID token is refused; the redirect flow still starts",
+    async () => {
+      const port = await freePort();
+      const origin = "http://localhost:3000";
+      const server = startNext(port, { BETTER_AUTH_URL: origin, ...FAKE_GOOGLE });
+      const serverBase = `http://127.0.0.1:${port}`;
+      try {
+        await waitForPage(`${serverBase}/`, 60_000).catch((error: Error) => {
+          throw new Error(`${error.message}\nnext start output:\n${server.log()}`);
+        });
+        const posted = await authPost(
+          serverBase,
+          "sign-in/social",
+          { provider: "google", callbackURL: "/", idToken: { token: "not-a-real-id-token" } },
+          { origin },
+        );
+        // Without the option this is 401 "Invalid token": Better Auth tried to verify it.
+        expect(posted.status, `${await posted.clone().text()}\n${server.log()}`).toBe(404);
+        expect(await posted.text()).toContain("id_token not supported");
+        const redirect = await authPost(
+          serverBase,
+          "sign-in/social",
+          { provider: "google", callbackURL: "/" },
+          { origin },
+        );
+        expect(redirect.status, await redirect.clone().text()).toBe(200);
+        const { url } = (await redirect.json()) as { url: string };
+        expect(new URL(url).hostname).toBe("accounts.google.com");
       } finally {
         await stopProcessTree(server.process);
       }
@@ -941,7 +1007,7 @@ async function startDatabase(): Promise<void> {
   if (role.code !== 0) throw new Error(`creating the app role failed:\n${role.output}`);
 }
 
-function authPost(base: string, path: string, body: Record<string, string>, headers: Record<string, string> = {}) {
+function authPost(base: string, path: string, body: Record<string, unknown>, headers: Record<string, string> = {}) {
   return fetch(`${base}/api/auth/${path}`, {
     method: "POST",
     headers: { "content-type": "application/json", origin: base, ...headers },

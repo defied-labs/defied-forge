@@ -10,11 +10,20 @@ function credentials(clientId: string | undefined, clientSecret: string | undefi
   return clientId && clientSecret ? { clientId, clientSecret } : undefined;
 }
 
+/**
+ * Google through the redirect flow only. Its other way in, posting a Google ID token to /sign-in/social, skips the
+ * state and PKCE checks that tie a sign-in to this browser, and its nonce is optional: an ID token for this client
+ * ID that leaked (a log, a browser extension) would sign its owner in until it expires.
+ */
+function google(base: Credentials | undefined) {
+  return base && { ...base, disableIdTokenSignIn: true };
+}
+
 /** Read per call, at request time: the build has no secrets, and changing .env needs only a restart. */
 function configured(): Partial<Record<OAuthProvider, Credentials>> {
   const providers = {
     github: credentials(process.env.GITHUB_CLIENT_ID, process.env.GITHUB_CLIENT_SECRET),
-    google: credentials(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET),
+    google: google(credentials(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET)),
   };
   return Object.fromEntries(Object.entries(providers).filter(([, value]) => value !== undefined));
 }

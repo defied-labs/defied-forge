@@ -567,7 +567,7 @@ describe("production: migrations on deploy, rate limits in the database", () => 
   it("Better Auth keeps its rate-limit counters in the database, with the table in both schemas", () => {
     const auth = generateProject(DEFAULT_STACK).tree.get("src/lib/auth.ts") ?? "";
     expect(auth).toMatch(/rateLimit: \{\s*enabled: process\.env\.NODE_ENV === "production",\s*storage: "database",/);
-    expect(auth).toContain('customRules: { "/**": onlyAuthEndpoints(() => endpoints) }');
+    expect(auth).toContain('customRules: { "/**": countAuthEndpoints }');
     expect(auth).toContain("endpoints = auth.api;");
     expect(auth).toContain("encryptOAuthTokens: true");
     expect(auth).toContain("hooks: { before: profileLimits }");

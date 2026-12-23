@@ -31,7 +31,10 @@ describe("OAuth providers (generated src/lib/oauth.ts)", () => {
     set({ GITHUB_CLIENT_ID: "gh-id", GITHUB_CLIENT_SECRET: "gh-secret", GOOGLE_CLIENT_ID: "g-id" });
     expect(socialProviders()).toEqual({ github: { clientId: "gh-id", clientSecret: "gh-secret" } });
     set({ GOOGLE_CLIENT_ID: "g-id", GOOGLE_CLIENT_SECRET: "g-secret" });
-    expect(socialProviders()).toEqual({ google: { clientId: "g-id", clientSecret: "g-secret" } });
+    // Redirect flow only: no sign-in by posting a Google ID token (no state, no PKCE, optional nonce).
+    expect(socialProviders()).toEqual({
+      google: { clientId: "g-id", clientSecret: "g-secret", disableIdTokenSignIn: true },
+    });
     expect(enabledProviders()).toEqual(["google"]);
   });
 });

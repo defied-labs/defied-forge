@@ -5,20 +5,26 @@ import { APIError, createAuthMiddleware } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
 // forge:slot auth-db-imports
 import { assertAuthEnv, devBaseURL, list } from "./auth-env";
+import { cappedProfile, PROFILE_LIMITS, withoutIdToken } from "./auth-hooks";
 import { onlyAuthEndpoints } from "./auth-rate-limit";
 import { socialProviders } from "./oauth";
 
-// Better Auth stores the name and image URL as sent: capped on sign-up and profile updates (422 above the limit).
-const MAX_LENGTH = { name: 100, image: 2048 };
+// Where src/app/api/auth/[...all]/route.ts serves Better Auth (its default, pinned: the rate-limit rule reads it).
+const BASE_PATH = "/api/auth";
 
 // The instance's endpoints for the rate-limit rule, set once it exists. Typed on its own: reading getAuth() inside the
 // options would make the instance's type depend on itself.
 let endpoints: Readonly<Record<string, { path?: string }>> = {};
+// Likewise the OAuth provider ids it has (GitHub/Google when configured, plus any a plugin adds).
+let providerIds: () => Promise<string[]> = async () => [];
+// Only Better Auth's own endpoints are counted (src/lib/auth-rate-limit.ts).
+const countAuthEndpoints = onlyAuthEndpoints(() => endpoints, { basePath: BASE_PATH, providers: () => providerIds() });
 
 const profileLimits = createAuthMiddleware(async (ctx) => {
   if (ctx.path !== "/sign-up/email" && ctx.path !== "/update-user") return;
   const body: Record<string, unknown> = ctx.body ?? {};
-  for (const [field, max] of Object.entries(MAX_LENGTH)) {
+  // Better Auth stores the name and image URL as sent: capped on sign-up and profile updates (422 above the limit).
+  for (const [field, max] of Object.entries(PROFILE_LIMITS)) {
     const value = body[field];
     if (typeof value === "string" && value.length > max) {
       throw new APIError("UNPROCESSABLE_ENTITY", { message: `${field} is longer than ${max} characters.` });
@@ -35,6 +41,7 @@ function createAuth() {
     // Development: BETTER_AUTH_URL on the dev server's port, so OAuth callbacks come back to it (`dev --port 3101`).
     // Production builds: undefined, Better Auth reads BETTER_AUTH_URL.
     baseURL: devBaseURL(),
+    basePath: BASE_PATH,
     // Development: the port `next dev` is serving on (Next sets PORT, also when 3000 was taken and it picked another),
     // so `dev --port 3101` signs in while .env still says :3000. Only that port: a page on another localhost port
     // (another app, a mail catcher) must not be able to sign you in or out.
@@ -50,14 +57,27 @@ function createAuth() {
     // automatically: whoever registered that email with a password would get the account. Better Auth's default, pinned.
     // OAuth access and refresh tokens encrypted with BETTER_AUTH_SECRET: a database dump doesn't hand them out.
     account: { accountLinking: { requireLocalEmailVerified: true }, encryptOAuthTokens: true },
+    // OAuth profiles are written without the 422 checks below: capped on every write instead. The provider's ID
+    // token is never stored (Better Auth doesn't encrypt it, and nothing here reads it). src/lib/auth-hooks.ts.
+    databaseHooks: {
+      user: {
+        create: { before: async (user) => cappedProfile(user) },
+        update: { before: async (user) => cappedProfile(user) },
+      },
+      account: {
+        create: { before: async (account) => withoutIdToken(account) },
+        update: { before: async (account) => withoutIdToken(account) },
+      },
+    },
     // Counters in the database (rate_limit table), not in memory: limits survive restarts and hold across instances.
     // On in every production build: Better Auth's own default reads NODE_ENV at runtime, so NODE_ENV=staging on
     // `next start` would turn it off while the checks above (build-time NODE_ENV) still pass.
-    // Only Better Auth's own endpoints are counted: a request to any other /api/auth path writes no row (auth-rate-limit.ts).
+    // Only Better Auth's own endpoints are counted: a request to any other /api/auth path, a reset link's token or the
+    // callback of a provider that is off writes no row (auth-rate-limit.ts).
     rateLimit: {
       enabled: process.env.NODE_ENV === "production",
       storage: "database",
-      customRules: { "/**": onlyAuthEndpoints(() => endpoints) },
+      customRules: { "/**": countAuthEndpoints },
     },
     advanced: {
       // Origin/CSRF checks and the callbackURL allow-list on in every production build: Better Auth's own default
@@ -78,6 +98,7 @@ function createAuth() {
     plugins: [nextCookies()],
   });
   endpoints = auth.api;
+  providerIds = async () => (await auth.$context).socialProviders.map((provider) => provider.id);
   return auth;
 }
 
