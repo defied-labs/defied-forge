@@ -570,7 +570,7 @@ describe("production: migrations on deploy, rate limits in the database", () => 
     expect(auth).toContain('customRules: { "/**": countAuthEndpoints }');
     expect(auth).toContain("endpoints = auth.api;");
     expect(auth).toContain("encryptOAuthTokens: true");
-    expect(auth).toContain("hooks: { before: profileLimits }");
+    expect(auth).toContain("hooks: { before: requestLimits }");
     expect(generateProject(DEFAULT_STACK).tree.get("src/db/auth-schema.ts")).toMatch(/pgTable\(\s*"rate_limit"/);
     expect(generateProject({ ...DEFAULT_STACK, database: "sqlite-drizzle" }).tree.get("src/db/auth-schema.ts")).toMatch(
       /sqliteTable\(\s*"rate_limit"/,

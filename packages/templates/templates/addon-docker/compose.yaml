@@ -1,5 +1,14 @@
 # Local stack. `docker compose up --build` runs everything; data lives in named volumes
 # (`docker compose down -v` wipes it). The credentials below are for local development only.
+
+# Rotated logs for the services the internet reaches: a stream of refused requests, each one logged, can't fill
+# the disk. `docker compose logs` still works.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   app:
     build:
@@ -11,6 +20,7 @@ services:
     env_file:
       - path: .env
         required: false
+    logging: *logging
     # Inside the stack, services reach each other by name (db, api), not localhost.
     environment:
       NODE_ENV: production

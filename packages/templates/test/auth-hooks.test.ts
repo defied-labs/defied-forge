@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 // The generated app's own module (copied verbatim into every auth project), tested as it ships.
-import { cappedProfile, PROFILE_LIMITS, withoutIdToken } from "../templates/auth-better-auth/src/lib/auth-hooks";
+import {
+  cappedProfile,
+  cappedSession,
+  OAUTH_START_MAX_BODY,
+  oauthStartProblem,
+  PROFILE_LIMITS,
+  profileProblem,
+  USER_AGENT_MAX,
+  withoutIdToken,
+} from "../templates/auth-better-auth/src/lib/auth-hooks";
 
 /**
  * Better Auth's databaseHooks: a `before` hook returns `{ data }`, merged over the row it is about to write. Every
@@ -45,5 +54,81 @@ describe("cappedProfile (user rows)", () => {
     const long = { name: "n".repeat(200) };
     cappedProfile(long);
     expect(long.name).toHaveLength(200);
+  });
+});
+
+/**
+ * Starting an OAuth flow stores the request (callback URLs, scopes, additionalData) in a verification row for 10
+ * minutes. /sign-in/social needs no account: without limits, one 20 MB request is 20 MB of database per IP.
+ */
+describe("oauthStartProblem (/sign-in/social, /link-social)", () => {
+  it.each(["/sign-in/social", "/link-social"])("refuses additionalData on %s (the app never sends it)", (path) => {
+    expect(oauthStartProblem(path, { provider: "github", additionalData: {} })).toMatch(/additionalData/);
+  });
+
+  it.each(["/sign-in/social", "/link-social"])("refuses a body over the limit on %s", (path) => {
+    const callbackURL = `/${"a".repeat(OAUTH_START_MAX_BODY)}`;
+    expect(oauthStartProblem(path, { provider: "github", callbackURL })).toMatch(/too large/);
+    const scopes = Array.from({ length: 1000 }, (_, i) => `scope-${i}`);
+    expect(oauthStartProblem(path, { provider: "github", scopes })).toMatch(/too large/);
+  });
+
+  it("counts bytes, not characters (a non-ASCII callback URL is three times larger stored)", () => {
+    const callbackURL = `/${"€".repeat(2000)}`; // 2001 characters, 6001 bytes
+    expect(oauthStartProblem("/sign-in/social", { provider: "github", callbackURL })).toMatch(/too large/);
+  });
+
+  it("refuses, never throws on, a body nested too deep to measure", () => {
+    let nested: unknown = [];
+    for (let i = 0; i < 20_000; i++) nested = [nested];
+    expect(oauthStartProblem("/sign-in/social", { provider: "github", x: nested })).toMatch(/too large/);
+  });
+
+  it("accepts what the app's own pages send", () => {
+    const body = { provider: "google", callbackURL: "/", errorCallbackURL: "/sign-in", newUserCallbackURL: "/" };
+    expect(oauthStartProblem("/sign-in/social", body)).toBeUndefined();
+  });
+
+  it("leaves every other endpoint alone", () => {
+    expect(oauthStartProblem("/sign-up/email", { additionalData: {}, name: "x".repeat(10_000) })).toBeUndefined();
+  });
+
+  it("handles a missing body", () => {
+    expect(oauthStartProblem("/sign-in/social", undefined)).toBeUndefined();
+  });
+});
+
+/** Sign-up and profile updates store these fields as sent: refused above the limits (422), before anything is written. */
+describe("profileProblem (/sign-up/email, /update-user)", () => {
+  const email = (length: number) => `${"a".repeat(length - "@example.com".length)}@example.com`;
+
+  it("accepts an email of 254 characters (the longest a mail server takes) and refuses 255", () => {
+    expect(profileProblem("/sign-up/email", { email: email(254), name: "n" })).toBeUndefined();
+    expect(profileProblem("/sign-up/email", { email: email(255), name: "n" })).toMatch(/email is longer than 254/);
+  });
+
+  it("refuses a name or image over the limit on sign-up and on profile updates", () => {
+    expect(profileProblem("/sign-up/email", { name: "n".repeat(101) })).toMatch(/name is longer than 100/);
+    expect(profileProblem("/update-user", { image: "i".repeat(2049) })).toMatch(/image is longer than 2048/);
+    expect(profileProblem("/update-user", { name: "n".repeat(100) })).toBeUndefined();
+  });
+
+  it("leaves every other endpoint alone", () => {
+    expect(profileProblem("/sign-in/email", { email: email(5000) })).toBeUndefined();
+  });
+});
+
+/** Every sign-in and sign-up stores the User-Agent header in its session row, and expired rows are never deleted. */
+describe("cappedSession (session rows)", () => {
+  it("cuts a long User-Agent and returns only that change", () => {
+    expect(cappedSession({ userAgent: "u".repeat(15_000), token: "t" })).toEqual({
+      data: { userAgent: "u".repeat(USER_AGENT_MAX) },
+    });
+  });
+
+  it("changes nothing for a real browser's User-Agent or none", () => {
+    const firefox = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0";
+    expect(cappedSession({ userAgent: firefox })).toEqual({ data: {} });
+    expect(cappedSession({ userAgent: null })).toEqual({ data: {} });
   });
 });

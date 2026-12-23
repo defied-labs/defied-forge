@@ -6,12 +6,19 @@
  * order, so returning the whole input would put back what an earlier hook (a plugin's) removed or rewrote.
  */
 
-/** Longest name and image URL stored (sign-up and update-user refuse longer ones with 422). */
-export const PROFILE_LIMITS = { name: 100, image: 2048 } as const;
+/**
+ * Longest name, image URL and email stored: sign-up and update-user refuse longer ones (422). 254 is the longest
+ * address mail servers accept; Better Auth's own check has no limit, and the email is also copied into OAuth state.
+ */
+export const PROFILE_LIMITS = { name: 100, image: 2048, email: 254 } as const;
+/** Longest User-Agent kept in a session row: real browsers send under 300 characters. */
+export const USER_AGENT_MAX = 512;
 
 // Any row or partial update: Better Auth's own types, or plugins' extra fields.
 type AccountData = { idToken?: string | null; [field: string]: unknown };
 type UserData = { name?: string | null; image?: string | null; [field: string]: unknown };
+type SessionData = { userAgent?: string | null; [field: string]: unknown };
+const PROFILE_PATHS = new Set(["/sign-up/email", "/update-user"]);
 
 /**
  * Never store the provider's ID token: unlike the access and refresh tokens Better Auth doesn't encrypt it, so a
@@ -41,4 +48,46 @@ export function cappedProfile(user: UserData): { data: { name?: string; image?: 
       ...(longImage ? { image: null } : {}),
     },
   };
+}
+
+/** A session's User-Agent cut to 512 characters (the header has no limit, and session rows are kept). */
+export function cappedSession(session: SessionData): { data: { userAgent?: string } } {
+  const { userAgent } = session;
+  if (typeof userAgent !== "string" || userAgent.length <= USER_AGENT_MAX) return { data: {} };
+  return { data: { userAgent: cut(userAgent, USER_AGENT_MAX) } };
+}
+
+/** Sign-up and update-user: the first field over its limit, as the 422 message, or undefined. */
+export function profileProblem(path: string, body: unknown): string | undefined {
+  if (!PROFILE_PATHS.has(path) || typeof body !== "object" || body === null) return undefined;
+  const fields = body as Record<string, unknown>;
+  for (const [field, max] of Object.entries(PROFILE_LIMITS)) {
+    const value = fields[field];
+    if (typeof value === "string" && value.length > max) return `${field} is longer than ${max} characters.`;
+  }
+  return undefined;
+}
+
+/** Largest JSON body, in bytes, accepted to start an OAuth flow: the app's own pages send well under 200. */
+export const OAUTH_START_MAX_BODY = 4096;
+const OAUTH_START_PATHS = new Set(["/sign-in/social", "/link-social"]);
+
+/**
+ * Starting an OAuth flow stores the request (callback URLs, scopes, additionalData) in a verification row for 10
+ * minutes, and /sign-in/social needs no account: unlimited, one request could fill the database by megabytes.
+ * additionalData is refused (the app never sends it), and the whole body is capped. The reason, or undefined.
+ */
+export function oauthStartProblem(path: string, body: unknown): string | undefined {
+  if (!OAUTH_START_PATHS.has(path) || body === undefined || body === null) return undefined;
+  if (typeof body === "object" && "additionalData" in body) return "additionalData is not accepted.";
+  return jsonBytes(body) > OAUTH_START_MAX_BODY ? "The request is too large." : undefined;
+}
+
+/** Size of `value` as UTF-8 JSON (what gets stored); Infinity when it is nested too deep to serialize. */
+function jsonBytes(value: unknown): number {
+  try {
+    return new TextEncoder().encode(JSON.stringify(value)).length;
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
 }

@@ -3,6 +3,15 @@
 exports[`Turborepo: web, API and the shared database > compose: the API reaches the database by service name, the web app reaches the API 1`] = `
 "# Local stack. \`docker compose up --build\` runs everything; data lives in named volumes
 # (\`docker compose down -v\` wipes it). The credentials below are for local development only.
+
+# Rotated logs for the services the internet reaches: a stream of refused requests, each one logged, can't fill
+# the disk. \`docker compose logs\` still works.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   app:
     build:
@@ -14,6 +23,7 @@ services:
     env_file:
       - path: .env
         required: false
+    logging: *logging
     # Inside the stack, services reach each other by name (db, api), not localhost.
     environment:
       NODE_ENV: production
@@ -33,6 +43,7 @@ services:
     env_file:
       - path: .env
         required: false
+    logging: *logging
     environment:
       NODE_ENV: production
       DATABASE_URL: postgres://app:app@db:5432/app
@@ -87,6 +98,15 @@ configs:
 exports[`cross-module slots > Postgres + Docker without auth: compose has db, migrate and app wired, README says how to start Postgres 1`] = `
 "# Local stack. \`docker compose up --build\` runs everything; data lives in named volumes
 # (\`docker compose down -v\` wipes it). The credentials below are for local development only.
+
+# Rotated logs for the services the internet reaches: a stream of refused requests, each one logged, can't fill
+# the disk. \`docker compose logs\` still works.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   app:
     build:
@@ -98,6 +118,7 @@ services:
     env_file:
       - path: .env
         required: false
+    logging: *logging
     # Inside the stack, services reach each other by name (db, api), not localhost.
     environment:
       NODE_ENV: production
@@ -467,6 +488,15 @@ The generated code belongs to you, with no restrictions (MIT-0). Defied Forge cl
 ",
   "compose.yaml": "# Local stack. \`docker compose up --build\` runs everything; data lives in named volumes
 # (\`docker compose down -v\` wipes it). The credentials below are for local development only.
+
+# Rotated logs for the services the internet reaches: a stream of refused requests, each one logged, can't fill
+# the disk. \`docker compose logs\` still works.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   app:
     build:
@@ -478,6 +508,7 @@ services:
     env_file:
       - path: .env
         required: false
+    logging: *logging
     # Inside the stack, services reach each other by name (db, api), not localhost.
     environment:
       NODE_ENV: production
@@ -1195,14 +1226,18 @@ export default async function SignUpPage() {
 ",
   "src/app/api/auth/[...all]/route.ts": "import { toNextJsHandler } from "better-auth/next-js";
 import { getAuth } from "@/lib/auth";
+import { AUTH_MAX_BODY, withBodyLimit } from "@/lib/body-limit";
 
 // Every Better Auth endpoint: /api/auth/sign-up/email, /api/auth/sign-in/email, /api/auth/get-session...
 export function GET(request: Request) {
   return toNextJsHandler(getAuth()).GET(request);
 }
 
-export function POST(request: Request) {
-  return toNextJsHandler(getAuth()).POST(request);
+// Bodies over 16 KB are refused (413) before Better Auth reads, logs or stores any of them (src/lib/body-limit.ts).
+export async function POST(request: Request) {
+  const limited = await withBodyLimit(request, AUTH_MAX_BODY);
+  if (limited instanceof Response) return limited;
+  return toNextJsHandler(getAuth()).POST(limited);
 }
 ",
   "src/app/api/health/route.ts": "// Route handlers are the API: one route.ts per endpoint under src/app/api.
@@ -2021,12 +2056,19 @@ export function devOAuthNotice(providers: readonly string[], env: NodeJS.Process
  * order, so returning the whole input would put back what an earlier hook (a plugin's) removed or rewrote.
  */
 
-/** Longest name and image URL stored (sign-up and update-user refuse longer ones with 422). */
-export const PROFILE_LIMITS = { name: 100, image: 2048 } as const;
+/**
+ * Longest name, image URL and email stored: sign-up and update-user refuse longer ones (422). 254 is the longest
+ * address mail servers accept; Better Auth's own check has no limit, and the email is also copied into OAuth state.
+ */
+export const PROFILE_LIMITS = { name: 100, image: 2048, email: 254 } as const;
+/** Longest User-Agent kept in a session row: real browsers send under 300 characters. */
+export const USER_AGENT_MAX = 512;
 
 // Any row or partial update: Better Auth's own types, or plugins' extra fields.
 type AccountData = { idToken?: string | null; [field: string]: unknown };
 type UserData = { name?: string | null; image?: string | null; [field: string]: unknown };
+type SessionData = { userAgent?: string | null; [field: string]: unknown };
+const PROFILE_PATHS = new Set(["/sign-up/email", "/update-user"]);
 
 /**
  * Never store the provider's ID token: unlike the access and refresh tokens Better Auth doesn't encrypt it, so a
@@ -2056,6 +2098,48 @@ export function cappedProfile(user: UserData): { data: { name?: string; image?: 
       ...(longImage ? { image: null } : {}),
     },
   };
+}
+
+/** A session's User-Agent cut to 512 characters (the header has no limit, and session rows are kept). */
+export function cappedSession(session: SessionData): { data: { userAgent?: string } } {
+  const { userAgent } = session;
+  if (typeof userAgent !== "string" || userAgent.length <= USER_AGENT_MAX) return { data: {} };
+  return { data: { userAgent: cut(userAgent, USER_AGENT_MAX) } };
+}
+
+/** Sign-up and update-user: the first field over its limit, as the 422 message, or undefined. */
+export function profileProblem(path: string, body: unknown): string | undefined {
+  if (!PROFILE_PATHS.has(path) || typeof body !== "object" || body === null) return undefined;
+  const fields = body as Record<string, unknown>;
+  for (const [field, max] of Object.entries(PROFILE_LIMITS)) {
+    const value = fields[field];
+    if (typeof value === "string" && value.length > max) return \`\${field} is longer than \${max} characters.\`;
+  }
+  return undefined;
+}
+
+/** Largest JSON body, in bytes, accepted to start an OAuth flow: the app's own pages send well under 200. */
+export const OAUTH_START_MAX_BODY = 4096;
+const OAUTH_START_PATHS = new Set(["/sign-in/social", "/link-social"]);
+
+/**
+ * Starting an OAuth flow stores the request (callback URLs, scopes, additionalData) in a verification row for 10
+ * minutes, and /sign-in/social needs no account: unlimited, one request could fill the database by megabytes.
+ * additionalData is refused (the app never sends it), and the whole body is capped. The reason, or undefined.
+ */
+export function oauthStartProblem(path: string, body: unknown): string | undefined {
+  if (!OAUTH_START_PATHS.has(path) || body === undefined || body === null) return undefined;
+  if (typeof body === "object" && "additionalData" in body) return "additionalData is not accepted.";
+  return jsonBytes(body) > OAUTH_START_MAX_BODY ? "The request is too large." : undefined;
+}
+
+/** Size of \`value\` as UTF-8 JSON (what gets stored); Infinity when it is nested too deep to serialize. */
+function jsonBytes(value: unknown): number {
+  try {
+    return new TextEncoder().encode(JSON.stringify(value)).length;
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
 }
 ",
   "src/lib/auth-rate-limit.ts": "import { normalizePathname } from "@better-auth/core/utils/url";
@@ -2135,7 +2219,7 @@ import { nextCookies } from "better-auth/next-js";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { assertAuthEnv, devBaseURL, list } from "./auth-env";
-import { cappedProfile, PROFILE_LIMITS, withoutIdToken } from "./auth-hooks";
+import { cappedProfile, cappedSession, oauthStartProblem, profileProblem, withoutIdToken } from "./auth-hooks";
 import { onlyAuthEndpoints } from "./auth-rate-limit";
 import { socialProviders } from "./oauth";
 
@@ -2150,16 +2234,12 @@ let providerIds: () => Promise<string[]> = async () => [];
 // Only Better Auth's own endpoints are counted (src/lib/auth-rate-limit.ts).
 const countAuthEndpoints = onlyAuthEndpoints(() => endpoints, { basePath: BASE_PATH, providers: () => providerIds() });
 
-const profileLimits = createAuthMiddleware(async (ctx) => {
-  if (ctx.path !== "/sign-up/email" && ctx.path !== "/update-user") return;
-  const body: Record<string, unknown> = ctx.body ?? {};
-  // Better Auth stores the name and image URL as sent: capped on sign-up and profile updates (422 above the limit).
-  for (const [field, max] of Object.entries(PROFILE_LIMITS)) {
-    const value = body[field];
-    if (typeof value === "string" && value.length > max) {
-      throw new APIError("UNPROCESSABLE_ENTITY", { message: \`\${field} is longer than \${max} characters.\` });
-    }
-  }
+// Better Auth stores what these requests send (auth-hooks.ts): refused above the limits (422), before any write.
+// Sign-up and profile updates: name, image URL and email. Starting an OAuth flow, stored for 10 minutes: no
+// additionalData, a small body.
+const requestLimits = createAuthMiddleware(async (ctx) => {
+  const problem = profileProblem(ctx.path, ctx.body) ?? oauthStartProblem(ctx.path, ctx.body);
+  if (problem) throw new APIError("UNPROCESSABLE_ENTITY", { message: problem });
 });
 
 // BETTER_AUTH_SECRET, BETTER_AUTH_URL and the client IP source are read from the environment (.env locally).
@@ -2190,6 +2270,8 @@ function createAuth() {
     // OAuth profiles are written without the 422 checks below: capped on every write instead. The provider's ID
     // token is never stored (Better Auth doesn't encrypt it, and nothing here reads it). src/lib/auth-hooks.ts.
     databaseHooks: {
+      // Every sign-in stores the User-Agent header, and expired sessions are never deleted: cut to 512 characters.
+      session: { create: { before: async (session) => cappedSession(session) } },
       user: {
         create: { before: async (user) => cappedProfile(user) },
         update: { before: async (user) => cappedProfile(user) },
@@ -2223,7 +2305,7 @@ function createAuth() {
         ipv6Subnet: 48,
       },
     },
-    hooks: { before: profileLimits },
+    hooks: { before: requestLimits },
     // Keep last: lets Server Actions set the session cookie.
     plugins: [nextCookies()],
   });
@@ -2244,6 +2326,42 @@ let instance: Auth | undefined;
 export function getAuth(): Auth {
   instance ??= createAuth();
   return instance;
+}
+",
+  "src/lib/body-limit.ts": "/** Largest request body Better Auth is given, in bytes: its own requests are well under 2 KB. */
+export const AUTH_MAX_BODY = 16 * 1024;
+
+const tooLarge = () => Response.json({ message: "The request is too large." }, { status: 413 });
+
+/**
+ * The request with its body read under \`max\` bytes, or a 413 response. Better Auth logs a refused callbackURL in
+ * full and stores parts of what it is sent before its hooks run, and Next sets no limit on route handlers. A body
+ * sent in chunks (no Content-Length) is counted as it arrives and dropped as soon as it passes the limit.
+ */
+export async function withBodyLimit(request: Request, max: number): Promise<Request | Response> {
+  if (!request.body) return request;
+  const declared = Number(request.headers.get("content-length") ?? 0);
+  if (declared > max) return tooLarge();
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (let read = await reader.read(); !read.done; read = await reader.read()) {
+    size += read.value.byteLength;
+    if (size > max) {
+      await reader.cancel();
+      return tooLarge();
+    }
+    chunks.push(read.value);
+  }
+  const body = new Uint8Array(size);
+  chunks.reduce((offset, chunk) => {
+    body.set(chunk, offset);
+    return offset + chunk.byteLength;
+  }, 0);
+  const headers = new Headers(request.headers);
+  headers.delete("transfer-encoding");
+  headers.set("content-length", String(size));
+  return new Request(request.url, { method: request.method, headers, body });
 }
 ",
   "src/lib/oauth.ts": "/**
@@ -2408,6 +2526,15 @@ jobs:
 exports[`golden: the default stack > key files > compose.yaml 1`] = `
 "# Local stack. \`docker compose up --build\` runs everything; data lives in named volumes
 # (\`docker compose down -v\` wipes it). The credentials below are for local development only.
+
+# Rotated logs for the services the internet reaches: a stream of refused requests, each one logged, can't fill
+# the disk. \`docker compose logs\` still works.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   app:
     build:
@@ -2419,6 +2546,7 @@ services:
     env_file:
       - path: .env
         required: false
+    logging: *logging
     # Inside the stack, services reach each other by name (db, api), not localhost.
     environment:
       NODE_ENV: production
@@ -2666,6 +2794,7 @@ exports[`golden: the default stack > produces exactly this file list 1`] = `
   "src/lib/auth-hooks.ts",
   "src/lib/auth-rate-limit.ts",
   "src/lib/auth.ts",
+  "src/lib/body-limit.ts",
   "src/lib/oauth.ts",
   "src/lib/site.test.ts",
   "src/lib/site.ts",
@@ -2981,6 +3110,15 @@ The generated code belongs to you, with no restrictions (MIT-0). Defied Forge cl
 ",
   "compose.yaml": "# Local stack. \`docker compose up --build\` runs everything; data lives in named volumes
 # (\`docker compose down -v\` wipes it). The credentials below are for local development only.
+
+# Rotated logs for the services the internet reaches: a stream of refused requests, each one logged, can't fill
+# the disk. \`docker compose logs\` still works.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   app:
     build:
@@ -2992,6 +3130,7 @@ services:
     env_file:
       - path: .env
         required: false
+    logging: *logging
     # Inside the stack, services reach each other by name (db, api), not localhost.
     environment:
       NODE_ENV: production
@@ -3699,14 +3838,18 @@ export default async function SignUpPage() {
 ",
   "src/app/api/auth/[...all]/route.ts": "import { toNextJsHandler } from "better-auth/next-js";
 import { getAuth } from "@/lib/auth";
+import { AUTH_MAX_BODY, withBodyLimit } from "@/lib/body-limit";
 
 // Every Better Auth endpoint: /api/auth/sign-up/email, /api/auth/sign-in/email, /api/auth/get-session...
 export function GET(request: Request) {
   return toNextJsHandler(getAuth()).GET(request);
 }
 
-export function POST(request: Request) {
-  return toNextJsHandler(getAuth()).POST(request);
+// Bodies over 16 KB are refused (413) before Better Auth reads, logs or stores any of them (src/lib/body-limit.ts).
+export async function POST(request: Request) {
+  const limited = await withBodyLimit(request, AUTH_MAX_BODY);
+  if (limited instanceof Response) return limited;
+  return toNextJsHandler(getAuth()).POST(limited);
 }
 ",
   "src/app/api/health/route.ts": "// Route handlers are the API: one route.ts per endpoint under src/app/api.
@@ -4674,12 +4817,19 @@ export function devOAuthNotice(providers: readonly string[], env: NodeJS.Process
  * order, so returning the whole input would put back what an earlier hook (a plugin's) removed or rewrote.
  */
 
-/** Longest name and image URL stored (sign-up and update-user refuse longer ones with 422). */
-export const PROFILE_LIMITS = { name: 100, image: 2048 } as const;
+/**
+ * Longest name, image URL and email stored: sign-up and update-user refuse longer ones (422). 254 is the longest
+ * address mail servers accept; Better Auth's own check has no limit, and the email is also copied into OAuth state.
+ */
+export const PROFILE_LIMITS = { name: 100, image: 2048, email: 254 } as const;
+/** Longest User-Agent kept in a session row: real browsers send under 300 characters. */
+export const USER_AGENT_MAX = 512;
 
 // Any row or partial update: Better Auth's own types, or plugins' extra fields.
 type AccountData = { idToken?: string | null; [field: string]: unknown };
 type UserData = { name?: string | null; image?: string | null; [field: string]: unknown };
+type SessionData = { userAgent?: string | null; [field: string]: unknown };
+const PROFILE_PATHS = new Set(["/sign-up/email", "/update-user"]);
 
 /**
  * Never store the provider's ID token: unlike the access and refresh tokens Better Auth doesn't encrypt it, so a
@@ -4709,6 +4859,48 @@ export function cappedProfile(user: UserData): { data: { name?: string; image?: 
       ...(longImage ? { image: null } : {}),
     },
   };
+}
+
+/** A session's User-Agent cut to 512 characters (the header has no limit, and session rows are kept). */
+export function cappedSession(session: SessionData): { data: { userAgent?: string } } {
+  const { userAgent } = session;
+  if (typeof userAgent !== "string" || userAgent.length <= USER_AGENT_MAX) return { data: {} };
+  return { data: { userAgent: cut(userAgent, USER_AGENT_MAX) } };
+}
+
+/** Sign-up and update-user: the first field over its limit, as the 422 message, or undefined. */
+export function profileProblem(path: string, body: unknown): string | undefined {
+  if (!PROFILE_PATHS.has(path) || typeof body !== "object" || body === null) return undefined;
+  const fields = body as Record<string, unknown>;
+  for (const [field, max] of Object.entries(PROFILE_LIMITS)) {
+    const value = fields[field];
+    if (typeof value === "string" && value.length > max) return \`\${field} is longer than \${max} characters.\`;
+  }
+  return undefined;
+}
+
+/** Largest JSON body, in bytes, accepted to start an OAuth flow: the app's own pages send well under 200. */
+export const OAUTH_START_MAX_BODY = 4096;
+const OAUTH_START_PATHS = new Set(["/sign-in/social", "/link-social"]);
+
+/**
+ * Starting an OAuth flow stores the request (callback URLs, scopes, additionalData) in a verification row for 10
+ * minutes, and /sign-in/social needs no account: unlimited, one request could fill the database by megabytes.
+ * additionalData is refused (the app never sends it), and the whole body is capped. The reason, or undefined.
+ */
+export function oauthStartProblem(path: string, body: unknown): string | undefined {
+  if (!OAUTH_START_PATHS.has(path) || body === undefined || body === null) return undefined;
+  if (typeof body === "object" && "additionalData" in body) return "additionalData is not accepted.";
+  return jsonBytes(body) > OAUTH_START_MAX_BODY ? "The request is too large." : undefined;
+}
+
+/** Size of \`value\` as UTF-8 JSON (what gets stored); Infinity when it is nested too deep to serialize. */
+function jsonBytes(value: unknown): number {
+  try {
+    return new TextEncoder().encode(JSON.stringify(value)).length;
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
 }
 ",
   "src/lib/auth-rate-limit.ts": "import { normalizePathname } from "@better-auth/core/utils/url";
@@ -4788,7 +4980,7 @@ import { nextCookies } from "better-auth/next-js";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { assertAuthEnv, devBaseURL, list } from "./auth-env";
-import { cappedProfile, PROFILE_LIMITS, withoutIdToken } from "./auth-hooks";
+import { cappedProfile, cappedSession, oauthStartProblem, profileProblem, withoutIdToken } from "./auth-hooks";
 import { onlyAuthEndpoints } from "./auth-rate-limit";
 import { socialProviders } from "./oauth";
 
@@ -4803,16 +4995,12 @@ let providerIds: () => Promise<string[]> = async () => [];
 // Only Better Auth's own endpoints are counted (src/lib/auth-rate-limit.ts).
 const countAuthEndpoints = onlyAuthEndpoints(() => endpoints, { basePath: BASE_PATH, providers: () => providerIds() });
 
-const profileLimits = createAuthMiddleware(async (ctx) => {
-  if (ctx.path !== "/sign-up/email" && ctx.path !== "/update-user") return;
-  const body: Record<string, unknown> = ctx.body ?? {};
-  // Better Auth stores the name and image URL as sent: capped on sign-up and profile updates (422 above the limit).
-  for (const [field, max] of Object.entries(PROFILE_LIMITS)) {
-    const value = body[field];
-    if (typeof value === "string" && value.length > max) {
-      throw new APIError("UNPROCESSABLE_ENTITY", { message: \`\${field} is longer than \${max} characters.\` });
-    }
-  }
+// Better Auth stores what these requests send (auth-hooks.ts): refused above the limits (422), before any write.
+// Sign-up and profile updates: name, image URL and email. Starting an OAuth flow, stored for 10 minutes: no
+// additionalData, a small body.
+const requestLimits = createAuthMiddleware(async (ctx) => {
+  const problem = profileProblem(ctx.path, ctx.body) ?? oauthStartProblem(ctx.path, ctx.body);
+  if (problem) throw new APIError("UNPROCESSABLE_ENTITY", { message: problem });
 });
 
 // BETTER_AUTH_SECRET, BETTER_AUTH_URL and the client IP source are read from the environment (.env locally).
@@ -4843,6 +5031,8 @@ function createAuth() {
     // OAuth profiles are written without the 422 checks below: capped on every write instead. The provider's ID
     // token is never stored (Better Auth doesn't encrypt it, and nothing here reads it). src/lib/auth-hooks.ts.
     databaseHooks: {
+      // Every sign-in stores the User-Agent header, and expired sessions are never deleted: cut to 512 characters.
+      session: { create: { before: async (session) => cappedSession(session) } },
       user: {
         create: { before: async (user) => cappedProfile(user) },
         update: { before: async (user) => cappedProfile(user) },
@@ -4876,7 +5066,7 @@ function createAuth() {
         ipv6Subnet: 48,
       },
     },
-    hooks: { before: profileLimits },
+    hooks: { before: requestLimits },
     // Keep last: lets Server Actions set the session cookie.
     plugins: [nextCookies()],
   });
@@ -4897,6 +5087,42 @@ let instance: Auth | undefined;
 export function getAuth(): Auth {
   instance ??= createAuth();
   return instance;
+}
+",
+  "src/lib/body-limit.ts": "/** Largest request body Better Auth is given, in bytes: its own requests are well under 2 KB. */
+export const AUTH_MAX_BODY = 16 * 1024;
+
+const tooLarge = () => Response.json({ message: "The request is too large." }, { status: 413 });
+
+/**
+ * The request with its body read under \`max\` bytes, or a 413 response. Better Auth logs a refused callbackURL in
+ * full and stores parts of what it is sent before its hooks run, and Next sets no limit on route handlers. A body
+ * sent in chunks (no Content-Length) is counted as it arrives and dropped as soon as it passes the limit.
+ */
+export async function withBodyLimit(request: Request, max: number): Promise<Request | Response> {
+  if (!request.body) return request;
+  const declared = Number(request.headers.get("content-length") ?? 0);
+  if (declared > max) return tooLarge();
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (let read = await reader.read(); !read.done; read = await reader.read()) {
+    size += read.value.byteLength;
+    if (size > max) {
+      await reader.cancel();
+      return tooLarge();
+    }
+    chunks.push(read.value);
+  }
+  const body = new Uint8Array(size);
+  chunks.reduce((offset, chunk) => {
+    body.set(chunk, offset);
+    return offset + chunk.byteLength;
+  }, 0);
+  const headers = new Headers(request.headers);
+  headers.delete("transfer-encoding");
+  headers.set("content-length", String(size));
+  return new Request(request.url, { method: request.method, headers, body });
 }
 ",
   "src/lib/oauth.ts": "/**
@@ -5037,6 +5263,7 @@ exports[`golden: the default stack with shadcn/ui > produces exactly this file l
   "src/lib/auth-hooks.ts",
   "src/lib/auth-rate-limit.ts",
   "src/lib/auth.ts",
+  "src/lib/body-limit.ts",
   "src/lib/oauth.ts",
   "src/lib/site.test.ts",
   "src/lib/site.ts",

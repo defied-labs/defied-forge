@@ -5,7 +5,7 @@ import { APIError, createAuthMiddleware } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
 // forge:slot auth-db-imports
 import { assertAuthEnv, devBaseURL, list } from "./auth-env";
-import { cappedProfile, PROFILE_LIMITS, withoutIdToken } from "./auth-hooks";
+import { cappedProfile, cappedSession, oauthStartProblem, profileProblem, withoutIdToken } from "./auth-hooks";
 import { onlyAuthEndpoints } from "./auth-rate-limit";
 import { socialProviders } from "./oauth";
 
@@ -20,16 +20,12 @@ let providerIds: () => Promise<string[]> = async () => [];
 // Only Better Auth's own endpoints are counted (src/lib/auth-rate-limit.ts).
 const countAuthEndpoints = onlyAuthEndpoints(() => endpoints, { basePath: BASE_PATH, providers: () => providerIds() });
 
-const profileLimits = createAuthMiddleware(async (ctx) => {
-  if (ctx.path !== "/sign-up/email" && ctx.path !== "/update-user") return;
-  const body: Record<string, unknown> = ctx.body ?? {};
-  // Better Auth stores the name and image URL as sent: capped on sign-up and profile updates (422 above the limit).
-  for (const [field, max] of Object.entries(PROFILE_LIMITS)) {
-    const value = body[field];
-    if (typeof value === "string" && value.length > max) {
-      throw new APIError("UNPROCESSABLE_ENTITY", { message: `${field} is longer than ${max} characters.` });
-    }
-  }
+// Better Auth stores what these requests send (auth-hooks.ts): refused above the limits (422), before any write.
+// Sign-up and profile updates: name, image URL and email. Starting an OAuth flow, stored for 10 minutes: no
+// additionalData, a small body.
+const requestLimits = createAuthMiddleware(async (ctx) => {
+  const problem = profileProblem(ctx.path, ctx.body) ?? oauthStartProblem(ctx.path, ctx.body);
+  if (problem) throw new APIError("UNPROCESSABLE_ENTITY", { message: problem });
 });
 
 // BETTER_AUTH_SECRET, BETTER_AUTH_URL and the client IP source are read from the environment (.env locally).
@@ -60,6 +56,8 @@ function createAuth() {
     // OAuth profiles are written without the 422 checks below: capped on every write instead. The provider's ID
     // token is never stored (Better Auth doesn't encrypt it, and nothing here reads it). src/lib/auth-hooks.ts.
     databaseHooks: {
+      // Every sign-in stores the User-Agent header, and expired sessions are never deleted: cut to 512 characters.
+      session: { create: { before: async (session) => cappedSession(session) } },
       user: {
         create: { before: async (user) => cappedProfile(user) },
         update: { before: async (user) => cappedProfile(user) },
@@ -93,7 +91,7 @@ function createAuth() {
         ipv6Subnet: 48,
       },
     },
-    hooks: { before: profileLimits },
+    hooks: { before: requestLimits },
     // Keep last: lets Server Actions set the session cookie.
     plugins: [nextCookies()],
   });

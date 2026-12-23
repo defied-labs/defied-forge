@@ -384,6 +384,87 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
     expect(signIn).not.toContain("Continue with Google");
   });
 
+  // Better Auth's own email check has no length limit, and the email is copied into every OAuth state row.
+  authIt("sign-up refuses an email over 254 characters (422) and accepts 254", async () => {
+    const email = (length: number) => `${randomBytes(4).toString("hex")}${"a".repeat(length - 20)}@example.com`;
+    const body = (address: string) => ({ name: "Long", email: address, password: "correct horse battery staple" });
+    const headers = { "x-forwarded-for": "198.18.5.1" };
+    const long = await authPost(base, "sign-up/email", body(email(255)), headers);
+    expect(long.status, await long.clone().text()).toBe(422);
+    expect(await long.text()).toContain("email is longer than 254 characters");
+    const exact = await authPost(base, "sign-up/email", body(email(254)), headers);
+    expect(exact.status, await exact.clone().text()).toBe(200);
+  });
+
+  // Better Auth logs a refused callbackURL in full before any hook: bodies over 16 KB never reach it. No login needed.
+  authIt(
+    "auth requests with a body over 16 KB are refused (413), chunked or not, before Better Auth sees them",
+    async () => {
+      const big = JSON.stringify({ callbackURL: `/${"a".repeat(20_000)}` });
+      const headers = { "content-type": "application/json", origin: base, "x-forwarded-for": "198.18.5.2" };
+      const fixed = await fetch(`${base}/api/auth/sign-out`, { method: "POST", headers, body: big });
+      expect(fixed.status, await fixed.clone().text()).toBe(413);
+      // No Content-Length: the body arrives in chunks and is counted as it comes.
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(big));
+          controller.close();
+        },
+      });
+      const chunked = await fetch(`${base}/api/auth/sign-out`, {
+        method: "POST",
+        headers,
+        body: stream,
+        duplex: "half",
+      } as RequestInit);
+      expect(chunked.status, await chunked.clone().text()).toBe(413);
+      // An ordinary request still goes through (no session: Better Auth answers itself).
+      const small = await fetch(`${base}/api/auth/sign-out`, { method: "POST", headers, body: "{}" });
+      expect(small.status).not.toBe(413);
+    },
+  );
+
+  // Every sign-in stores the User-Agent header in its session row, and expired sessions are never deleted.
+  authIt("a session keeps at most 512 characters of the User-Agent", async () => {
+    const email = `forge-${randomBytes(4).toString("hex")}@example.com`;
+    const userAgent = `Forge/${"u".repeat(15_000)}`;
+    const signUp = await authPost(
+      base,
+      "sign-up/email",
+      { name: "Agent", email, password: "correct horse battery staple" },
+      { "x-forwarded-for": "198.18.5.3", "user-agent": userAgent },
+    );
+    expect(signUp.status, await signUp.clone().text()).toBe(200);
+    const stored = sqlScalar(
+      `select length(s.user_agent) from session s join "user" u on u.id = s.user_id where u.email = '${email}'`,
+    );
+    expect(Number(stored)).toBe(512);
+  });
+
+  // Starting an OAuth flow stores the request in a verification row for 10 minutes, with no account needed.
+  authIt("starting OAuth refuses additionalData and an oversized body (422) and stores nothing for them", async () => {
+    const before = Number(sqlScalar("select count(*) from verification"));
+    const refused: Record<string, unknown>[] = [
+      { provider: "github", callbackURL: "/", additionalData: { note: "x" } },
+      { provider: "github", callbackURL: `/${"a".repeat(5000)}` },
+      { provider: "github", callbackURL: "/", scopes: Array.from({ length: 500 }, (_, i) => `scope-${i}`) },
+    ];
+    for (const [i, body] of refused.entries()) {
+      const response = await authPost(base, "sign-in/social", body, { "x-forwarded-for": `198.18.4.${1 + i}` });
+      expect(response.status, await response.clone().text()).toBe(422);
+    }
+    expect(Number(sqlScalar("select count(*) from verification"))).toBe(before);
+    // What the app's own pages send still starts the flow (and stores its state).
+    const ok = await authPost(
+      base,
+      "sign-in/social",
+      { provider: "github", callbackURL: "/" },
+      { "x-forwarded-for": "198.18.4.9" },
+    );
+    expect(ok.status, await ok.clone().text()).toBe(200);
+    expect(Number(sqlScalar("select count(*) from verification"))).toBe(before + 1);
+  });
+
   authIt("rate limiting blocks a burst of sign-ins and keeps its counters in the database (rate_limit)", async () => {
     // A client IP of its own (the local .env names x-forwarded-for), so earlier tests don't share its counter.
     const ip = `203.0.113.${1 + ((randomBytes(1)[0] ?? 0) % 254)}`;
@@ -849,6 +930,24 @@ ${exec("docker", ["compose", "logs", "--no-color", "--tail", "60"]).output}`);
         // Container to container: the API reaches db by service name, the web app reaches the API as http://api:4000.
         expect(JSON.parse(await waitForPage("http://localhost:4000/health", 2 * MINUTES))).toEqual(expectedApiHealth);
         expect(await (await fetch(`${base}/`)).text()).toContain('data-api-status="up"');
+      }
+      // Logs rotate: a stream of refused requests (each one logged) can't fill the host's disk.
+      for (const service of apiEntry === undefined ? ["app"] : ["app", "api"]) {
+        const container = exec("docker", ["compose", "ps", "--quiet", service]).output.trim();
+        const logConfig = exec("docker", ["inspect", "--format", "{{json .HostConfig.LogConfig}}", container]);
+        expect(JSON.parse(logConfig.output), `${service} logging`).toEqual({
+          Type: "json-file",
+          Config: { "max-size": "10m", "max-file": "3" },
+        });
+      }
+      // Logs rotate: a stream of refused requests (each one logged) can't fill the host's disk.
+      for (const service of apiEntry === undefined ? ["app"] : ["app", "api"]) {
+        const container = exec("docker", ["compose", "ps", "--quiet", service]).output.trim();
+        const logConfig = exec("docker", ["inspect", "--format", "{{json .HostConfig.LogConfig}}", container]);
+        expect(JSON.parse(logConfig.output), `${service} logging`).toEqual({
+          Type: "json-file",
+          Config: { "max-size": "10m", "max-file": "3" },
+        });
       }
       // No .env (secrets) and no local database (accounts, sessions) anywhere under /app, in the web or API image.
       for (const service of apiEntry === undefined ? ["app"] : ["app", "api"]) {

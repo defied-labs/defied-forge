@@ -55,6 +55,7 @@ CMD ["node", "${entry}"]`,
   env_file:
     - path: .env
       required: false
+  logging: *logging
   environment:
     NODE_ENV: production`,
       ...(database ? [indent(database.environment, 4), indent(database.rest, 2)] : []),
