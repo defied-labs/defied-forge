@@ -13,6 +13,12 @@ const DEPLOYED = {
 };
 
 describe("authEnvProblems", () => {
+  // Without RESEND_API_KEY verification links go to the log (a warning at startup, not a refusal).
+  it("refuses a Resend key without a usable EMAIL_FROM, and accepts no key at all", () => {
+    expect(authEnvProblems({ ...DEPLOYED, RESEND_API_KEY: "re_x" })).toEqual([expect.stringContaining("EMAIL_FROM")]);
+    expect(authEnvProblems({ ...DEPLOYED, RESEND_API_KEY: "re_x", EMAIL_FROM: "hello@app.example.com" })).toEqual([]);
+  });
+
   it("accepts a complete production environment", () => {
     expect(authEnvProblems(DEPLOYED)).toEqual([]);
     expect(authEnvProblems({ ...DEPLOYED, AUTH_IP_HEADER: "", TRUSTED_PROXIES: "10.0.0.0/8" })).toEqual([]);

@@ -3,10 +3,14 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
+import { after } from "next/server";
 // forge:slot auth-db-imports
 import { assertAuthEnv, devBaseURL, list } from "./auth-env";
 import { cappedProfile, cappedSession, oauthStartProblem, profileProblem, withoutIdToken } from "./auth-hooks";
 import { onlyAuthEndpoints } from "./auth-rate-limit";
+import { type CapAdapter, emailCaps, sendQueue } from "./email/email-limits";
+import { sendEmail } from "./email/send-email";
+import { verificationEmail } from "./email/verification-email";
 import { socialProviders } from "./oauth";
 
 // Where src/app/api/auth/[...all]/route.ts serves Better Auth (its default, pinned: the rate-limit rule reads it).
@@ -28,6 +32,24 @@ const requestLimits = createAuthMiddleware(async (ctx) => {
   if (problem) throw new APIError("UNPROCESSABLE_ENTITY", { message: problem });
 });
 
+// Verification emails: a few at a time, the rest wait (or are dropped past 100): src/lib/email/email-limits.ts.
+const emailQueue = sendQueue({ concurrency: 5, maxPending: 100 });
+
+/** Mails the link unless the per-address or total limit is reached. Runs after the response; logs, never throws. */
+async function mailVerification(email: string, url: string) {
+  try {
+    // The counters live in Better Auth's rate_limit table (its adapter: Postgres or SQLite alike).
+    const { adapter } = await getAuth().$context;
+    if (!(await emailCaps(adapter as unknown as CapAdapter).allow(email))) {
+      console.warn("Verification email not sent: the limit for this address or for all addresses was reached.");
+      return;
+    }
+    await emailQueue(() => sendEmail(verificationEmail(email, url)));
+  } catch (error) {
+    console.error(`Verification email not sent: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 // BETTER_AUTH_SECRET, BETTER_AUTH_URL and the client IP source are read from the environment (.env locally).
 function createAuth() {
   // Production settings are checked when the server starts (src/instrumentation.ts); again here, in case it runs
@@ -46,11 +68,26 @@ function createAuth() {
     trustedOrigins:
       process.env.NODE_ENV === "production" || !process.env.PORT ? [] : [`http://localhost:${process.env.PORT}`],
     // forge:slot auth-database
-    emailAndPassword: { enabled: true },
+    // An email/password account signs in only once its email is verified. Better Auth then answers a sign-up for an
+    // existing email exactly like a new one, so sign-up doesn't tell who has an account.
+    emailAndPassword: { enabled: true, requireEmailVerification: true },
+    emailVerification: {
+      // Sent after the response (after()): the sign-up and resend answers never wait on, and can't be timed against,
+      // the limits or the mail provider, and a skipped email answers like a sent one.
+      sendVerificationEmail: async ({ user, url }) => {
+        after(() => mailVerification(user.email, url));
+      },
+      // The link only verifies: it lands on /sign-in?verified=1 and the user signs in. A link that signed in would let
+      // someone send you theirs and have you working in their account without noticing.
+      autoSignInAfterVerification: false,
+      // An unverified sign-in only answers 403: new links come from the resend button (limited below).
+      sendOnSignIn: false,
+    },
     // GitHub/Google, each only when its client ID and secret are set (src/lib/oauth.ts).
     socialProviders: socialProviders(),
-    // Email sign-ups aren't verified, so a GitHub/Google sign-in with the same email must never be linked to them
-    // automatically: whoever registered that email with a password would get the account. Better Auth's default, pinned.
+    // A GitHub/Google sign-in is linked to an email/password account only once that account's email is verified:
+    // otherwise whoever registered someone else's email with a password would get their account. Better Auth's
+    // default, pinned.
     // OAuth access and refresh tokens encrypted with BETTER_AUTH_SECRET: a database dump doesn't hand them out.
     account: { accountLinking: { requireLocalEmailVerified: true }, encryptOAuthTokens: true },
     // OAuth profiles are written without the 422 checks below: capped on every write instead. The provider's ID
@@ -75,7 +112,9 @@ function createAuth() {
     rateLimit: {
       enabled: process.env.NODE_ENV === "production",
       storage: "database",
-      customRules: { "/**": countAuthEndpoints },
+      // The first matching rule applies. Resending a verification link mails whoever owns that address, so at most
+      // 3 per 10 minutes per client (Better Auth's own default: 3 per minute).
+      customRules: { "/send-verification-email": { window: 600, max: 3 }, "/**": countAuthEndpoints },
     },
     advanced: {
       // Origin/CSRF checks and the callbackURL allow-list on in every production build: Better Auth's own default

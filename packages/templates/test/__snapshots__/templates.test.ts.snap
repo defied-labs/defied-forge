@@ -239,6 +239,12 @@ AUTH_IP_HEADER=
 # Comma-separated IPs/CIDR ranges (at least /8 IPv4, /32 IPv6) of every proxy that appends to x-forwarded-for, CDN included. In production this or AUTH_IP_HEADER is required (README, Deploying).
 TRUSTED_PROXIES=
 
+# Sends verification emails through Resend (https://resend.com/api-keys). Not set: they are printed to the server log, also in production (with a warning). Never commit the real value.
+RESEND_API_KEY=
+
+# Sender of those emails, on a domain verified in Resend: hello@yourdomain.com or App <hello@yourdomain.com>. Required with RESEND_API_KEY.
+EMAIL_FROM=
+
 # GitHub sign-in (optional, with GITHUB_CLIENT_SECRET). Create an OAuth app at https://github.com/settings/developers; callback URL: http://localhost:3000/api/auth/callback/github.
 GITHUB_CLIENT_ID=
 
@@ -383,7 +389,8 @@ If you run it, close other tabs first and point it at a database you can lose.
 
 ## Authentication
 
-Better Auth with email and password: \`/sign-up\`, \`/sign-in\`, and the session on the home page.
+Better Auth with email and password: \`/sign-up\`, \`/sign-in\`, and the session on the home page. An email and
+password account signs in only after its email is verified (below).
 Server code reads the session with \`getAuth().api.getSession({ headers })\` from \`src/lib/auth.ts\`;
 client components use \`authClient\` from \`src/lib/auth-client.ts\`.
 
@@ -402,12 +409,32 @@ callback URL too: the dev server prints the exact URLs when it starts. A GitHub 
 URLs; Google wants each one listed. This follows the port only while \`BETTER_AUTH_URL\` is unset or still
 \`http://localhost:3000\`: a value you changed (port forwarding, \`https://localhost\`, a tunnel) is used as written.
 
-An account created with email and password is not linked to a GitHub/Google sign-in with the same email: emails
-aren't verified, so linking would hand the account to whoever registered the address first. Add email verification
-before relaxing \`accountLinking\` in \`src/lib/auth.ts\`.
+A GitHub/Google sign-in is linked to an email and password account with the same email only once that account's
+email is verified: before that, linking would hand the account to whoever registered the address first.
 
 In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`). Other providers Better Auth supports
 (Discord, Microsoft...) follow the same pattern in \`src/lib/oauth.ts\`.
+
+### Email
+
+Sign-up sends a link to verify the email address. Opening it verifies the address and lands on
+\`/sign-in?verified=1\` (\`&error=...\` when the link is expired or invalid), where the user signs in: a link that signed
+in by itself would let someone send you theirs and have you working in their account. Until then sign-in answers
+"Email not verified" (403), and \`authClient.sendVerificationEmail\` (the \`useResendVerification\` hook) sends a new
+link, at most 3 times per 10 minutes per client IP. Sign-up answers the same for an email that already has an
+account, so it doesn't tell who is registered (that address gets no email).
+
+Whoever asks, the app mails one address at most 3 times and everyone together at most 30 times per 10 minutes, at
+most 5 at once (\`src/lib/email/email-limits.ts\`, counters in the \`rate_limit\` table): rotating IPs can't turn it
+into a mail cannon. Past a limit the email is skipped silently, so raise \`EMAIL_LIMITS.total\` if you expect bursts of
+real sign-ups.
+
+- Without \`RESEND_API_KEY\` (the local \`.env\`), emails are printed to the server log: sign up, then open the link
+  from the terminal running \`dev\`.
+- With \`RESEND_API_KEY\` (https://resend.com/api-keys) and \`EMAIL_FROM\` (an address on a domain you verified in
+  Resend), they are sent through Resend. Another provider: add a sender in \`src/lib/email/send-email.ts\`.
+- Sending runs after the response, and a failed send is logged, never shown: a sign-up can't be timed or made to fail
+  differently for an existing account.
 
 ### Deploying
 
@@ -438,6 +465,9 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
   - The local \`.env\` says \`x-forwarded-for\`: fine on this machine, and accepted only while \`BETTER_AUTH_URL\` is on
     localhost (a production run here). On a server the app refuses it without \`TRUSTED_PROXIES\`: proxies append
     to it and clients can send their own, so anyone could pick a new IP on every request and never be limited.
+- \`RESEND_API_KEY\` and \`EMAIL_FROM\`: without the key the app still starts, prints a warning, and writes verification
+  links to its log, where anyone who reads the logs can use them to sign in. With the key, a missing or malformed
+  \`EMAIL_FROM\` stops it from starting.
 - Never serve \`next dev\` on a public URL: rate limiting and every check above are off under it. It refuses to start
   when \`BETTER_AUTH_URL\` isn't on localhost.
 - Never deploy a development build (\`next build --debug-prerender\`, or \`experimental.allowDevelopmentBuild\` in
@@ -1487,6 +1517,15 @@ const COPY = {
 
 export type AuthMode = keyof typeof COPY;
 
+/** Where a verification link lands: the sign-in page, which says the email is verified (or why the link failed). */
+export const VERIFIED_URL = "/sign-in?verified=1";
+
+/**
+ * An email/password account signs in only once its email is verified (src/lib/auth.ts). "signed-up": the link was
+ * just sent. "unverified": a sign-in was refused for that; offer to send a new link (useResendVerification).
+ */
+export type PendingVerification = Readonly<{ email: string; reason: "signed-up" | "unverified" }>;
+
 export type AuthFormProps = Readonly<{
   mode: AuthMode;
   /** OAuth providers configured on the server (src/lib/oauth.ts); empty means email and password only. */
@@ -1499,6 +1538,7 @@ export function useAuthForm(mode: AuthMode) {
   const [error, setError] = useState<string | null>(null);
   // What is running: an email sign-in/up or an OAuth redirect. The forms mark that button busy, disable the others.
   const [busy, setBusy] = useState<"email" | OAuthProvider | null>(null);
+  const [pendingVerification, setPendingVerification] = useState<PendingVerification | null>(null);
   // One request at a time for the whole form. The busy button stays focusable (not disabled), so
   // Enter or a second click, even during an OAuth redirect, must be ignored here.
   const running = useRef(false);
@@ -1533,18 +1573,32 @@ export function useAuthForm(mode: AuthMode) {
     const password = String(form.get("password") ?? "");
     setBusy("email");
     setError(null);
+    setPendingVerification(null);
     try {
+      // The verification link lands on /sign-in?verified=1 (with &error=... when it's expired or invalid).
       const { error: failure } =
         mode === "sign-up"
-          ? await authClient.signUp.email({ name: String(form.get("name") ?? ""), email, password })
+          ? await authClient.signUp.email({
+              name: String(form.get("name") ?? ""),
+              email,
+              password,
+              callbackURL: VERIFIED_URL,
+            })
           : await authClient.signIn.email({ email, password });
-      // Signed in: the page is leaving for "/", so stay busy (a second submit would sign in or sign up again).
-      if (!failure) {
+      // Signed up: not signed in until the link is opened. The same answer for an email that already has an account.
+      if (!failure && mode === "sign-up") {
+        setPendingVerification({ email, reason: "signed-up" });
+      } else if (!failure) {
+        // Signed in: the page is leaving for "/", so stay busy (a second submit would sign in again).
         router.push("/");
         router.refresh();
         return;
+      } else if (failure.code === "EMAIL_NOT_VERIFIED") {
+        setPendingVerification({ email, reason: "unverified" });
+        setError("Verify your email address first: open the link we sent you.");
+      } else {
+        setError(failure.message ?? "Something went wrong. Try again.");
       }
-      setError(failure.message ?? "Something went wrong. Try again.");
     } catch {
       setError("Couldn't reach the server. Check your connection and try again."); // The request never completed.
     }
@@ -1552,7 +1606,52 @@ export function useAuthForm(mode: AuthMode) {
     setBusy(null);
   };
 
-  return { copy: COPY[mode], error, busy, onSocial, onSubmit };
+  return { copy: COPY[mode], error, busy, pendingVerification, onSocial, onSubmit };
+}
+",
+  "src/components/auth/use-resend-verification.ts": ""use client";
+
+import { useRef, useState } from "react";
+import { authClient } from "@/lib/auth-client";
+import { VERIFIED_URL } from "./use-auth-form";
+
+export type ResendStatus = "idle" | "sending" | "sent" | "error";
+
+/**
+ * The "send the link again" button's logic; the UI library only draws it. The server answers the same whether or not
+ * the address has an unverified account, and allows 3 resends per 10 minutes per client (src/lib/auth.ts).
+ */
+export function useResendVerification() {
+  const [status, setStatus] = useState<ResendStatus>("idle");
+  const [error, setError] = useState<string | null>(null);
+  // One request at a time: a double click must not use up two of the 3 resends.
+  const running = useRef(false);
+
+  const resend = async (email: string) => {
+    if (running.current) return;
+    running.current = true;
+    setStatus("sending");
+    setError(null);
+    try {
+      const { error: failure } = await authClient.sendVerificationEmail({ email, callbackURL: VERIFIED_URL });
+      if (!failure) {
+        setStatus("sent");
+      } else {
+        setStatus("error");
+        setError(
+          failure.status === 429
+            ? "Too many links requested. Wait a few minutes, then try again."
+            : (failure.message ?? "Couldn't send the link. Try again."),
+        );
+      }
+    } catch {
+      setStatus("error");
+      setError("Couldn't reach the server. Check your connection and try again."); // The request never completed.
+    }
+    running.current = false;
+  };
+
+  return { status, error, resend };
 }
 ",
   "src/components/auth/use-sign-out.ts": ""use client";
@@ -1747,10 +1846,12 @@ export * from "./auth-schema";
 // A development build (\`next build --debug-prerender\`) stops here too, unless debugged locally
 // (ALLOW_DEVELOPMENT_BUILD=1 with BETTER_AUTH_URL on http://localhost).
 // In development it says which OAuth callback URLs to allow when the dev server isn't on BETTER_AUTH_URL's port.
+// It also says when emails go to this log (no RESEND_API_KEY).
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
     const { assertAuthEnv, devOAuthNotice, isDevelopmentBuild } = await import("./lib/auth-env");
     const { enabledProviders } = await import("./lib/oauth");
+    const { emailNotice } = await import("./lib/email/send-email");
     try {
       assertAuthEnv();
     } catch (error) {
@@ -1764,6 +1865,10 @@ export async function register() {
     }
     const notice = devOAuthNotice(enabledProviders());
     if (notice) console.info(notice);
+    // Without RESEND_API_KEY verification links go to this log: said once at startup, loudly in production.
+    const production = process.env.NODE_ENV === "production";
+    const email = emailNotice(process.env, production);
+    if (email) (production ? console.warn : console.info)(email);
   }
 }
 ",
@@ -1787,6 +1892,12 @@ const DEPLOYED = {
 };
 
 describe("authEnvProblems", () => {
+  // Without RESEND_API_KEY verification links go to the log (a warning at startup, not a refusal).
+  it("refuses a Resend key without a usable EMAIL_FROM, and accepts no key at all", () => {
+    expect(authEnvProblems({ ...DEPLOYED, RESEND_API_KEY: "re_x" })).toEqual([expect.stringContaining("EMAIL_FROM")]);
+    expect(authEnvProblems({ ...DEPLOYED, RESEND_API_KEY: "re_x", EMAIL_FROM: "hello@app.example.com" })).toEqual([]);
+  });
+
   it("accepts a complete production environment", () => {
     expect(authEnvProblems(DEPLOYED)).toEqual([]);
     expect(authEnvProblems({ ...DEPLOYED, AUTH_IP_HEADER: "", TRUSTED_PROXIES: "10.0.0.0/8" })).toEqual([]);
@@ -1830,6 +1941,7 @@ describe("assertAuthEnv", () => {
 });
 ",
   "src/lib/auth-env.ts": "import { findInvalidTrustedProxies, normalizeIP } from "@better-auth/core/utils/ip";
+import { emailEnvProblems } from "./email/send-email";
 
 /** A comma-separated variable as a list: undefined when it holds nothing but blanks and commas. */
 export const list = (value: string | undefined) => {
@@ -1942,7 +2054,12 @@ function originProblems(env: NodeJS.ProcessEnv): string[] {
  * secret too: Better Auth refuses its public default only when NODE_ENV says production at runtime.
  */
 export function authEnvProblems(env: NodeJS.ProcessEnv = process.env): string[] {
-  const problems = [...urlProblems(env.BETTER_AUTH_URL), ...secretProblems(env), ...originProblems(env)];
+  const problems = [
+    ...urlProblems(env.BETTER_AUTH_URL),
+    ...secretProblems(env),
+    ...originProblems(env),
+    ...emailEnvProblems(env),
+  ];
   const headers = list(env.AUTH_IP_HEADER) ?? [];
   const proxies = list(env.TRUSTED_PROXIES) ?? [];
   problems.push(...headerProblems(headers));
@@ -2219,11 +2336,15 @@ export function onlyAuthEndpoints(endpoints: () => Endpoints, { basePath, provid
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
+import { after } from "next/server";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { assertAuthEnv, devBaseURL, list } from "./auth-env";
 import { cappedProfile, cappedSession, oauthStartProblem, profileProblem, withoutIdToken } from "./auth-hooks";
 import { onlyAuthEndpoints } from "./auth-rate-limit";
+import { type CapAdapter, emailCaps, sendQueue } from "./email/email-limits";
+import { sendEmail } from "./email/send-email";
+import { verificationEmail } from "./email/verification-email";
 import { socialProviders } from "./oauth";
 
 // Where src/app/api/auth/[...all]/route.ts serves Better Auth (its default, pinned: the rate-limit rule reads it).
@@ -2245,6 +2366,24 @@ const requestLimits = createAuthMiddleware(async (ctx) => {
   if (problem) throw new APIError("UNPROCESSABLE_ENTITY", { message: problem });
 });
 
+// Verification emails: a few at a time, the rest wait (or are dropped past 100): src/lib/email/email-limits.ts.
+const emailQueue = sendQueue({ concurrency: 5, maxPending: 100 });
+
+/** Mails the link unless the per-address or total limit is reached. Runs after the response; logs, never throws. */
+async function mailVerification(email: string, url: string) {
+  try {
+    // The counters live in Better Auth's rate_limit table (its adapter: Postgres or SQLite alike).
+    const { adapter } = await getAuth().$context;
+    if (!(await emailCaps(adapter as unknown as CapAdapter).allow(email))) {
+      console.warn("Verification email not sent: the limit for this address or for all addresses was reached.");
+      return;
+    }
+    await emailQueue(() => sendEmail(verificationEmail(email, url)));
+  } catch (error) {
+    console.error(\`Verification email not sent: \${error instanceof Error ? error.message : String(error)}\`);
+  }
+}
+
 // BETTER_AUTH_SECRET, BETTER_AUTH_URL and the client IP source are read from the environment (.env locally).
 function createAuth() {
   // Production settings are checked when the server starts (src/instrumentation.ts); again here, in case it runs
@@ -2263,11 +2402,26 @@ function createAuth() {
     trustedOrigins:
       process.env.NODE_ENV === "production" || !process.env.PORT ? [] : [\`http://localhost:\${process.env.PORT}\`],
     database: drizzleAdapter(db, { provider: "pg", schema }),
-    emailAndPassword: { enabled: true },
+    // An email/password account signs in only once its email is verified. Better Auth then answers a sign-up for an
+    // existing email exactly like a new one, so sign-up doesn't tell who has an account.
+    emailAndPassword: { enabled: true, requireEmailVerification: true },
+    emailVerification: {
+      // Sent after the response (after()): the sign-up and resend answers never wait on, and can't be timed against,
+      // the limits or the mail provider, and a skipped email answers like a sent one.
+      sendVerificationEmail: async ({ user, url }) => {
+        after(() => mailVerification(user.email, url));
+      },
+      // The link only verifies: it lands on /sign-in?verified=1 and the user signs in. A link that signed in would let
+      // someone send you theirs and have you working in their account without noticing.
+      autoSignInAfterVerification: false,
+      // An unverified sign-in only answers 403: new links come from the resend button (limited below).
+      sendOnSignIn: false,
+    },
     // GitHub/Google, each only when its client ID and secret are set (src/lib/oauth.ts).
     socialProviders: socialProviders(),
-    // Email sign-ups aren't verified, so a GitHub/Google sign-in with the same email must never be linked to them
-    // automatically: whoever registered that email with a password would get the account. Better Auth's default, pinned.
+    // A GitHub/Google sign-in is linked to an email/password account only once that account's email is verified:
+    // otherwise whoever registered someone else's email with a password would get their account. Better Auth's
+    // default, pinned.
     // OAuth access and refresh tokens encrypted with BETTER_AUTH_SECRET: a database dump doesn't hand them out.
     account: { accountLinking: { requireLocalEmailVerified: true }, encryptOAuthTokens: true },
     // OAuth profiles are written without the 422 checks below: capped on every write instead. The provider's ID
@@ -2292,7 +2446,9 @@ function createAuth() {
     rateLimit: {
       enabled: process.env.NODE_ENV === "production",
       storage: "database",
-      customRules: { "/**": countAuthEndpoints },
+      // The first matching rule applies. Resending a verification link mails whoever owns that address, so at most
+      // 3 per 10 minutes per client (Better Auth's own default: 3 per minute).
+      customRules: { "/send-verification-email": { window: 600, max: 3 }, "/**": countAuthEndpoints },
     },
     advanced: {
       // Origin/CSRF checks and the callbackURL allow-list on in every production build: Better Auth's own default
@@ -2365,6 +2521,469 @@ export async function withBodyLimit(request: Request, max: number): Promise<Requ
   headers.delete("transfer-encoding");
   headers.set("content-length", String(size));
   return new Request(request.url, { method: request.method, headers, body });
+}
+",
+  "src/lib/email/email-limits.test.ts": "import { describe, expect, it } from "vitest";
+import { type CapAdapter, emailCaps, sendQueue } from "./email-limits";
+
+// lastRequest as Better Auth's rate_limit rows have it (a bigint column on some databases).
+type Row = { key: string; count: number; lastRequest: number | bigint };
+
+/** The rate_limit table in memory, with the three adapter calls emailCaps makes (Better Auth's semantics). */
+function memoryAdapter(): CapAdapter & { rows: Map<string, Row> } {
+  const rows = new Map<string, Row>();
+  type Where = { field: string; value: unknown; operator?: string }[];
+  const matches = (row: Record<string, unknown>, where: Where) =>
+    where.every(({ field, value, operator }) => {
+      const actual = row[field] as number;
+      if (operator === "gt") return actual > (value as number);
+      if (operator === "lt") return actual < (value as number);
+      if (operator === "lte") return actual <= (value as number);
+      return actual === value;
+    });
+  return {
+    rows,
+    findMany: async ({ where }) => [...rows.values()].filter((row) => matches(row, where)),
+    create: async ({ data }) => {
+      if (rows.has(data.key)) throw new Error("duplicate key");
+      rows.set(data.key, { ...data });
+      return data;
+    },
+    incrementOne: async ({ where, increment, set }) => {
+      const row = [...rows.values()].find((candidate) => matches(candidate, where));
+      if (!row) return null;
+      const next = { ...row, ...set, count: (set?.count ?? row.count) + (increment.count ?? 0) };
+      rows.set(row.key, next);
+      return next;
+    },
+  };
+}
+
+describe("emailCaps", () => {
+  it("allows 3 emails per address per 10 minutes, then none until the window has passed", async () => {
+    let now = 1_000_000;
+    const caps = emailCaps(memoryAdapter(), () => now);
+    const sent = [];
+    for (let i = 0; i < 5; i++) sent.push(await caps.allow("ada@example.com"));
+    expect(sent).toEqual([true, true, true, false, false]);
+    expect(await caps.allow("bob@example.com")).toBe(true);
+    now += 10 * 60_000;
+    expect(await caps.allow("ada@example.com")).toBe(true);
+  });
+
+  it("counts the address case-insensitively and stores no address, only a hash", async () => {
+    const adapter = memoryAdapter();
+    const caps = emailCaps(adapter, () => 0);
+    for (const email of ["Ada@Example.com", "ada@example.com", "ADA@EXAMPLE.COM"]) await caps.allow(email);
+    expect(await caps.allow("ada@example.com")).toBe(false);
+    expect([...adapter.rows.keys()].join(" ")).not.toMatch(/ada|example/i);
+  });
+
+  it("stops every email once the app sent 30 in 10 minutes, whatever the addresses", async () => {
+    const caps = emailCaps(memoryAdapter(), () => 0);
+    const sent = [];
+    for (let i = 0; i < 32; i++) sent.push(await caps.allow(\`user\${i}@example.com\`));
+    expect(sent.filter(Boolean)).toHaveLength(30);
+    expect(sent.slice(30)).toEqual([false, false]);
+  });
+});
+
+describe("sendQueue", () => {
+  it("runs at most \`concurrency\` sends at once and drops what doesn't fit in the queue", async () => {
+    const dropped: string[] = [];
+    const queue = sendQueue({ concurrency: 2, maxPending: 3 }, (line) => dropped.push(line));
+    let running = 0;
+    let peak = 0;
+    const releases: (() => void)[] = [];
+    const task = () =>
+      new Promise<void>((resolve) => {
+        running += 1;
+        peak = Math.max(peak, running);
+        releases.push(() => {
+          running -= 1;
+          resolve();
+        });
+      });
+    const all = Array.from({ length: 6 }, () => queue(task));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(peak).toBe(2);
+    expect(dropped).toHaveLength(1);
+    while (releases.length > 0) {
+      releases.shift()?.();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    await Promise.all(all);
+    expect(peak).toBe(2);
+  });
+
+  it("keeps going after a send that throws", async () => {
+    const queue = sendQueue({ concurrency: 1, maxPending: 5 }, () => {});
+    const order: string[] = [];
+    await Promise.all([
+      queue(async () => {
+        throw new Error("boom");
+      }),
+      queue(async () => {
+        order.push("second");
+      }),
+    ]);
+    expect(order).toEqual(["second"]);
+  });
+});
+",
+  "src/lib/email/email-limits.ts": "import { createHash } from "node:crypto";
+
+/**
+ * Limits on what the app mails, whoever asks. Better Auth limits requests per client IP, and IPs are cheap to rotate:
+ * without these, the resend endpoint could mail one person without end, and sign-up could mail any number of
+ * strangers through your Resend account (its bill, your domain's reputation). Both run after the response
+ * (src/lib/auth.ts): a skipped email answers exactly like a sent one.
+ */
+
+/** Per address: what the resend button allows. For everyone together: generous for real sign-ups, small for abuse. */
+export const EMAIL_LIMITS = { perAddress: 3, total: 30, windowMs: 10 * 60_000 } as const;
+
+type Where = { field: string; value: unknown; operator?: "gt" | "lt" | "lte" }[];
+type Row = { key: string; count: number; lastRequest: number | bigint };
+
+/** The Better Auth adapter calls used here (\`(await getAuth().$context).adapter\`): the counters share its rate_limit table. */
+export type CapAdapter = Readonly<{
+  findMany: (query: { model: string; where: Where }) => Promise<Row[]>;
+  create: (query: { model: string; data: Row }) => Promise<unknown>;
+  incrementOne: (query: {
+    model: string;
+    where: Where;
+    increment: { count?: number };
+    set?: { count?: number; lastRequest?: number };
+  }) => Promise<unknown>;
+}>;
+
+const MODEL = "rateLimit";
+/** Better Auth deletes rate_limit rows idle longer than its longest window (10 minutes): the same window here. */
+const addressKey = (email: string) =>
+  \`email-cap:address:\${createHash("sha256").update(email.trim().toLowerCase()).digest("hex")}\`;
+const TOTAL_KEY = "email-cap:total";
+
+/**
+ * Counters in the rate_limit table, updated the way Better Auth's own limiter does (create, or reset after the
+ * window, or add one while under the limit, each a single conditional write), so they hold across instances.
+ * Addresses are stored as hashes.
+ */
+export function emailCaps(adapter: CapAdapter, clock: () => number = Date.now) {
+  const read = async (key: string) =>
+    (await adapter.findMany({ model: MODEL, where: [{ field: "key", value: key }] }))[0];
+
+  const consume = async (key: string, max: number, attempt = 0): Promise<boolean> => {
+    if (attempt > 3) return false; // Contended: refuse rather than loop.
+    const now = clock();
+    const row = await read(key);
+    if (!row) {
+      try {
+        await adapter.create({ model: MODEL, data: { key, count: 1, lastRequest: now } });
+        return true;
+      } catch (error) {
+        if (!(await read(key))) throw error;
+        return consume(key, max, attempt + 1); // Another request created it first.
+      }
+    }
+    const last = Number(row.lastRequest);
+    if (now - last >= EMAIL_LIMITS.windowMs) {
+      const reset = await adapter.incrementOne({
+        model: MODEL,
+        where: [
+          { field: "key", value: key },
+          { field: "lastRequest", operator: "lte", value: last },
+        ],
+        increment: {},
+        set: { count: 1, lastRequest: now },
+      });
+      return reset ? true : consume(key, max, attempt + 1);
+    }
+    const counted = await adapter.incrementOne({
+      model: MODEL,
+      where: [
+        { field: "key", value: key },
+        { field: "lastRequest", operator: "gt", value: now - EMAIL_LIMITS.windowMs },
+        { field: "count", operator: "lt", value: max },
+      ],
+      increment: { count: 1 },
+      set: { lastRequest: now },
+    });
+    return Boolean(counted);
+  };
+
+  return {
+    /** Whether an email to \`email\` may go out now; counts it if so. */
+    allow: async (email: string) =>
+      (await consume(addressKey(email), EMAIL_LIMITS.perAddress)) && consume(TOTAL_KEY, EMAIL_LIMITS.total),
+  };
+}
+
+/**
+ * At most \`concurrency\` sends at once and \`maxPending\` waiting; anything more is dropped (and logged): a flood of
+ * sign-ups can't pile up thousands of open requests to the mail provider. The returned promise never rejects.
+ */
+export function sendQueue(
+  { concurrency, maxPending }: Readonly<{ concurrency: number; maxPending: number }>,
+  log: (line: string) => void = console.error,
+) {
+  let running = 0;
+  const waiting: (() => void)[] = [];
+  const next = () => {
+    if (running >= concurrency) return;
+    const start = waiting.shift();
+    if (start) start();
+  };
+  return (task: () => Promise<void>): Promise<void> => {
+    if (running >= concurrency && waiting.length >= maxPending) {
+      log("Email dropped: too many waiting to be sent.");
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      const start = () => {
+        running += 1;
+        task()
+          .catch((error) => log(\`Email task failed: \${error instanceof Error ? error.message : String(error)}\`))
+          .finally(() => {
+            running -= 1;
+            resolve();
+            next();
+          });
+      };
+      waiting.push(start);
+      next();
+    });
+  };
+}
+",
+  "src/lib/email/send-email.test.ts": "import { describe, expect, it, vi } from "vitest";
+import {
+  consoleSender,
+  type Email,
+  emailEnvProblems,
+  emailNotice,
+  emailSender,
+  resendSender,
+  sendEmail,
+} from "./send-email";
+import { verificationEmail } from "./verification-email";
+
+// How this app sends email (docs/adr in the Defied Forge repo): Resend when RESEND_API_KEY is set, otherwise the
+// server log. Keep these passing when you change send-email.ts or add a sender.
+
+const EMAIL: Email = { to: "ada@example.com", subject: "Hello", html: "<p>Hi</p>", text: "Hi" };
+const LINK = "http://localhost:3000/api/auth/verify-email?token=abc.def&callbackURL=%2F";
+
+describe("consoleSender", () => {
+  it("prints the whole message, so a link in it can be followed from the log", async () => {
+    const lines: string[] = [];
+    await consoleSender((line) => lines.push(line))(verificationEmail("ada@example.com", LINK));
+    const printed = lines.join("\\n");
+    expect(printed).toContain("ada@example.com");
+    expect(printed).toContain(LINK);
+  });
+});
+
+describe("resendSender", () => {
+  it("posts the message to Resend with the key, the sender and a timeout", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => new Response('{"id":"1"}', { status: 200 }));
+    await resendSender({ apiKey: "re_test", from: "App <hello@app.example.com>" }, fetcher)(EMAIL);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const [url, init] = fetcher.mock.calls[0] ?? [];
+    expect(url).toBe("https://api.resend.com/emails");
+    expect(init?.method).toBe("POST");
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer re_test");
+    expect(new Headers(init?.headers).get("content-type")).toBe("application/json");
+    expect(JSON.parse(String(init?.body))).toEqual({
+      from: "App <hello@app.example.com>",
+      to: ["ada@example.com"],
+      subject: "Hello",
+      html: "<p>Hi</p>",
+      text: "Hi",
+    });
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("fails on an error status, naming the status but not the response body", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => new Response("secret detail", { status: 422 }));
+    const send = resendSender({ apiKey: "re_test", from: "hello@app.example.com" }, fetcher);
+    await expect(send(EMAIL)).rejects.toThrow(/422/);
+    await expect(send(EMAIL)).rejects.not.toThrow(/secret detail/);
+  });
+});
+
+describe("emailSender", () => {
+  it("uses Resend when RESEND_API_KEY is set, the log otherwise", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => new Response("{}", { status: 200 }));
+    await emailSender({ RESEND_API_KEY: "re_test", EMAIL_FROM: "hello@app.example.com" }, fetcher)(EMAIL);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    const lines: string[] = [];
+    await emailSender({ RESEND_API_KEY: "  " }, fetcher, (line) => lines.push(line))(EMAIL);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(lines.join("\\n")).toContain("ada@example.com");
+  });
+});
+
+describe("sendEmail", () => {
+  it("never throws: a failed send is logged without the message's text", async () => {
+    const errors: string[] = [];
+    const failing = async () => {
+      throw new Error("connection refused");
+    };
+    await expect(
+      sendEmail(verificationEmail("ada@example.com", LINK), failing, (line) => errors.push(line)),
+    ).resolves.toBeUndefined();
+    expect(errors.join("\\n")).toContain("connection refused");
+    expect(errors.join("\\n")).not.toContain("token=");
+  });
+});
+
+describe("verificationEmail", () => {
+  it("links to the URL in both parts, escaped in the HTML", () => {
+    const url = 'https://app.example.com/api/auth/verify-email?token=a&callbackURL=%2F"><script>';
+    const email = verificationEmail("ada@example.com", url);
+    expect(email.to).toBe("ada@example.com");
+    expect(email.text).toContain(url);
+    expect(email.html).toContain("token=a&amp;callbackURL=%2F&quot;&gt;&lt;script&gt;");
+    expect(email.html).not.toContain("<script>");
+  });
+});
+
+describe("emailEnvProblems", () => {
+  it("accepts no Resend key (the log is used) and a key with a sender", () => {
+    expect(emailEnvProblems({})).toEqual([]);
+    expect(emailEnvProblems({ RESEND_API_KEY: "re_x", EMAIL_FROM: "hello@app.example.com" })).toEqual([]);
+    expect(emailEnvProblems({ RESEND_API_KEY: "re_x", EMAIL_FROM: "App <hello@app.example.com>" })).toEqual([]);
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["blank", "  "],
+    ["not an address", "hello"],
+    ["two addresses", "a@x.com, b@x.com"],
+    ["a line break (a header injection)", "hello@app.example.com\\nBcc: everyone@example.com"],
+  ])("refuses a Resend key with EMAIL_FROM %s", (_case, from) => {
+    expect(emailEnvProblems({ RESEND_API_KEY: "re_x", EMAIL_FROM: from })).toEqual([
+      expect.stringContaining("EMAIL_FROM"),
+    ]);
+  });
+});
+
+describe("emailNotice", () => {
+  it("warns in production when emails only go to the log, since the links in it sign people in", () => {
+    expect(emailNotice({}, true)).toMatch(/RESEND_API_KEY/);
+    expect(emailNotice({ RESEND_API_KEY: "re_x", EMAIL_FROM: "hello@app.example.com" }, true)).toBeUndefined();
+  });
+
+  it("says where emails go in development", () => {
+    expect(emailNotice({}, false)).toMatch(/log/);
+    expect(emailNotice({ RESEND_API_KEY: "re_x", EMAIL_FROM: "hello@app.example.com" }, false)).toBeUndefined();
+  });
+});
+",
+  "src/lib/email/send-email.ts": "/**
+ * How this app sends email. Resend when RESEND_API_KEY is set (one HTTPS request, no SDK), otherwise the server log:
+ * fine on your machine, and the fallback in production too (with a warning at startup, src/instrumentation.ts).
+ * To use another provider, add a sender here and pick it in emailSender().
+ */
+
+export type Email = Readonly<{ to: string; subject: string; html: string; text: string }>;
+export type Sender = (email: Email) => Promise<void>;
+type Log = (line: string) => void;
+/** process.env, or the variables this module reads (an index signature: process.env declares no keys). */
+type EmailEnv = Readonly<{ RESEND_API_KEY?: string; EMAIL_FROM?: string; [key: string]: string | undefined }>;
+
+const RESEND_URL = "https://api.resend.com/emails";
+const TIMEOUT_MS = 10_000;
+/** One address, bare or with a display name: \`hello@app.example.com\` or \`App <hello@app.example.com>\`. */
+const SENDER = /^(?:[^<>@,\\r\\n]+ <[^<>@\\s,]+@[^<>@\\s,]+\\.[^<>@\\s,]+>|[^<>@\\s,]+@[^<>@\\s,]+\\.[^<>@\\s,]+)$/;
+
+const resendKey = (env: EmailEnv) => env.RESEND_API_KEY?.trim() ?? "";
+
+/** Prints the message, links included: anyone who can read this log can follow them. */
+export function consoleSender(log: Log = console.info): Sender {
+  return async ({ to, subject, text }) => {
+    log(\`Email to \${to} (RESEND_API_KEY not set, so printed here): \${subject}\\n\${text}\`);
+  };
+}
+
+/** Resend's REST API (https://resend.com/docs/api-reference/emails/send-email). */
+export function resendSender(
+  { apiKey, from }: Readonly<{ apiKey: string; from: string }>,
+  fetcher: typeof fetch = fetch,
+): Sender {
+  return async ({ to, subject, html, text }) => {
+    const response = await fetcher(RESEND_URL, {
+      method: "POST",
+      headers: { authorization: \`Bearer \${apiKey}\`, "content-type": "application/json" },
+      body: JSON.stringify({ from, to: [to], subject, html, text }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    // The status only: Resend's error body can echo the message, links included.
+    if (!response.ok) throw new Error(\`Resend answered \${response.status}\`);
+  };
+}
+
+/** The sender the environment asks for, read on each send (so tests and restarts pick up changes). */
+export function emailSender(env: EmailEnv = process.env, fetcher: typeof fetch = fetch, log?: Log): Sender {
+  const apiKey = resendKey(env);
+  return apiKey ? resendSender({ apiKey, from: env.EMAIL_FROM?.trim() ?? "" }, fetcher) : consoleSender(log);
+}
+
+/**
+ * Sends \`email\` and never throws: auth endpoints call this, and an error there would answer differently for an
+ * existing account (which gets an email) than for an unknown one. A failure is logged, without the message's text.
+ */
+export async function sendEmail(email: Email, sender: Sender = emailSender(), log: Log = console.error): Promise<void> {
+  try {
+    await sender(email);
+  } catch (error) {
+    log(\`Couldn't send "\${email.subject}" to \${email.to}: \${error instanceof Error ? error.message : String(error)}\`);
+  }
+}
+
+/** Production checks (src/lib/auth-env.ts): with a Resend key, EMAIL_FROM must be one sender address. */
+export function emailEnvProblems(env: EmailEnv): string[] {
+  if (!resendKey(env)) return [];
+  const from = env.EMAIL_FROM?.trim() ?? "";
+  return SENDER.test(from)
+    ? []
+    : [
+        "EMAIL_FROM must be one sender address on a domain verified in Resend (hello@yourdomain.com or App <hello@yourdomain.com>) when RESEND_API_KEY is set.",
+      ];
+}
+
+/** What src/instrumentation.ts prints at startup about email, if anything. */
+export function emailNotice(env: EmailEnv, production: boolean): string | undefined {
+  if (resendKey(env)) return undefined;
+  return production
+    ? "RESEND_API_KEY isn't set: verification links are printed to this server log instead of emailed. Anyone who can read the log can use them to sign in as that user. Set RESEND_API_KEY and EMAIL_FROM (README, Email)."
+    : "Emails (verification links) are printed to this log: RESEND_API_KEY isn't set.";
+}
+",
+  "src/lib/email/verification-email.ts": "import type { Email } from "./send-email";
+
+const escapeHtml = (value: string) =>
+  value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+
+/**
+ * The "verify your email" message. Only the link comes from the request (Better Auth builds it from BETTER_AUTH_URL);
+ * the user's name isn't used, so nothing a stranger types at sign-up ends up in someone's inbox.
+ */
+export function verificationEmail(to: string, url: string): Email {
+  const link = escapeHtml(url);
+  return {
+    to,
+    subject: "Verify your email address",
+    text: \`Open this link to verify your email address and sign in:\\n\\n\${url}\\n\\nThe link expires in 1 hour. If you didn't create an account, ignore this email.\`,
+    html: \`<p>Open this link to verify your email address and sign in:</p><p><a href="\${link}">\${link}</a></p><p>The link expires in 1 hour. If you didn't create an account, ignore this email.</p>\`,
+  };
 }
 ",
   "src/lib/oauth.ts": "/**
@@ -2470,6 +3089,12 @@ AUTH_IP_HEADER=
 
 # Comma-separated IPs/CIDR ranges (at least /8 IPv4, /32 IPv6) of every proxy that appends to x-forwarded-for, CDN included. In production this or AUTH_IP_HEADER is required (README, Deploying).
 TRUSTED_PROXIES=
+
+# Sends verification emails through Resend (https://resend.com/api-keys). Not set: they are printed to the server log, also in production (with a warning). Never commit the real value.
+RESEND_API_KEY=
+
+# Sender of those emails, on a domain verified in Resend: hello@yourdomain.com or App <hello@yourdomain.com>. Required with RESEND_API_KEY.
+EMAIL_FROM=
 
 # GitHub sign-in (optional, with GITHUB_CLIENT_SECRET). Create an OAuth app at https://github.com/settings/developers; callback URL: http://localhost:3000/api/auth/callback/github.
 GITHUB_CLIENT_ID=
@@ -2780,6 +3405,7 @@ exports[`golden: the default stack > produces exactly this file list 1`] = `
   "src/components/auth/auth-status.tsx",
   "src/components/auth/sign-out-button.tsx",
   "src/components/auth/use-auth-form.ts",
+  "src/components/auth/use-resend-verification.ts",
   "src/components/auth/use-sign-out.ts",
   "src/components/toast-demo.tsx",
   "src/components/ui/Button.tsx",
@@ -2801,6 +3427,11 @@ exports[`golden: the default stack > produces exactly this file list 1`] = `
   "src/lib/auth-rate-limit.ts",
   "src/lib/auth.ts",
   "src/lib/body-limit.ts",
+  "src/lib/email/email-limits.test.ts",
+  "src/lib/email/email-limits.ts",
+  "src/lib/email/send-email.test.ts",
+  "src/lib/email/send-email.ts",
+  "src/lib/email/verification-email.ts",
   "src/lib/oauth.ts",
   "src/lib/site.test.ts",
   "src/lib/site.ts",
@@ -2838,6 +3469,12 @@ AUTH_IP_HEADER=
 
 # Comma-separated IPs/CIDR ranges (at least /8 IPv4, /32 IPv6) of every proxy that appends to x-forwarded-for, CDN included. In production this or AUTH_IP_HEADER is required (README, Deploying).
 TRUSTED_PROXIES=
+
+# Sends verification emails through Resend (https://resend.com/api-keys). Not set: they are printed to the server log, also in production (with a warning). Never commit the real value.
+RESEND_API_KEY=
+
+# Sender of those emails, on a domain verified in Resend: hello@yourdomain.com or App <hello@yourdomain.com>. Required with RESEND_API_KEY.
+EMAIL_FROM=
 
 # GitHub sign-in (optional, with GITHUB_CLIENT_SECRET). Create an OAuth app at https://github.com/settings/developers; callback URL: http://localhost:3000/api/auth/callback/github.
 GITHUB_CLIENT_ID=
@@ -2983,7 +3620,8 @@ If you run it, close other tabs first and point it at a database you can lose.
 
 ## Authentication
 
-Better Auth with email and password: \`/sign-up\`, \`/sign-in\`, and the session on the home page.
+Better Auth with email and password: \`/sign-up\`, \`/sign-in\`, and the session on the home page. An email and
+password account signs in only after its email is verified (below).
 Server code reads the session with \`getAuth().api.getSession({ headers })\` from \`src/lib/auth.ts\`;
 client components use \`authClient\` from \`src/lib/auth-client.ts\`.
 
@@ -3002,12 +3640,32 @@ callback URL too: the dev server prints the exact URLs when it starts. A GitHub 
 URLs; Google wants each one listed. This follows the port only while \`BETTER_AUTH_URL\` is unset or still
 \`http://localhost:3000\`: a value you changed (port forwarding, \`https://localhost\`, a tunnel) is used as written.
 
-An account created with email and password is not linked to a GitHub/Google sign-in with the same email: emails
-aren't verified, so linking would hand the account to whoever registered the address first. Add email verification
-before relaxing \`accountLinking\` in \`src/lib/auth.ts\`.
+A GitHub/Google sign-in is linked to an email and password account with the same email only once that account's
+email is verified: before that, linking would hand the account to whoever registered the address first.
 
 In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`). Other providers Better Auth supports
 (Discord, Microsoft...) follow the same pattern in \`src/lib/oauth.ts\`.
+
+### Email
+
+Sign-up sends a link to verify the email address. Opening it verifies the address and lands on
+\`/sign-in?verified=1\` (\`&error=...\` when the link is expired or invalid), where the user signs in: a link that signed
+in by itself would let someone send you theirs and have you working in their account. Until then sign-in answers
+"Email not verified" (403), and \`authClient.sendVerificationEmail\` (the \`useResendVerification\` hook) sends a new
+link, at most 3 times per 10 minutes per client IP. Sign-up answers the same for an email that already has an
+account, so it doesn't tell who is registered (that address gets no email).
+
+Whoever asks, the app mails one address at most 3 times and everyone together at most 30 times per 10 minutes, at
+most 5 at once (\`src/lib/email/email-limits.ts\`, counters in the \`rate_limit\` table): rotating IPs can't turn it
+into a mail cannon. Past a limit the email is skipped silently, so raise \`EMAIL_LIMITS.total\` if you expect bursts of
+real sign-ups.
+
+- Without \`RESEND_API_KEY\` (the local \`.env\`), emails are printed to the server log: sign up, then open the link
+  from the terminal running \`dev\`.
+- With \`RESEND_API_KEY\` (https://resend.com/api-keys) and \`EMAIL_FROM\` (an address on a domain you verified in
+  Resend), they are sent through Resend. Another provider: add a sender in \`src/lib/email/send-email.ts\`.
+- Sending runs after the response, and a failed send is logged, never shown: a sign-up can't be timed or made to fail
+  differently for an existing account.
 
 ### Deploying
 
@@ -3038,6 +3696,9 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
   - The local \`.env\` says \`x-forwarded-for\`: fine on this machine, and accepted only while \`BETTER_AUTH_URL\` is on
     localhost (a production run here). On a server the app refuses it without \`TRUSTED_PROXIES\`: proxies append
     to it and clients can send their own, so anyone could pick a new IP on every request and never be limited.
+- \`RESEND_API_KEY\` and \`EMAIL_FROM\`: without the key the app still starts, prints a warning, and writes verification
+  links to its log, where anyone who reads the logs can use them to sign in. With the key, a missing or malformed
+  \`EMAIL_FROM\` stops it from starting.
 - Never serve \`next dev\` on a public URL: rate limiting and every check above are off under it. It refuses to start
   when \`BETTER_AUTH_URL\` isn't on localhost.
 - Never deploy a development build (\`next build --debug-prerender\`, or \`experimental.allowDevelopmentBuild\` in
@@ -4270,6 +4931,15 @@ const COPY = {
 
 export type AuthMode = keyof typeof COPY;
 
+/** Where a verification link lands: the sign-in page, which says the email is verified (or why the link failed). */
+export const VERIFIED_URL = "/sign-in?verified=1";
+
+/**
+ * An email/password account signs in only once its email is verified (src/lib/auth.ts). "signed-up": the link was
+ * just sent. "unverified": a sign-in was refused for that; offer to send a new link (useResendVerification).
+ */
+export type PendingVerification = Readonly<{ email: string; reason: "signed-up" | "unverified" }>;
+
 export type AuthFormProps = Readonly<{
   mode: AuthMode;
   /** OAuth providers configured on the server (src/lib/oauth.ts); empty means email and password only. */
@@ -4282,6 +4952,7 @@ export function useAuthForm(mode: AuthMode) {
   const [error, setError] = useState<string | null>(null);
   // What is running: an email sign-in/up or an OAuth redirect. The forms mark that button busy, disable the others.
   const [busy, setBusy] = useState<"email" | OAuthProvider | null>(null);
+  const [pendingVerification, setPendingVerification] = useState<PendingVerification | null>(null);
   // One request at a time for the whole form. The busy button stays focusable (not disabled), so
   // Enter or a second click, even during an OAuth redirect, must be ignored here.
   const running = useRef(false);
@@ -4316,18 +4987,32 @@ export function useAuthForm(mode: AuthMode) {
     const password = String(form.get("password") ?? "");
     setBusy("email");
     setError(null);
+    setPendingVerification(null);
     try {
+      // The verification link lands on /sign-in?verified=1 (with &error=... when it's expired or invalid).
       const { error: failure } =
         mode === "sign-up"
-          ? await authClient.signUp.email({ name: String(form.get("name") ?? ""), email, password })
+          ? await authClient.signUp.email({
+              name: String(form.get("name") ?? ""),
+              email,
+              password,
+              callbackURL: VERIFIED_URL,
+            })
           : await authClient.signIn.email({ email, password });
-      // Signed in: the page is leaving for "/", so stay busy (a second submit would sign in or sign up again).
-      if (!failure) {
+      // Signed up: not signed in until the link is opened. The same answer for an email that already has an account.
+      if (!failure && mode === "sign-up") {
+        setPendingVerification({ email, reason: "signed-up" });
+      } else if (!failure) {
+        // Signed in: the page is leaving for "/", so stay busy (a second submit would sign in again).
         router.push("/");
         router.refresh();
         return;
+      } else if (failure.code === "EMAIL_NOT_VERIFIED") {
+        setPendingVerification({ email, reason: "unverified" });
+        setError("Verify your email address first: open the link we sent you.");
+      } else {
+        setError(failure.message ?? "Something went wrong. Try again.");
       }
-      setError(failure.message ?? "Something went wrong. Try again.");
     } catch {
       setError("Couldn't reach the server. Check your connection and try again."); // The request never completed.
     }
@@ -4335,7 +5020,52 @@ export function useAuthForm(mode: AuthMode) {
     setBusy(null);
   };
 
-  return { copy: COPY[mode], error, busy, onSocial, onSubmit };
+  return { copy: COPY[mode], error, busy, pendingVerification, onSocial, onSubmit };
+}
+",
+  "src/components/auth/use-resend-verification.ts": ""use client";
+
+import { useRef, useState } from "react";
+import { authClient } from "@/lib/auth-client";
+import { VERIFIED_URL } from "./use-auth-form";
+
+export type ResendStatus = "idle" | "sending" | "sent" | "error";
+
+/**
+ * The "send the link again" button's logic; the UI library only draws it. The server answers the same whether or not
+ * the address has an unverified account, and allows 3 resends per 10 minutes per client (src/lib/auth.ts).
+ */
+export function useResendVerification() {
+  const [status, setStatus] = useState<ResendStatus>("idle");
+  const [error, setError] = useState<string | null>(null);
+  // One request at a time: a double click must not use up two of the 3 resends.
+  const running = useRef(false);
+
+  const resend = async (email: string) => {
+    if (running.current) return;
+    running.current = true;
+    setStatus("sending");
+    setError(null);
+    try {
+      const { error: failure } = await authClient.sendVerificationEmail({ email, callbackURL: VERIFIED_URL });
+      if (!failure) {
+        setStatus("sent");
+      } else {
+        setStatus("error");
+        setError(
+          failure.status === 429
+            ? "Too many links requested. Wait a few minutes, then try again."
+            : (failure.message ?? "Couldn't send the link. Try again."),
+        );
+      }
+    } catch {
+      setStatus("error");
+      setError("Couldn't reach the server. Check your connection and try again."); // The request never completed.
+    }
+    running.current = false;
+  };
+
+  return { status, error, resend };
 }
 ",
   "src/components/auth/use-sign-out.ts": ""use client";
@@ -4514,10 +5244,12 @@ export * from "./auth-schema";
 // A development build (\`next build --debug-prerender\`) stops here too, unless debugged locally
 // (ALLOW_DEVELOPMENT_BUILD=1 with BETTER_AUTH_URL on http://localhost).
 // In development it says which OAuth callback URLs to allow when the dev server isn't on BETTER_AUTH_URL's port.
+// It also says when emails go to this log (no RESEND_API_KEY).
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
     const { assertAuthEnv, devOAuthNotice, isDevelopmentBuild } = await import("./lib/auth-env");
     const { enabledProviders } = await import("./lib/oauth");
+    const { emailNotice } = await import("./lib/email/send-email");
     try {
       assertAuthEnv();
     } catch (error) {
@@ -4531,6 +5263,10 @@ export async function register() {
     }
     const notice = devOAuthNotice(enabledProviders());
     if (notice) console.info(notice);
+    // Without RESEND_API_KEY verification links go to this log: said once at startup, loudly in production.
+    const production = process.env.NODE_ENV === "production";
+    const email = emailNotice(process.env, production);
+    if (email) (production ? console.warn : console.info)(email);
   }
 }
 ",
@@ -4554,6 +5290,12 @@ const DEPLOYED = {
 };
 
 describe("authEnvProblems", () => {
+  // Without RESEND_API_KEY verification links go to the log (a warning at startup, not a refusal).
+  it("refuses a Resend key without a usable EMAIL_FROM, and accepts no key at all", () => {
+    expect(authEnvProblems({ ...DEPLOYED, RESEND_API_KEY: "re_x" })).toEqual([expect.stringContaining("EMAIL_FROM")]);
+    expect(authEnvProblems({ ...DEPLOYED, RESEND_API_KEY: "re_x", EMAIL_FROM: "hello@app.example.com" })).toEqual([]);
+  });
+
   it("accepts a complete production environment", () => {
     expect(authEnvProblems(DEPLOYED)).toEqual([]);
     expect(authEnvProblems({ ...DEPLOYED, AUTH_IP_HEADER: "", TRUSTED_PROXIES: "10.0.0.0/8" })).toEqual([]);
@@ -4597,6 +5339,7 @@ describe("assertAuthEnv", () => {
 });
 ",
   "src/lib/auth-env.ts": "import { findInvalidTrustedProxies, normalizeIP } from "@better-auth/core/utils/ip";
+import { emailEnvProblems } from "./email/send-email";
 
 /** A comma-separated variable as a list: undefined when it holds nothing but blanks and commas. */
 export const list = (value: string | undefined) => {
@@ -4709,7 +5452,12 @@ function originProblems(env: NodeJS.ProcessEnv): string[] {
  * secret too: Better Auth refuses its public default only when NODE_ENV says production at runtime.
  */
 export function authEnvProblems(env: NodeJS.ProcessEnv = process.env): string[] {
-  const problems = [...urlProblems(env.BETTER_AUTH_URL), ...secretProblems(env), ...originProblems(env)];
+  const problems = [
+    ...urlProblems(env.BETTER_AUTH_URL),
+    ...secretProblems(env),
+    ...originProblems(env),
+    ...emailEnvProblems(env),
+  ];
   const headers = list(env.AUTH_IP_HEADER) ?? [];
   const proxies = list(env.TRUSTED_PROXIES) ?? [];
   problems.push(...headerProblems(headers));
@@ -4986,11 +5734,15 @@ export function onlyAuthEndpoints(endpoints: () => Endpoints, { basePath, provid
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
+import { after } from "next/server";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { assertAuthEnv, devBaseURL, list } from "./auth-env";
 import { cappedProfile, cappedSession, oauthStartProblem, profileProblem, withoutIdToken } from "./auth-hooks";
 import { onlyAuthEndpoints } from "./auth-rate-limit";
+import { type CapAdapter, emailCaps, sendQueue } from "./email/email-limits";
+import { sendEmail } from "./email/send-email";
+import { verificationEmail } from "./email/verification-email";
 import { socialProviders } from "./oauth";
 
 // Where src/app/api/auth/[...all]/route.ts serves Better Auth (its default, pinned: the rate-limit rule reads it).
@@ -5012,6 +5764,24 @@ const requestLimits = createAuthMiddleware(async (ctx) => {
   if (problem) throw new APIError("UNPROCESSABLE_ENTITY", { message: problem });
 });
 
+// Verification emails: a few at a time, the rest wait (or are dropped past 100): src/lib/email/email-limits.ts.
+const emailQueue = sendQueue({ concurrency: 5, maxPending: 100 });
+
+/** Mails the link unless the per-address or total limit is reached. Runs after the response; logs, never throws. */
+async function mailVerification(email: string, url: string) {
+  try {
+    // The counters live in Better Auth's rate_limit table (its adapter: Postgres or SQLite alike).
+    const { adapter } = await getAuth().$context;
+    if (!(await emailCaps(adapter as unknown as CapAdapter).allow(email))) {
+      console.warn("Verification email not sent: the limit for this address or for all addresses was reached.");
+      return;
+    }
+    await emailQueue(() => sendEmail(verificationEmail(email, url)));
+  } catch (error) {
+    console.error(\`Verification email not sent: \${error instanceof Error ? error.message : String(error)}\`);
+  }
+}
+
 // BETTER_AUTH_SECRET, BETTER_AUTH_URL and the client IP source are read from the environment (.env locally).
 function createAuth() {
   // Production settings are checked when the server starts (src/instrumentation.ts); again here, in case it runs
@@ -5030,11 +5800,26 @@ function createAuth() {
     trustedOrigins:
       process.env.NODE_ENV === "production" || !process.env.PORT ? [] : [\`http://localhost:\${process.env.PORT}\`],
     database: drizzleAdapter(db, { provider: "pg", schema }),
-    emailAndPassword: { enabled: true },
+    // An email/password account signs in only once its email is verified. Better Auth then answers a sign-up for an
+    // existing email exactly like a new one, so sign-up doesn't tell who has an account.
+    emailAndPassword: { enabled: true, requireEmailVerification: true },
+    emailVerification: {
+      // Sent after the response (after()): the sign-up and resend answers never wait on, and can't be timed against,
+      // the limits or the mail provider, and a skipped email answers like a sent one.
+      sendVerificationEmail: async ({ user, url }) => {
+        after(() => mailVerification(user.email, url));
+      },
+      // The link only verifies: it lands on /sign-in?verified=1 and the user signs in. A link that signed in would let
+      // someone send you theirs and have you working in their account without noticing.
+      autoSignInAfterVerification: false,
+      // An unverified sign-in only answers 403: new links come from the resend button (limited below).
+      sendOnSignIn: false,
+    },
     // GitHub/Google, each only when its client ID and secret are set (src/lib/oauth.ts).
     socialProviders: socialProviders(),
-    // Email sign-ups aren't verified, so a GitHub/Google sign-in with the same email must never be linked to them
-    // automatically: whoever registered that email with a password would get the account. Better Auth's default, pinned.
+    // A GitHub/Google sign-in is linked to an email/password account only once that account's email is verified:
+    // otherwise whoever registered someone else's email with a password would get their account. Better Auth's
+    // default, pinned.
     // OAuth access and refresh tokens encrypted with BETTER_AUTH_SECRET: a database dump doesn't hand them out.
     account: { accountLinking: { requireLocalEmailVerified: true }, encryptOAuthTokens: true },
     // OAuth profiles are written without the 422 checks below: capped on every write instead. The provider's ID
@@ -5059,7 +5844,9 @@ function createAuth() {
     rateLimit: {
       enabled: process.env.NODE_ENV === "production",
       storage: "database",
-      customRules: { "/**": countAuthEndpoints },
+      // The first matching rule applies. Resending a verification link mails whoever owns that address, so at most
+      // 3 per 10 minutes per client (Better Auth's own default: 3 per minute).
+      customRules: { "/send-verification-email": { window: 600, max: 3 }, "/**": countAuthEndpoints },
     },
     advanced: {
       // Origin/CSRF checks and the callbackURL allow-list on in every production build: Better Auth's own default
@@ -5132,6 +5919,469 @@ export async function withBodyLimit(request: Request, max: number): Promise<Requ
   headers.delete("transfer-encoding");
   headers.set("content-length", String(size));
   return new Request(request.url, { method: request.method, headers, body });
+}
+",
+  "src/lib/email/email-limits.test.ts": "import { describe, expect, it } from "vitest";
+import { type CapAdapter, emailCaps, sendQueue } from "./email-limits";
+
+// lastRequest as Better Auth's rate_limit rows have it (a bigint column on some databases).
+type Row = { key: string; count: number; lastRequest: number | bigint };
+
+/** The rate_limit table in memory, with the three adapter calls emailCaps makes (Better Auth's semantics). */
+function memoryAdapter(): CapAdapter & { rows: Map<string, Row> } {
+  const rows = new Map<string, Row>();
+  type Where = { field: string; value: unknown; operator?: string }[];
+  const matches = (row: Record<string, unknown>, where: Where) =>
+    where.every(({ field, value, operator }) => {
+      const actual = row[field] as number;
+      if (operator === "gt") return actual > (value as number);
+      if (operator === "lt") return actual < (value as number);
+      if (operator === "lte") return actual <= (value as number);
+      return actual === value;
+    });
+  return {
+    rows,
+    findMany: async ({ where }) => [...rows.values()].filter((row) => matches(row, where)),
+    create: async ({ data }) => {
+      if (rows.has(data.key)) throw new Error("duplicate key");
+      rows.set(data.key, { ...data });
+      return data;
+    },
+    incrementOne: async ({ where, increment, set }) => {
+      const row = [...rows.values()].find((candidate) => matches(candidate, where));
+      if (!row) return null;
+      const next = { ...row, ...set, count: (set?.count ?? row.count) + (increment.count ?? 0) };
+      rows.set(row.key, next);
+      return next;
+    },
+  };
+}
+
+describe("emailCaps", () => {
+  it("allows 3 emails per address per 10 minutes, then none until the window has passed", async () => {
+    let now = 1_000_000;
+    const caps = emailCaps(memoryAdapter(), () => now);
+    const sent = [];
+    for (let i = 0; i < 5; i++) sent.push(await caps.allow("ada@example.com"));
+    expect(sent).toEqual([true, true, true, false, false]);
+    expect(await caps.allow("bob@example.com")).toBe(true);
+    now += 10 * 60_000;
+    expect(await caps.allow("ada@example.com")).toBe(true);
+  });
+
+  it("counts the address case-insensitively and stores no address, only a hash", async () => {
+    const adapter = memoryAdapter();
+    const caps = emailCaps(adapter, () => 0);
+    for (const email of ["Ada@Example.com", "ada@example.com", "ADA@EXAMPLE.COM"]) await caps.allow(email);
+    expect(await caps.allow("ada@example.com")).toBe(false);
+    expect([...adapter.rows.keys()].join(" ")).not.toMatch(/ada|example/i);
+  });
+
+  it("stops every email once the app sent 30 in 10 minutes, whatever the addresses", async () => {
+    const caps = emailCaps(memoryAdapter(), () => 0);
+    const sent = [];
+    for (let i = 0; i < 32; i++) sent.push(await caps.allow(\`user\${i}@example.com\`));
+    expect(sent.filter(Boolean)).toHaveLength(30);
+    expect(sent.slice(30)).toEqual([false, false]);
+  });
+});
+
+describe("sendQueue", () => {
+  it("runs at most \`concurrency\` sends at once and drops what doesn't fit in the queue", async () => {
+    const dropped: string[] = [];
+    const queue = sendQueue({ concurrency: 2, maxPending: 3 }, (line) => dropped.push(line));
+    let running = 0;
+    let peak = 0;
+    const releases: (() => void)[] = [];
+    const task = () =>
+      new Promise<void>((resolve) => {
+        running += 1;
+        peak = Math.max(peak, running);
+        releases.push(() => {
+          running -= 1;
+          resolve();
+        });
+      });
+    const all = Array.from({ length: 6 }, () => queue(task));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(peak).toBe(2);
+    expect(dropped).toHaveLength(1);
+    while (releases.length > 0) {
+      releases.shift()?.();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    await Promise.all(all);
+    expect(peak).toBe(2);
+  });
+
+  it("keeps going after a send that throws", async () => {
+    const queue = sendQueue({ concurrency: 1, maxPending: 5 }, () => {});
+    const order: string[] = [];
+    await Promise.all([
+      queue(async () => {
+        throw new Error("boom");
+      }),
+      queue(async () => {
+        order.push("second");
+      }),
+    ]);
+    expect(order).toEqual(["second"]);
+  });
+});
+",
+  "src/lib/email/email-limits.ts": "import { createHash } from "node:crypto";
+
+/**
+ * Limits on what the app mails, whoever asks. Better Auth limits requests per client IP, and IPs are cheap to rotate:
+ * without these, the resend endpoint could mail one person without end, and sign-up could mail any number of
+ * strangers through your Resend account (its bill, your domain's reputation). Both run after the response
+ * (src/lib/auth.ts): a skipped email answers exactly like a sent one.
+ */
+
+/** Per address: what the resend button allows. For everyone together: generous for real sign-ups, small for abuse. */
+export const EMAIL_LIMITS = { perAddress: 3, total: 30, windowMs: 10 * 60_000 } as const;
+
+type Where = { field: string; value: unknown; operator?: "gt" | "lt" | "lte" }[];
+type Row = { key: string; count: number; lastRequest: number | bigint };
+
+/** The Better Auth adapter calls used here (\`(await getAuth().$context).adapter\`): the counters share its rate_limit table. */
+export type CapAdapter = Readonly<{
+  findMany: (query: { model: string; where: Where }) => Promise<Row[]>;
+  create: (query: { model: string; data: Row }) => Promise<unknown>;
+  incrementOne: (query: {
+    model: string;
+    where: Where;
+    increment: { count?: number };
+    set?: { count?: number; lastRequest?: number };
+  }) => Promise<unknown>;
+}>;
+
+const MODEL = "rateLimit";
+/** Better Auth deletes rate_limit rows idle longer than its longest window (10 minutes): the same window here. */
+const addressKey = (email: string) =>
+  \`email-cap:address:\${createHash("sha256").update(email.trim().toLowerCase()).digest("hex")}\`;
+const TOTAL_KEY = "email-cap:total";
+
+/**
+ * Counters in the rate_limit table, updated the way Better Auth's own limiter does (create, or reset after the
+ * window, or add one while under the limit, each a single conditional write), so they hold across instances.
+ * Addresses are stored as hashes.
+ */
+export function emailCaps(adapter: CapAdapter, clock: () => number = Date.now) {
+  const read = async (key: string) =>
+    (await adapter.findMany({ model: MODEL, where: [{ field: "key", value: key }] }))[0];
+
+  const consume = async (key: string, max: number, attempt = 0): Promise<boolean> => {
+    if (attempt > 3) return false; // Contended: refuse rather than loop.
+    const now = clock();
+    const row = await read(key);
+    if (!row) {
+      try {
+        await adapter.create({ model: MODEL, data: { key, count: 1, lastRequest: now } });
+        return true;
+      } catch (error) {
+        if (!(await read(key))) throw error;
+        return consume(key, max, attempt + 1); // Another request created it first.
+      }
+    }
+    const last = Number(row.lastRequest);
+    if (now - last >= EMAIL_LIMITS.windowMs) {
+      const reset = await adapter.incrementOne({
+        model: MODEL,
+        where: [
+          { field: "key", value: key },
+          { field: "lastRequest", operator: "lte", value: last },
+        ],
+        increment: {},
+        set: { count: 1, lastRequest: now },
+      });
+      return reset ? true : consume(key, max, attempt + 1);
+    }
+    const counted = await adapter.incrementOne({
+      model: MODEL,
+      where: [
+        { field: "key", value: key },
+        { field: "lastRequest", operator: "gt", value: now - EMAIL_LIMITS.windowMs },
+        { field: "count", operator: "lt", value: max },
+      ],
+      increment: { count: 1 },
+      set: { lastRequest: now },
+    });
+    return Boolean(counted);
+  };
+
+  return {
+    /** Whether an email to \`email\` may go out now; counts it if so. */
+    allow: async (email: string) =>
+      (await consume(addressKey(email), EMAIL_LIMITS.perAddress)) && consume(TOTAL_KEY, EMAIL_LIMITS.total),
+  };
+}
+
+/**
+ * At most \`concurrency\` sends at once and \`maxPending\` waiting; anything more is dropped (and logged): a flood of
+ * sign-ups can't pile up thousands of open requests to the mail provider. The returned promise never rejects.
+ */
+export function sendQueue(
+  { concurrency, maxPending }: Readonly<{ concurrency: number; maxPending: number }>,
+  log: (line: string) => void = console.error,
+) {
+  let running = 0;
+  const waiting: (() => void)[] = [];
+  const next = () => {
+    if (running >= concurrency) return;
+    const start = waiting.shift();
+    if (start) start();
+  };
+  return (task: () => Promise<void>): Promise<void> => {
+    if (running >= concurrency && waiting.length >= maxPending) {
+      log("Email dropped: too many waiting to be sent.");
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      const start = () => {
+        running += 1;
+        task()
+          .catch((error) => log(\`Email task failed: \${error instanceof Error ? error.message : String(error)}\`))
+          .finally(() => {
+            running -= 1;
+            resolve();
+            next();
+          });
+      };
+      waiting.push(start);
+      next();
+    });
+  };
+}
+",
+  "src/lib/email/send-email.test.ts": "import { describe, expect, it, vi } from "vitest";
+import {
+  consoleSender,
+  type Email,
+  emailEnvProblems,
+  emailNotice,
+  emailSender,
+  resendSender,
+  sendEmail,
+} from "./send-email";
+import { verificationEmail } from "./verification-email";
+
+// How this app sends email (docs/adr in the Defied Forge repo): Resend when RESEND_API_KEY is set, otherwise the
+// server log. Keep these passing when you change send-email.ts or add a sender.
+
+const EMAIL: Email = { to: "ada@example.com", subject: "Hello", html: "<p>Hi</p>", text: "Hi" };
+const LINK = "http://localhost:3000/api/auth/verify-email?token=abc.def&callbackURL=%2F";
+
+describe("consoleSender", () => {
+  it("prints the whole message, so a link in it can be followed from the log", async () => {
+    const lines: string[] = [];
+    await consoleSender((line) => lines.push(line))(verificationEmail("ada@example.com", LINK));
+    const printed = lines.join("\\n");
+    expect(printed).toContain("ada@example.com");
+    expect(printed).toContain(LINK);
+  });
+});
+
+describe("resendSender", () => {
+  it("posts the message to Resend with the key, the sender and a timeout", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => new Response('{"id":"1"}', { status: 200 }));
+    await resendSender({ apiKey: "re_test", from: "App <hello@app.example.com>" }, fetcher)(EMAIL);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const [url, init] = fetcher.mock.calls[0] ?? [];
+    expect(url).toBe("https://api.resend.com/emails");
+    expect(init?.method).toBe("POST");
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer re_test");
+    expect(new Headers(init?.headers).get("content-type")).toBe("application/json");
+    expect(JSON.parse(String(init?.body))).toEqual({
+      from: "App <hello@app.example.com>",
+      to: ["ada@example.com"],
+      subject: "Hello",
+      html: "<p>Hi</p>",
+      text: "Hi",
+    });
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("fails on an error status, naming the status but not the response body", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => new Response("secret detail", { status: 422 }));
+    const send = resendSender({ apiKey: "re_test", from: "hello@app.example.com" }, fetcher);
+    await expect(send(EMAIL)).rejects.toThrow(/422/);
+    await expect(send(EMAIL)).rejects.not.toThrow(/secret detail/);
+  });
+});
+
+describe("emailSender", () => {
+  it("uses Resend when RESEND_API_KEY is set, the log otherwise", async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => new Response("{}", { status: 200 }));
+    await emailSender({ RESEND_API_KEY: "re_test", EMAIL_FROM: "hello@app.example.com" }, fetcher)(EMAIL);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    const lines: string[] = [];
+    await emailSender({ RESEND_API_KEY: "  " }, fetcher, (line) => lines.push(line))(EMAIL);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(lines.join("\\n")).toContain("ada@example.com");
+  });
+});
+
+describe("sendEmail", () => {
+  it("never throws: a failed send is logged without the message's text", async () => {
+    const errors: string[] = [];
+    const failing = async () => {
+      throw new Error("connection refused");
+    };
+    await expect(
+      sendEmail(verificationEmail("ada@example.com", LINK), failing, (line) => errors.push(line)),
+    ).resolves.toBeUndefined();
+    expect(errors.join("\\n")).toContain("connection refused");
+    expect(errors.join("\\n")).not.toContain("token=");
+  });
+});
+
+describe("verificationEmail", () => {
+  it("links to the URL in both parts, escaped in the HTML", () => {
+    const url = 'https://app.example.com/api/auth/verify-email?token=a&callbackURL=%2F"><script>';
+    const email = verificationEmail("ada@example.com", url);
+    expect(email.to).toBe("ada@example.com");
+    expect(email.text).toContain(url);
+    expect(email.html).toContain("token=a&amp;callbackURL=%2F&quot;&gt;&lt;script&gt;");
+    expect(email.html).not.toContain("<script>");
+  });
+});
+
+describe("emailEnvProblems", () => {
+  it("accepts no Resend key (the log is used) and a key with a sender", () => {
+    expect(emailEnvProblems({})).toEqual([]);
+    expect(emailEnvProblems({ RESEND_API_KEY: "re_x", EMAIL_FROM: "hello@app.example.com" })).toEqual([]);
+    expect(emailEnvProblems({ RESEND_API_KEY: "re_x", EMAIL_FROM: "App <hello@app.example.com>" })).toEqual([]);
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["blank", "  "],
+    ["not an address", "hello"],
+    ["two addresses", "a@x.com, b@x.com"],
+    ["a line break (a header injection)", "hello@app.example.com\\nBcc: everyone@example.com"],
+  ])("refuses a Resend key with EMAIL_FROM %s", (_case, from) => {
+    expect(emailEnvProblems({ RESEND_API_KEY: "re_x", EMAIL_FROM: from })).toEqual([
+      expect.stringContaining("EMAIL_FROM"),
+    ]);
+  });
+});
+
+describe("emailNotice", () => {
+  it("warns in production when emails only go to the log, since the links in it sign people in", () => {
+    expect(emailNotice({}, true)).toMatch(/RESEND_API_KEY/);
+    expect(emailNotice({ RESEND_API_KEY: "re_x", EMAIL_FROM: "hello@app.example.com" }, true)).toBeUndefined();
+  });
+
+  it("says where emails go in development", () => {
+    expect(emailNotice({}, false)).toMatch(/log/);
+    expect(emailNotice({ RESEND_API_KEY: "re_x", EMAIL_FROM: "hello@app.example.com" }, false)).toBeUndefined();
+  });
+});
+",
+  "src/lib/email/send-email.ts": "/**
+ * How this app sends email. Resend when RESEND_API_KEY is set (one HTTPS request, no SDK), otherwise the server log:
+ * fine on your machine, and the fallback in production too (with a warning at startup, src/instrumentation.ts).
+ * To use another provider, add a sender here and pick it in emailSender().
+ */
+
+export type Email = Readonly<{ to: string; subject: string; html: string; text: string }>;
+export type Sender = (email: Email) => Promise<void>;
+type Log = (line: string) => void;
+/** process.env, or the variables this module reads (an index signature: process.env declares no keys). */
+type EmailEnv = Readonly<{ RESEND_API_KEY?: string; EMAIL_FROM?: string; [key: string]: string | undefined }>;
+
+const RESEND_URL = "https://api.resend.com/emails";
+const TIMEOUT_MS = 10_000;
+/** One address, bare or with a display name: \`hello@app.example.com\` or \`App <hello@app.example.com>\`. */
+const SENDER = /^(?:[^<>@,\\r\\n]+ <[^<>@\\s,]+@[^<>@\\s,]+\\.[^<>@\\s,]+>|[^<>@\\s,]+@[^<>@\\s,]+\\.[^<>@\\s,]+)$/;
+
+const resendKey = (env: EmailEnv) => env.RESEND_API_KEY?.trim() ?? "";
+
+/** Prints the message, links included: anyone who can read this log can follow them. */
+export function consoleSender(log: Log = console.info): Sender {
+  return async ({ to, subject, text }) => {
+    log(\`Email to \${to} (RESEND_API_KEY not set, so printed here): \${subject}\\n\${text}\`);
+  };
+}
+
+/** Resend's REST API (https://resend.com/docs/api-reference/emails/send-email). */
+export function resendSender(
+  { apiKey, from }: Readonly<{ apiKey: string; from: string }>,
+  fetcher: typeof fetch = fetch,
+): Sender {
+  return async ({ to, subject, html, text }) => {
+    const response = await fetcher(RESEND_URL, {
+      method: "POST",
+      headers: { authorization: \`Bearer \${apiKey}\`, "content-type": "application/json" },
+      body: JSON.stringify({ from, to: [to], subject, html, text }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    // The status only: Resend's error body can echo the message, links included.
+    if (!response.ok) throw new Error(\`Resend answered \${response.status}\`);
+  };
+}
+
+/** The sender the environment asks for, read on each send (so tests and restarts pick up changes). */
+export function emailSender(env: EmailEnv = process.env, fetcher: typeof fetch = fetch, log?: Log): Sender {
+  const apiKey = resendKey(env);
+  return apiKey ? resendSender({ apiKey, from: env.EMAIL_FROM?.trim() ?? "" }, fetcher) : consoleSender(log);
+}
+
+/**
+ * Sends \`email\` and never throws: auth endpoints call this, and an error there would answer differently for an
+ * existing account (which gets an email) than for an unknown one. A failure is logged, without the message's text.
+ */
+export async function sendEmail(email: Email, sender: Sender = emailSender(), log: Log = console.error): Promise<void> {
+  try {
+    await sender(email);
+  } catch (error) {
+    log(\`Couldn't send "\${email.subject}" to \${email.to}: \${error instanceof Error ? error.message : String(error)}\`);
+  }
+}
+
+/** Production checks (src/lib/auth-env.ts): with a Resend key, EMAIL_FROM must be one sender address. */
+export function emailEnvProblems(env: EmailEnv): string[] {
+  if (!resendKey(env)) return [];
+  const from = env.EMAIL_FROM?.trim() ?? "";
+  return SENDER.test(from)
+    ? []
+    : [
+        "EMAIL_FROM must be one sender address on a domain verified in Resend (hello@yourdomain.com or App <hello@yourdomain.com>) when RESEND_API_KEY is set.",
+      ];
+}
+
+/** What src/instrumentation.ts prints at startup about email, if anything. */
+export function emailNotice(env: EmailEnv, production: boolean): string | undefined {
+  if (resendKey(env)) return undefined;
+  return production
+    ? "RESEND_API_KEY isn't set: verification links are printed to this server log instead of emailed. Anyone who can read the log can use them to sign in as that user. Set RESEND_API_KEY and EMAIL_FROM (README, Email)."
+    : "Emails (verification links) are printed to this log: RESEND_API_KEY isn't set.";
+}
+",
+  "src/lib/email/verification-email.ts": "import type { Email } from "./send-email";
+
+const escapeHtml = (value: string) =>
+  value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+
+/**
+ * The "verify your email" message. Only the link comes from the request (Better Auth builds it from BETTER_AUTH_URL);
+ * the user's name isn't used, so nothing a stranger types at sign-up ends up in someone's inbox.
+ */
+export function verificationEmail(to: string, url: string): Email {
+  const link = escapeHtml(url);
+  return {
+    to,
+    subject: "Verify your email address",
+    text: \`Open this link to verify your email address and sign in:\\n\\n\${url}\\n\\nThe link expires in 1 hour. If you didn't create an account, ignore this email.\`,
+    html: \`<p>Open this link to verify your email address and sign in:</p><p><a href="\${link}">\${link}</a></p><p>The link expires in 1 hour. If you didn't create an account, ignore this email.</p>\`,
+  };
 }
 ",
   "src/lib/oauth.ts": "/**
@@ -5255,6 +6505,7 @@ exports[`golden: the default stack with shadcn/ui > produces exactly this file l
   "src/components/auth/auth-status.tsx",
   "src/components/auth/sign-out-button.tsx",
   "src/components/auth/use-auth-form.ts",
+  "src/components/auth/use-resend-verification.ts",
   "src/components/auth/use-sign-out.ts",
   "src/components/toast-demo.tsx",
   "src/components/ui/button.tsx",
@@ -5273,6 +6524,11 @@ exports[`golden: the default stack with shadcn/ui > produces exactly this file l
   "src/lib/auth-rate-limit.ts",
   "src/lib/auth.ts",
   "src/lib/body-limit.ts",
+  "src/lib/email/email-limits.test.ts",
+  "src/lib/email/email-limits.ts",
+  "src/lib/email/send-email.test.ts",
+  "src/lib/email/send-email.ts",
+  "src/lib/email/verification-email.ts",
   "src/lib/oauth.ts",
   "src/lib/site.test.ts",
   "src/lib/site.ts",

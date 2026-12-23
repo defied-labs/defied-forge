@@ -46,11 +46,10 @@ const PROVIDER: Partial<Record<ProjectConfig["database"], string>> = {
  * /api/auth route, client, sign-in/sign-up pages and the session on the home page.
  * The tables come from the matching schema module below.
  */
-const AUTH_ENV_TEST = "src/lib/auth-env.test.ts";
 const authFiles = (config: ProjectConfig) =>
   Object.fromEntries(
     Object.entries(TEMPLATE_FILES["auth-better-auth"]).filter(
-      ([path]) => path !== AUTH_ENV_TEST || config.addons.includes("vitest"),
+      ([path]) => !path.endsWith(".test.ts") || config.addons.includes("vitest"),
     ),
   );
 
@@ -59,7 +58,7 @@ export const authBetterAuth: Module = {
   when: (config) => config.auth === "better-auth" && PROVIDER[config.database] !== undefined,
   implements: () => ["auth:better-auth"],
   // Logic (lib, route, pages, hooks) is shared; the form, status and sign-out button are drawn by the UI library.
-  // auth-env.test.ts (the production guards' tests) ships only with Vitest, which runs it.
+  // Its tests (the production guards', the email sender's) ship only with Vitest, which runs them.
   files: (config) => ({ web: { ...authFiles(config), ...UI_LAYERS[config.ui].auth } }),
   // drizzle-orm: the adapter's peer, resolved from the web app (in a Turborepo the drivers live in @repo/db).
   packageJson: (config) => ({
@@ -91,6 +90,18 @@ export const authBetterAuth: Module = {
       example: "",
       description:
         "Comma-separated IPs/CIDR ranges (at least /8 IPv4, /32 IPv6) of every proxy that appends to x-forwarded-for, CDN included. In production this or AUTH_IP_HEADER is required (README, Deploying).",
+    },
+    {
+      key: "RESEND_API_KEY",
+      example: "",
+      description:
+        "Sends verification emails through Resend (https://resend.com/api-keys). Not set: they are printed to the server log, also in production (with a warning). Never commit the real value.",
+    },
+    {
+      key: "EMAIL_FROM",
+      example: "",
+      description:
+        "Sender of those emails, on a domain verified in Resend: hello@yourdomain.com or App <hello@yourdomain.com>. Required with RESEND_API_KEY.",
     },
     ...OAUTH_ENV,
   ],

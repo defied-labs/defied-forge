@@ -1,4 +1,5 @@
 import { findInvalidTrustedProxies, normalizeIP } from "@better-auth/core/utils/ip";
+import { emailEnvProblems } from "./email/send-email";
 
 /** A comma-separated variable as a list: undefined when it holds nothing but blanks and commas. */
 export const list = (value: string | undefined) => {
@@ -111,7 +112,12 @@ function originProblems(env: NodeJS.ProcessEnv): string[] {
  * secret too: Better Auth refuses its public default only when NODE_ENV says production at runtime.
  */
 export function authEnvProblems(env: NodeJS.ProcessEnv = process.env): string[] {
-  const problems = [...urlProblems(env.BETTER_AUTH_URL), ...secretProblems(env), ...originProblems(env)];
+  const problems = [
+    ...urlProblems(env.BETTER_AUTH_URL),
+    ...secretProblems(env),
+    ...originProblems(env),
+    ...emailEnvProblems(env),
+  ];
   const headers = list(env.AUTH_IP_HEADER) ?? [];
   const proxies = list(env.TRUSTED_PROXIES) ?? [];
   problems.push(...headerProblems(headers));

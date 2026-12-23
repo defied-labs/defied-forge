@@ -62,7 +62,8 @@ API through \`API_URL\` (see \`apps/web/src/lib/api.ts\`); add shared code as mo
 export const README_AUTH = `
 ## Authentication
 
-Better Auth with email and password: \`/sign-up\`, \`/sign-in\`, and the session on the home page.
+Better Auth with email and password: \`/sign-up\`, \`/sign-in\`, and the session on the home page. An email and
+password account signs in only after its email is verified (below).
 Server code reads the session with \`getAuth().api.getSession({ headers })\` from \`src/lib/auth.ts\`;
 client components use \`authClient\` from \`src/lib/auth-client.ts\`.
 
@@ -81,12 +82,32 @@ callback URL too: the dev server prints the exact URLs when it starts. A GitHub 
 URLs; Google wants each one listed. This follows the port only while \`BETTER_AUTH_URL\` is unset or still
 \`http://localhost:3000\`: a value you changed (port forwarding, \`https://localhost\`, a tunnel) is used as written.
 
-An account created with email and password is not linked to a GitHub/Google sign-in with the same email: emails
-aren't verified, so linking would hand the account to whoever registered the address first. Add email verification
-before relaxing \`accountLinking\` in \`src/lib/auth.ts\`.
+A GitHub/Google sign-in is linked to an email and password account with the same email only once that account's
+email is verified: before that, linking would hand the account to whoever registered the address first.
 
 In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`). Other providers Better Auth supports
 (Discord, Microsoft...) follow the same pattern in \`src/lib/oauth.ts\`.
+
+### Email
+
+Sign-up sends a link to verify the email address. Opening it verifies the address and lands on
+\`/sign-in?verified=1\` (\`&error=...\` when the link is expired or invalid), where the user signs in: a link that signed
+in by itself would let someone send you theirs and have you working in their account. Until then sign-in answers
+"Email not verified" (403), and \`authClient.sendVerificationEmail\` (the \`useResendVerification\` hook) sends a new
+link, at most 3 times per 10 minutes per client IP. Sign-up answers the same for an email that already has an
+account, so it doesn't tell who is registered (that address gets no email).
+
+Whoever asks, the app mails one address at most 3 times and everyone together at most 30 times per 10 minutes, at
+most 5 at once (\`src/lib/email/email-limits.ts\`, counters in the \`rate_limit\` table): rotating IPs can't turn it
+into a mail cannon. Past a limit the email is skipped silently, so raise \`EMAIL_LIMITS.total\` if you expect bursts of
+real sign-ups.
+
+- Without \`RESEND_API_KEY\` (the local \`.env\`), emails are printed to the server log: sign up, then open the link
+  from the terminal running \`dev\`.
+- With \`RESEND_API_KEY\` (https://resend.com/api-keys) and \`EMAIL_FROM\` (an address on a domain you verified in
+  Resend), they are sent through Resend. Another provider: add a sender in \`src/lib/email/send-email.ts\`.
+- Sending runs after the response, and a failed send is logged, never shown: a sign-up can't be timed or made to fail
+  differently for an existing account.
 
 ### Deploying
 
@@ -117,6 +138,9 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
   - The local \`.env\` says \`x-forwarded-for\`: fine on this machine, and accepted only while \`BETTER_AUTH_URL\` is on
     localhost (a production run here). On a server the app refuses it without \`TRUSTED_PROXIES\`: proxies append
     to it and clients can send their own, so anyone could pick a new IP on every request and never be limited.
+- \`RESEND_API_KEY\` and \`EMAIL_FROM\`: without the key the app still starts, prints a warning, and writes verification
+  links to its log, where anyone who reads the logs can use them to sign in. With the key, a missing or malformed
+  \`EMAIL_FROM\` stops it from starting.
 - Never serve \`next dev\` on a public URL: rate limiting and every check above are off under it. It refuses to start
   when \`BETTER_AUTH_URL\` isn't on localhost.
 - Never deploy a development build (\`next build --debug-prerender\`, or \`experimental.allowDevelopmentBuild\` in

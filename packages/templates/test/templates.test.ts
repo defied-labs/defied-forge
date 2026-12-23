@@ -567,7 +567,14 @@ describe("production: migrations on deploy, rate limits in the database", () => 
   it("Better Auth keeps its rate-limit counters in the database, with the table in both schemas", () => {
     const auth = generateProject(DEFAULT_STACK).tree.get("src/lib/auth.ts") ?? "";
     expect(auth).toMatch(/rateLimit: \{\s*enabled: process\.env\.NODE_ENV === "production",\s*storage: "database",/);
-    expect(auth).toContain('customRules: { "/**": countAuthEndpoints }');
+    // The resend rule first: Better Auth applies the first key that matches.
+    expect(auth).toContain(
+      'customRules: { "/send-verification-email": { window: 600, max: 3 }, "/**": countAuthEndpoints }',
+    );
+    expect(auth).toContain("requireEmailVerification: true");
+    // The link must not sign in: a link an attacker mails would sign the victim into the attacker's account.
+    expect(auth).toContain("autoSignInAfterVerification: false");
+    expect(auth).toContain("sendOnSignIn: false");
     expect(auth).toContain("endpoints = auth.api;");
     expect(auth).toContain("encryptOAuthTokens: true");
     expect(auth).toContain("hooks: { before: requestLimits }");
@@ -786,6 +793,15 @@ describe("tests shipped with the vitest addon", () => {
     const shipped = TEMPLATE_FILES["auth-better-auth"]["src/lib/auth-env.test.ts"];
     expect(shipped).toMatch(/from "\.\/auth-env"/);
     expect(tree.get(`${lib}/auth-env.test.ts`)).toBe(shipped);
+  });
+
+  it.each(LAYOUTS)("%s: an auth project ships the email sender's tests next to it", (layout) => {
+    const { tree } = generateProject({ ...AUTH_STACK, layout, addons: ["vitest"] });
+    const email = layout === "turborepo" ? "apps/web/src/lib/email" : "src/lib/email";
+    const shipped = TEMPLATE_FILES["auth-better-auth"]["src/lib/email/send-email.test.ts"];
+    expect(shipped).toMatch(/from "\.\/send-email"/);
+    expect(tree.get(`${email}/send-email.test.ts`)).toBe(shipped);
+    expect(tree.has(`${email}/send-email.ts`)).toBe(true);
   });
 
   it("without the vitest addon the test isn't shipped (vitest isn't installed)", () => {

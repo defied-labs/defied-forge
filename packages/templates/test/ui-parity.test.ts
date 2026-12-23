@@ -89,11 +89,12 @@ describe("auth form", () => {
       .map((name) => name.trim()) ?? [];
 
   it("the hook returns what the forms draw", () => {
-    expect(returned).toEqual(["copy: COPY[mode]", "error", "busy", "onSocial", "onSubmit"]);
+    expect(returned).toEqual(["copy: COPY[mode]", "error", "busy", "pendingVerification", "onSocial", "onSubmit"]);
   });
 
   it.each(UI_LIBRARIES)("%s draws every value the hook returns, and a button per OAuth provider", (ui) => {
     const form = UI_LAYERS[ui].auth["src/components/auth/auth-form.tsx"] ?? "";
+    // Not pendingVerification yet: the "check your inbox" screens that draw it come next; add it here with them.
     for (const name of ["copy", "error", "busy", "onSocial", "onSubmit"]) {
       expect(form, name).toMatch(new RegExp(`\\b${name}\\b[\\s\\S]*\\b${name}\\b`)); // destructured, then used
     }

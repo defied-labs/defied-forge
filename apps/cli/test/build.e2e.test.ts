@@ -22,6 +22,7 @@ import { afterAll, beforeAll, describe, expect, it, type RunnerTask } from "vite
 const BIN = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 const MINUTES = 60_000;
 const SKIP_DOCKER = process.env.FORGE_SKIP_DOCKER === "1";
+const PASSWORD = "correct horse battery staple";
 const FAKE_GITHUB = { GITHUB_CLIENT_ID: "forge-test-client", GITHUB_CLIENT_SECRET: "forge-test-secret" };
 const FAKE_GOOGLE = { GOOGLE_CLIENT_ID: "forge-test-google", GOOGLE_CLIENT_SECRET: "forge-test-google-secret" };
 const ARGS = (process.env.FORGE_BUILD_ARGS ?? "").split(/\s+/).filter(Boolean);
@@ -296,6 +297,30 @@ describe(`${JSON.stringify(config)}: repository`, () => {
 
 describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: running app`, () => {
   let base = "";
+  // next start's output: verification emails land here (no RESEND_API_KEY: the console sender).
+  let serverLog = "";
+
+  /** The verification link the console sender printed for `email`, waiting for after() to send it. */
+  async function verificationLink(email: string): Promise<string> {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const block = serverLog.split(`Email to ${email} `)[1];
+      const link = block && /https?:\/\/\S+\/api\/auth\/verify-email\?token=\S+/.exec(block)?.[0];
+      if (link) return link;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    throw new Error(`no verification email for ${email} in the server log:\n${serverLog.slice(-3000)}`);
+  }
+
+  /** Signs up, opens the emailed link (it signs no one in), then signs in with `headers`. Returns the session cookie. */
+  async function signUpVerified(email: string, headers: Record<string, string>, name = "Forge Test") {
+    const signUp = await authPost(base, "sign-up/email", { name, email, password: PASSWORD }, headers);
+    expect(signUp.status, await signUp.clone().text()).toBe(200);
+    const opened = await fetch(await verificationLink(email), { redirect: "manual", headers });
+    expect(opened.status, await opened.clone().text()).toBe(302);
+    const signIn = await authPost(base, "sign-in/email", { email, password: PASSWORD }, headers);
+    expect(signIn.status, await signIn.clone().text()).toBe(200);
+    return sessionCookie(signIn);
+  }
 
   beforeAll(async () => {
     await startDatabase();
@@ -317,17 +342,16 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
       env: env({ BETTER_AUTH_URL: base, ...FAKE_GITHUB, ...(apiUrl ? { API_URL: apiUrl } : {}) }),
       stdio: ["ignore", "pipe", "pipe"],
     });
-    let log = "";
     server.stdout?.on("data", (chunk: Buffer) => {
-      log += chunk.toString();
+      serverLog += chunk.toString();
     });
     server.stderr?.on("data", (chunk: Buffer) => {
-      log += chunk.toString();
+      serverLog += chunk.toString();
     });
     try {
       await waitForPage(`${base}/`, 60_000);
     } catch (error) {
-      throw new Error(`${(error as Error).message}\nnext start output:\n${log}`);
+      throw new Error(`${(error as Error).message}\nnext start output:\n${serverLog}`);
     }
   }, 10 * MINUTES);
 
@@ -382,27 +406,149 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
     },
   );
 
-  authIt("signs up, signs in, reads the session and shows it on the home page", async () => {
+  authIt("signs up, verifies the email from the link, signs in, reads the session and shows it", async () => {
     const email = `forge-${randomBytes(4).toString("hex")}@example.com`;
-    const password = "correct horse battery staple";
-    const signUp = await authPost(base, "sign-up/email", { name: "Forge Test", email, password });
+    const headers = { "x-forwarded-for": "198.18.6.1" };
+    // The callbackURL the sign-up form sends (VERIFIED_URL in use-auth-form.ts).
+    const signUp = await authPost(
+      base,
+      "sign-up/email",
+      { name: "Forge Test", email, password: PASSWORD, callbackURL: "/sign-in?verified=1" },
+      headers,
+    );
     expect(signUp.status, await signUp.clone().text()).toBe(200);
-    expect(((await signUp.json()) as { user: { email: string } }).user.email).toBe(email);
+    // Not signed in until the email is verified.
+    expect(await signUp.json()).toMatchObject({ token: null, user: { email, emailVerified: false } });
+    expect(sessionCookie(signUp)).not.toContain("session_token=");
 
-    const signIn = await authPost(base, "sign-in/email", { email, password });
+    const early = await authPost(base, "sign-in/email", { email, password: PASSWORD }, headers);
+    expect(early.status).toBe(403);
+    expect(await early.json()).toMatchObject({ code: "EMAIL_NOT_VERIFIED" });
+
+    // The link (console sender: the server log) verifies, then goes to the sign-in page. It signs no one in: a link
+    // an attacker mails to a victim would otherwise sign the victim into the attacker's account (login CSRF). The
+    // refused sign-in mailed nothing (sendOnSignIn off: new links only from the limited resend endpoint).
+    const link = await verificationLink(email);
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    expect(serverLog.split(`Email to ${email} `)).toHaveLength(2);
+    const opened = await fetch(link, { redirect: "manual", headers });
+    expect(opened.status).toBe(302);
+    expect(opened.headers.get("location")).toBe("/sign-in?verified=1");
+    expect(sessionCookie(opened)).not.toContain("session_token=");
+
+    const signIn = await authPost(base, "sign-in/email", { email, password: PASSWORD }, headers);
     expect(signIn.status).toBe(200);
     const cookie = sessionCookie(signIn);
-    expect(cookie).toContain("better-auth.session_token=");
-
     const session = await fetch(`${base}/api/auth/get-session`, { headers: { cookie, origin: base } });
-    expect(((await session.json()) as { user: { email: string } }).user.email).toBe(email);
-
+    expect(await session.json()).toMatchObject({ user: { email, emailVerified: true } });
     const home = await (await fetch(`${base}/`, { headers: { cookie } })).text();
     expect(home).toContain("Signed in as");
     expect(home).toContain(email);
 
-    const wrong = await authPost(base, "sign-in/email", { email, password: "not the password" });
+    const wrong = await authPost(base, "sign-in/email", { email, password: "not the password" }, headers);
     expect(wrong.status).toBe(401);
+  });
+
+  // Sign-up used to answer 422 "already exists": anyone could test which emails have an account.
+  authIt("sign-up answers the same for an email that already has an account, and mails it nothing", async () => {
+    const email = `forge-${randomBytes(4).toString("hex")}@example.com`;
+    const first = await authPost(
+      base,
+      "sign-up/email",
+      { name: "A", email, password: PASSWORD },
+      {
+        "x-forwarded-for": "198.18.6.2",
+      },
+    );
+    const again = await authPost(
+      base,
+      "sign-up/email",
+      { name: "A", email, password: "another password 123" },
+      {
+        "x-forwarded-for": "198.18.6.3",
+      },
+    );
+    expect([first.status, again.status]).toEqual([200, 200]);
+    type SignUpBody = { token: unknown; user: Record<string, unknown> };
+    const shape = (body: SignUpBody) => ({
+      token: body.token,
+      user: Object.keys(body.user).sort(),
+      email: body.user.email,
+      emailVerified: body.user.emailVerified,
+    });
+    expect(shape((await again.json()) as SignUpBody)).toEqual(shape((await first.json()) as SignUpBody));
+    await verificationLink(email);
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    expect(serverLog.split(`Email to ${email} `)).toHaveLength(2);
+  });
+
+  authIt("a made-up or tampered verification link signs no one in", async () => {
+    const email = `forge-${randomBytes(4).toString("hex")}@example.com`;
+    await authPost(
+      base,
+      "sign-up/email",
+      { name: "T", email, password: PASSWORD, callbackURL: "/sign-in?verified=1" },
+      { "x-forwarded-for": "198.18.6.4" },
+    );
+    const link = await verificationLink(email);
+    for (const forged of [
+      `${base}/api/auth/verify-email?token=made-up&callbackURL=%2Fsign-in%3Fverified%3D1`,
+      link.replace(/token=./, "token=x"),
+    ]) {
+      const opened = await fetch(forged, { redirect: "manual" });
+      expect(opened.status, forged).toBe(302);
+      // The sign-in page gets the error code next to verified=1 (the contract for the "check your inbox" screens).
+      expect(opened.headers.get("location"), forged).toMatch(/^\/sign-in\?verified=1&error=[A-Z_]+$/);
+      expect(sessionCookie(opened)).not.toContain("session_token=");
+    }
+  });
+
+  // The resend endpoint takes any email without a session: it mails whoever owns it, so it's limited hard.
+  authIt(
+    "resending a link answers the same for any email and is limited to 3 per 10 minutes",
+    async () => {
+      const email = `forge-${randomBytes(4).toString("hex")}@example.com`;
+      await authPost(
+        base,
+        "sign-up/email",
+        { name: "R", email, password: PASSWORD },
+        { "x-forwarded-for": "198.18.6.5" },
+      );
+      await verificationLink(email);
+      const headers = { "x-forwarded-for": "198.18.6.6" };
+      const resend = (address: string) =>
+        authPost(base, "send-verification-email", { email: address, callbackURL: "/" }, headers);
+      const unknown = await resend(`nobody-${randomBytes(4).toString("hex")}@example.com`);
+      const known = await resend(email);
+      expect([unknown.status, known.status]).toEqual([200, 200]);
+      expect(await unknown.json()).toEqual(await known.json());
+      for (let attempt = 0; attempt < 40 && serverLog.split(`Email to ${email} `).length < 3; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      expect(serverLog.split(`Email to ${email} `)).toHaveLength(3);
+      expect((await resend(email)).status).toBe(200);
+      expect((await resend(email)).status).toBe(429);
+      // Better Auth's own default (3 per minute) would let it through again by now: this rule's window is 10 minutes.
+      await new Promise((resolve) => setTimeout(resolve, 61_000));
+      expect((await resend(email)).status).toBe(429);
+      // Sign-up + 2 resends = 3 emails to this address in 10 minutes (EMAIL_LIMITS.perAddress). Another IP gets the
+      // same 200, but the address gets no 4th email: changing IPs doesn't flood one inbox.
+      const other = await authPost(
+        base,
+        "send-verification-email",
+        { email, callbackURL: "/sign-in?verified=1" },
+        { "x-forwarded-for": "198.18.6.7" },
+      );
+      expect(other.status).toBe(200);
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      expect(serverLog.split(`Email to ${email} `)).toHaveLength(4);
+      expect(serverLog).toContain("Verification email not sent: the limit for this address");
+    },
+    3 * MINUTES,
+  );
+
+  authIt("next start says verification links go to the log when RESEND_API_KEY isn't set", () => {
+    expect(serverLog).toContain("RESEND_API_KEY isn't set: verification links are printed to this server log");
   });
 
   // Submitted before the page's JS loads (slow network, Enter pressed early), a form without method="post" is a GET:
@@ -489,13 +635,8 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
   authIt("a session keeps at most 512 characters of the User-Agent", async () => {
     const email = `forge-${randomBytes(4).toString("hex")}@example.com`;
     const userAgent = `Forge/${"u".repeat(15_000)}`;
-    const signUp = await authPost(
-      base,
-      "sign-up/email",
-      { name: "Agent", email, password: "correct horse battery staple" },
-      { "x-forwarded-for": "198.18.5.3", "user-agent": userAgent },
-    );
-    expect(signUp.status, await signUp.clone().text()).toBe(200);
+    // The session is created when the emailed link is opened: that request carries the User-Agent.
+    await signUpVerified(email, { "x-forwarded-for": "198.18.5.3", "user-agent": userAgent }, "Agent");
     const stored = sqlScalar(
       `select length(s.user_agent) from session s join "user" u on u.id = s.user_id where u.email = '${email}'`,
     );
