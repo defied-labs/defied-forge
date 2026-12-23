@@ -183,3 +183,10 @@ export const README_LINT = (ui: UiLibrary) => `
 
 Biome: \`lint\` checks, \`format\` fixes. ${UI_LINT_NOTE[ui]}
 `;
+
+export const README_AGENTS = `
+## AI coding agents
+
+\`AGENTS.md\` tells AI coding agents (Codex, Cursor, Copilot, and Claude Code through \`CLAUDE.md\`) how to work in this
+project: the commands, where things live and the rules that keep it safe. Update it when the project changes.
+`;

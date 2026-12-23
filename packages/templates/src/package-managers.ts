@@ -11,6 +11,12 @@ export type PackageManagerProfile = Readonly<{
   installCommand: string;
   /** Prefix that runs a package.json script: `${run} build`. */
   run: string;
+  /** Plain install, as a person types it (AGENTS.md); CI and Docker use installCommand. */
+  install: string;
+  /** Runs a binary of an installed dependency: `${exec} shadcn add button`. */
+  exec: string;
+  /** Downloads and runs a package that isn't a dependency: `${dlx} @defied/prism-cli add button`. */
+  dlx: string;
   /** Dockerfile lines that make the package manager available in the node:22-alpine base stage. */
   dockerSetup: string;
   /** GitHub Actions steps after checkout that install Node (and the package manager). */
@@ -40,6 +46,9 @@ export const PACKAGE_MANAGERS: Readonly<Record<PackageManager, PackageManagerPro
     lockfile: "pnpm-lock.yaml",
     installCommand: ifLockfile("pnpm-lock.yaml", "pnpm install --frozen-lockfile", "pnpm install --no-frozen-lockfile"),
     run: "pnpm",
+    install: "pnpm install",
+    exec: "pnpm exec",
+    dlx: "pnpm dlx",
     dockerSetup: "RUN corepack enable",
     ciSetup: `# Reads the pnpm version from package.json "packageManager".
 - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -56,6 +65,9 @@ ${SETUP_NODE}`,
       `npx --yes npm@${NPM_VERSION} install`,
     ),
     run: "npm run",
+    install: "npm install",
+    exec: "npx",
+    dlx: "npx",
     dockerSetup: "",
     ciSetup: SETUP_NODE,
     composeRun: (script, ...args) => json(["npm", "run", script, ...(args.length > 0 ? ["--", ...args] : [])]),
@@ -65,6 +77,9 @@ ${SETUP_NODE}`,
     lockfile: "bun.lock",
     installCommand: ifLockfile("bun.lock", "bun install --frozen-lockfile", "bun install"),
     run: "bun run",
+    install: "bun install",
+    exec: "bunx",
+    dlx: "bunx",
     // Bun installs and runs scripts; Next itself still runs on Node, which the image already has.
     dockerSetup: `RUN npm install --global bun@${BUN_VERSION}`,
     ciSetup: `${SETUP_NODE}

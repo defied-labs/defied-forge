@@ -135,7 +135,7 @@ describe("Wizard", () => {
           ui: "shadcn",
           database: "none",
           auth: "none",
-          addons: ["docker", "github-actions", "vitest"],
+          addons: ["docker", "github-actions", "vitest", "agent-rules"],
           lint: "eslint",
           packageManager: "npm",
         },

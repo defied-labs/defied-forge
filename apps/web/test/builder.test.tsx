@@ -63,12 +63,14 @@ describe("Builder", () => {
   it("keeps addons in canonical order and writes none when empty", async () => {
     const user = setup();
     await user.click(screen.getByLabelText(/^Docker/));
-    expect(commandText()).toContain("--addons github-actions,vitest");
+    expect(commandText()).toContain("--addons github-actions,vitest,agent-rules");
     await user.click(screen.getByLabelText(/^Docker/));
-    expect(commandText()).toContain("--addons docker,github-actions,vitest");
+    expect(commandText()).toContain("--addons docker,github-actions,vitest,agent-rules");
     await user.click(screen.getByLabelText(/^Docker/));
     await user.click(screen.getByLabelText(/^GitHub Actions/));
     await user.click(screen.getByLabelText(/^Vitest/));
+    expect(commandText()).toContain("--addons agent-rules");
+    await user.click(screen.getByLabelText(/^Agent rules/));
     expect(commandText()).toContain("--addons none");
   });
 

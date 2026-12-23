@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { LINTERS, PACKAGE_MANAGERS, projectConfigSchema } from "@defied-forge/stack-config";
+import { ADDONS, LINTERS, PACKAGE_MANAGERS, projectConfigSchema } from "@defied-forge/stack-config";
 import { BUN_VERSION } from "@defied-forge/templates";
 import { describe, expect, it } from "vitest";
 import { matrixConfigs, SHARDS, STACK_TEST_ARGS, stackFlags } from "../scripts/matrix.js";
@@ -10,10 +10,10 @@ const stackKey = (config: { layout: string; backend: string; database: string; a
   [config.layout, config.backend, config.database, config.auth].join("/");
 
 describe("build matrix", () => {
-  it("weekly is every one of the 3600 combinations, each valid and distinct", () => {
+  it("weekly is every one of the 7200 combinations, each valid and distinct", () => {
     const weekly = matrixConfigs("weekly");
-    expect(weekly).toHaveLength(3600);
-    expect(new Set(weekly.map(stackFlags)).size).toBe(3600);
+    expect(weekly).toHaveLength(7200);
+    expect(new Set(weekly.map(stackFlags)).size).toBe(7200);
     for (const config of weekly) expect(projectConfigSchema.safeParse(config).success).toBe(true);
   });
 
@@ -21,7 +21,7 @@ describe("build matrix", () => {
     const nightly = matrixConfigs("nightly");
     expect(nightly).toHaveLength(100);
     for (const config of nightly) expect(projectConfigSchema.safeParse(config).success).toBe(true);
-    const full = nightly.filter((config) => config.addons.length === 3);
+    const full = nightly.filter((config) => config.addons.length === ADDONS.length);
     expect(new Set(full.map((config) => `${stackKey(config)}:${config.packageManager}`)).size).toBe(
       25 * PACKAGE_MANAGERS.length,
     );

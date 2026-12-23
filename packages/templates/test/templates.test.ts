@@ -57,6 +57,7 @@ describe("golden: the default stack", () => {
       "addon/docker",
       "addon/github-actions",
       "addon/vitest",
+      "addon/agent-rules",
     ]);
     expect(pending).toEqual([]);
   });
@@ -292,18 +293,19 @@ const IMPLEMENTED_ALWAYS = [
   "addon:docker",
   "addon:github-actions",
   "addon:vitest",
+  "addon:agent-rules",
 ];
 
 describe("every combination", () => {
   const configs = allConfigs();
 
-  it("covers the full 3600-combination space", () => {
+  it("covers the full 7200-combination space", () => {
     expect(configs).toHaveLength(
       25 * UI_LIBRARIES.length * 2 ** ADDONS.length * LINTERS.length * PACKAGE_MANAGERS.length,
     );
   });
 
-  // 3600 generations: ~1.3s locally, >5s on CI runners where turbo runs every package's tasks at once.
+  // 7200 generations: ~2.6s locally, >5s on CI runners where turbo runs every package's tasks at once.
   it("generates without a GeneratorError, with no leftover markers, and reports pending honestly", () => {
     const leftover = /forge:slot|__[a-z][a-zA-Z0-9]*__/;
     // Exact, against a hand-kept list: a module claiming more than it generates fails here.

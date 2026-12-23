@@ -320,6 +320,58 @@ npm-debug.log*
 pnpm-debug.log*
 .DS_Store
 ",
+  "AGENTS.md": "# Working in this repository
+
+Instructions for AI coding agents (Codex, Cursor, Copilot, Claude Code through \`CLAUDE.md\`) working in this
+repository. Defied Forge generated the project; \`forge.json\` records the stack. Keep this file current when you
+change how the project is built, tested or laid out: the next agent reads it before anything else.
+
+## Commands
+
+Run these from the repository root.
+
+- \`pnpm install\` installs the dependencies.
+- \`pnpm dev\` starts the app on http://localhost:3000.
+- \`pnpm build\` builds for production; \`pnpm start\` serves the build.
+- \`pnpm check-types\` generates the route types and runs the type checker.
+- \`pnpm lint\` checks lint and formatting (Biome); \`pnpm format\` fixes what it can.
+- \`pnpm test\` runs the tests once (Vitest).
+- \`pnpm db:migrate\` applies the migrations; \`pnpm db:generate\` writes one after a schema change.
+- \`docker compose up -d db\` starts a local Postgres that matches \`DATABASE_URL\` in \`.env\`.
+
+Before you call a change done, run \`pnpm lint\`, \`pnpm check-types\`, \`pnpm test\`, \`pnpm build\` and fix everything they report.
+
+## Where things live
+
+- \`src/app\`: pages, layouts and route handlers (Next.js App Router).
+- \`src/app/api\`: the API, as Next.js route handlers.
+- \`src/components\`: React components; \`src/components/ui\`: the Defied Prism components.
+- \`src/lib\`: code shared by pages and route handlers.
+- \`src/db/schema.ts\`: the tables (Drizzle ORM, PostgreSQL); \`drizzle/\`: the migrations (\`drizzle.config.ts\` configures them).
+- \`src/lib/auth.ts\`: Better Auth on the server; \`src/lib/auth-client.ts\`: in client components; \`src/components/auth\`: the forms and their hooks; \`src/app/(auth)\`: the sign-in and sign-up pages.
+- \`.env.example\`: every environment variable the project reads, with example values. Add new ones there too; the real values go in \`.env\` at the repository root.
+
+## Rules
+
+- TypeScript is strict. Fix type errors instead of silencing them with \`any\` or \`@ts-ignore\`.
+- Pages and layouts are Server Components by default. Add \`"use client"\` only to components that need state,
+  effects or browser APIs, and never import server-only code (database, secrets) into them.
+- Never print, log or commit a secret. \`.env\` is local and gitignored; it never goes in an image or the repository.
+- \`src/components/ui\` is Defied Prism, copied in as source. Import from \`@/components/ui\`. For a component it doesn't have yet, run \`pnpm dlx @defied/prism-cli@0.5.1 add <name>\` before writing one by hand (that version made the components here).
+- Don't disable a lint rule or add an exclusion to make a check pass: fix the code.
+- Tests sit next to the code as \`*.test.ts\`. Add or update tests with every change; a test must fail when the behaviour it covers breaks.
+- Change tables in \`src/db/schema.ts\`, run \`pnpm db:generate\` and commit the new migration with the change. Apply migrations with \`pnpm db:migrate\`, never \`pnpm db:push\`: it changes the database without a migration, and the next migrate then fails on tables that already exist.
+- Query through Drizzle. For raw SQL use its \`sql\` template tag, never string concatenation.
+- Don't run \`drizzle-kit studio\`: any website open in the browser can send it SQL.
+- Read the session on the server in two steps, \`const requestHeaders = await headers();\` and then \`getAuth().api.getSession({ headers: requestHeaders })\`: awaiting \`headers()\` first keeps \`next build\` from creating Better Auth while it prerenders (it refuses to start without its secret). Check the session in every route handler and server action that needs a user, and never trust a user id the client sends.
+- In production the app refuses to start with unsafe auth settings (\`src/lib/auth-env.ts\`, run by \`src/instrumentation.ts\`). Fix the environment; don't loosen the checks.
+- Keep \`requireEmailVerification: true\` and \`autoSignInAfterVerification: false\` in \`src/lib/auth.ts\`: without them, a GitHub or Google sign-in could take over an unverified account, and a verification link could sign someone into an attacker's account.
+- The rate and size limits (\`src/lib/auth-rate-limit.ts\`, \`src/lib/auth-hooks.ts\`, \`src/lib/body-limit.ts\`, \`src/lib/email/email-limits.ts\`) are deliberate. Keep them, and give new public endpoints limits of their own.
+- \`compose.yaml\` is for local runs: its ports listen on 127.0.0.1 only. Secrets never go in \`Dockerfile\` or the image; they are passed at runtime.
+- \`.github/workflows/ci.yml\` runs the checks above on every push and pull request. Keep it in step with the scripts, and pin any new action to a full commit SHA like the existing ones.
+",
+  "CLAUDE.md": "@AGENTS.md
+",
   "Dockerfile": "# syntax=docker/dockerfile:1
 # Production image: Next.js standalone output on Node 22, running as a non-root user.
 
@@ -494,6 +546,11 @@ Commit \`pnpm-lock.yaml\` so CI installs exactly what you tested.
 ## Tests
 
 Vitest: \`test\` runs the suite once, \`test:watch\` reruns on change. Tests live next to the code as \`*.test.ts\`.
+
+## AI coding agents
+
+\`AGENTS.md\` tells AI coding agents (Codex, Cursor, Copilot, and Claude Code through \`CLAUDE.md\`) how to work in this
+project: the commands, where things live and the rules that keep it safe. Update it when the project changes.
 
 ## License
 
@@ -1322,6 +1379,7 @@ const INCLUDED = [
   "Dockerfile and compose.yaml",
   "GitHub Actions CI",
   "Vitest unit tests",
+  "AGENTS.md for AI coding agents",
 ];
 
 export default function Home() {
@@ -3337,6 +3395,7 @@ const INCLUDED = [
   "Dockerfile and compose.yaml",
   "GitHub Actions CI",
   "Vitest unit tests",
+  "AGENTS.md for AI coding agents",
 ];
 
 export default function Home() {
@@ -3381,6 +3440,8 @@ exports[`golden: the default stack > produces exactly this file list 1`] = `
   ".gitattributes",
   ".github/workflows/ci.yml",
   ".gitignore",
+  "AGENTS.md",
+  "CLAUDE.md",
   "Dockerfile",
   "README.md",
   "biome.json",
@@ -3550,6 +3611,58 @@ next-env.d.ts
 npm-debug.log*
 pnpm-debug.log*
 .DS_Store
+",
+  "AGENTS.md": "# Working in this repository
+
+Instructions for AI coding agents (Codex, Cursor, Copilot, Claude Code through \`CLAUDE.md\`) working in this
+repository. Defied Forge generated the project; \`forge.json\` records the stack. Keep this file current when you
+change how the project is built, tested or laid out: the next agent reads it before anything else.
+
+## Commands
+
+Run these from the repository root.
+
+- \`pnpm install\` installs the dependencies.
+- \`pnpm dev\` starts the app on http://localhost:3000.
+- \`pnpm build\` builds for production; \`pnpm start\` serves the build.
+- \`pnpm check-types\` generates the route types and runs the type checker.
+- \`pnpm lint\` checks lint and formatting (Biome); \`pnpm format\` fixes what it can.
+- \`pnpm test\` runs the tests once (Vitest).
+- \`pnpm db:migrate\` applies the migrations; \`pnpm db:generate\` writes one after a schema change.
+- \`docker compose up -d db\` starts a local Postgres that matches \`DATABASE_URL\` in \`.env\`.
+
+Before you call a change done, run \`pnpm lint\`, \`pnpm check-types\`, \`pnpm test\`, \`pnpm build\` and fix everything they report.
+
+## Where things live
+
+- \`src/app\`: pages, layouts and route handlers (Next.js App Router).
+- \`src/app/api\`: the API, as Next.js route handlers.
+- \`src/components\`: React components; \`src/components/ui\`: the shadcn/ui components.
+- \`src/lib\`: code shared by pages and route handlers.
+- \`src/db/schema.ts\`: the tables (Drizzle ORM, PostgreSQL); \`drizzle/\`: the migrations (\`drizzle.config.ts\` configures them).
+- \`src/lib/auth.ts\`: Better Auth on the server; \`src/lib/auth-client.ts\`: in client components; \`src/components/auth\`: the forms and their hooks; \`src/app/(auth)\`: the sign-in and sign-up pages.
+- \`.env.example\`: every environment variable the project reads, with example values. Add new ones there too; the real values go in \`.env\` at the repository root.
+
+## Rules
+
+- TypeScript is strict. Fix type errors instead of silencing them with \`any\` or \`@ts-ignore\`.
+- Pages and layouts are Server Components by default. Add \`"use client"\` only to components that need state,
+  effects or browser APIs, and never import server-only code (database, secrets) into them.
+- Never print, log or commit a secret. \`.env\` is local and gitignored; it never goes in an image or the repository.
+- \`src/components/ui\` is shadcn/ui, copied in as source. Import each component from its file (\`@/components/ui/button\`). For one it doesn't have yet, run \`pnpm exec shadcn add <name>\` before writing one by hand.
+- Don't disable a lint rule or add an exclusion to make a check pass: fix the code.
+- Tests sit next to the code as \`*.test.ts\`. Add or update tests with every change; a test must fail when the behaviour it covers breaks.
+- Change tables in \`src/db/schema.ts\`, run \`pnpm db:generate\` and commit the new migration with the change. Apply migrations with \`pnpm db:migrate\`, never \`pnpm db:push\`: it changes the database without a migration, and the next migrate then fails on tables that already exist.
+- Query through Drizzle. For raw SQL use its \`sql\` template tag, never string concatenation.
+- Don't run \`drizzle-kit studio\`: any website open in the browser can send it SQL.
+- Read the session on the server in two steps, \`const requestHeaders = await headers();\` and then \`getAuth().api.getSession({ headers: requestHeaders })\`: awaiting \`headers()\` first keeps \`next build\` from creating Better Auth while it prerenders (it refuses to start without its secret). Check the session in every route handler and server action that needs a user, and never trust a user id the client sends.
+- In production the app refuses to start with unsafe auth settings (\`src/lib/auth-env.ts\`, run by \`src/instrumentation.ts\`). Fix the environment; don't loosen the checks.
+- Keep \`requireEmailVerification: true\` and \`autoSignInAfterVerification: false\` in \`src/lib/auth.ts\`: without them, a GitHub or Google sign-in could take over an unverified account, and a verification link could sign someone into an attacker's account.
+- The rate and size limits (\`src/lib/auth-rate-limit.ts\`, \`src/lib/auth-hooks.ts\`, \`src/lib/body-limit.ts\`, \`src/lib/email/email-limits.ts\`) are deliberate. Keep them, and give new public endpoints limits of their own.
+- \`compose.yaml\` is for local runs: its ports listen on 127.0.0.1 only. Secrets never go in \`Dockerfile\` or the image; they are passed at runtime.
+- \`.github/workflows/ci.yml\` runs the checks above on every push and pull request. Keep it in step with the scripts, and pin any new action to a full commit SHA like the existing ones.
+",
+  "CLAUDE.md": "@AGENTS.md
 ",
   "Dockerfile": "# syntax=docker/dockerfile:1
 # Production image: Next.js standalone output on Node 22, running as a non-root user.
@@ -3726,6 +3839,11 @@ Commit \`pnpm-lock.yaml\` so CI installs exactly what you tested.
 ## Tests
 
 Vitest: \`test\` runs the suite once, \`test:watch\` reruns on change. Tests live next to the code as \`*.test.ts\`.
+
+## AI coding agents
+
+\`AGENTS.md\` tells AI coding agents (Codex, Cursor, Copilot, and Claude Code through \`CLAUDE.md\`) how to work in this
+project: the commands, where things live and the rules that keep it safe. Update it when the project changes.
 
 ## License
 
@@ -4707,6 +4825,7 @@ const INCLUDED = [
   "Dockerfile and compose.yaml",
   "GitHub Actions CI",
   "Vitest unit tests",
+  "AGENTS.md for AI coding agents",
 ];
 
 export default function Home() {
@@ -6481,6 +6600,8 @@ exports[`golden: the default stack with shadcn/ui > produces exactly this file l
   ".gitattributes",
   ".github/workflows/ci.yml",
   ".gitignore",
+  "AGENTS.md",
+  "CLAUDE.md",
   "Dockerfile",
   "README.md",
   "biome.json",

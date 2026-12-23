@@ -833,9 +833,16 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
   );
 
   it(
-    "`next dev` under an AI coding agent writes no AGENTS.md (agentRules: false)",
+    "`next dev` under an AI coding agent writes no rules of its own (agentRules: false)",
     async () => {
-      // Next 16 writes AGENTS.md into the app when @vercel/detect-agent sees an agent (AI_AGENT, CLAUDECODE...).
+      // Next 16 writes AGENTS.md into the app when @vercel/detect-agent sees an agent (AI_AGENT, CLAUDECODE...). With
+      // the agent-rules addon the project ships its own at the root: Next must leave it (and CLAUDE.md) as generated.
+      const ruleFiles = [...new Set([app, join(app, webDir)])].flatMap((dir) =>
+        ["AGENTS.md", "CLAUDE.md"].map((name) => join(dir, name)),
+      );
+      const read = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : null);
+      const before = ruleFiles.map(read);
+      expect(before.filter((content) => content !== null)).toHaveLength(config.addons.includes("agent-rules") ? 2 : 0);
       const port = await freePort();
       const dev = spawnNext(["dev", "--port", String(port)], {
         cwd: join(app, webDir),
@@ -853,9 +860,7 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
         await waitForPage(`http://127.0.0.1:${port}/`, 3 * MINUTES).catch((error: Error) => {
           throw new Error(`${error.message}\nnext dev output:\n${log}`);
         });
-        for (const dir of new Set([app, join(app, webDir)])) {
-          expect(existsSync(join(dir, "AGENTS.md")), `${dir}\nnext dev output:\n${log}`).toBe(false);
-        }
+        expect(ruleFiles.map(read), `next dev output:\n${log}`).toEqual(before);
         expect(log).not.toContain("for AI agents");
       } finally {
         await stopProcessTree(dev);

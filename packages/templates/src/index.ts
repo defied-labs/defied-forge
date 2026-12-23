@@ -1,6 +1,6 @@
 import { type GenerateResult, generate, type Module } from "@defied-forge/generator";
 import type { ProjectConfig } from "@defied-forge/stack-config";
-import { addonDocker, addonGithubActions, addonVitest } from "./modules/addons";
+import { addonAgentRules, addonDocker, addonGithubActions, addonVitest } from "./modules/addons";
 import { authBetterAuth, authSchemaPg, authSchemaSqlite } from "./modules/auth-better-auth";
 import { backendHono, backendHonoServer, backendNestjs, backendNext } from "./modules/backends";
 import { base } from "./modules/base";
@@ -39,6 +39,7 @@ export const MODULES: readonly Module[] = [
   addonDocker,
   addonGithubActions,
   addonVitest,
+  addonAgentRules,
 ];
 
 /** The generator wired to this package's modules and versions catalog. Pure: no I/O. */

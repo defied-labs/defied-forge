@@ -47,6 +47,7 @@ const addonLabels: Labels<Addon> = {
   docker: { label: "Docker", hint: "Dockerfile + docker-compose" },
   "github-actions": { label: "GitHub Actions", hint: "CI: lint, type check, test, build" },
   vitest: { label: "Vitest", hint: "Test runner with example tests" },
+  "agent-rules": { label: "Agent rules", hint: "AGENTS.md for AI coding agents (+ CLAUDE.md)" },
 };
 const uiLabels: Labels<(typeof UI_LIBRARIES)[number]> = {
   prism: { label: "Defied Prism", hint: "Recommended, Tailwind CSS" },

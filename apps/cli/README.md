@@ -33,7 +33,7 @@ Requires Node.js 22.12 or later.
 | `--ui` | `prism` (default), `shadcn` |
 | `--db` | `postgres-drizzle`, `sqlite-drizzle`, `none` |
 | `--auth` | `better-auth` (needs a database), `none` |
-| `--addons` | comma-separated: `docker`, `github-actions`, `vitest`, or `none` |
+| `--addons` | comma-separated: `docker`, `github-actions`, `vitest`, `agent-rules`, or `none` |
 | `--lint` | `biome`, `eslint`, `none` |
 | `--pm` | `pnpm`, `npm`, `bun` |
 | `--git` / `--no-git` | initialize a repository with one commit (default: on) |

@@ -1,8 +1,9 @@
 import type { Module } from "@defied-forge/generator";
 import type { ProjectConfig } from "@defied-forge/stack-config";
+import { agentsSlots } from "../agent-rules";
 import { TEMPLATE_FILES } from "../generated/files";
 import { PACKAGE_MANAGERS } from "../package-managers";
-import { README_CI, README_DOCKER, README_TESTS } from "../readme";
+import { README_AGENTS, README_CI, README_DOCKER, README_TESTS } from "../readme";
 
 const STANDALONE = '// Self-contained server in .next/standalone, used by the Dockerfile.\noutput: "standalone",';
 
@@ -79,4 +80,17 @@ export const addonVitest: Module = {
     web: { scripts: { test: "vitest run", "test:watch": "vitest" }, devDependencies: ["vitest", "vite"] },
   },
   slots: { "home-included": '"Vitest unit tests",', "readme-sections": README_TESTS },
+};
+
+/** Agent rules: AGENTS.md (commands, layout and rules for this stack) and a CLAUDE.md that imports it. */
+export const addonAgentRules: Module = {
+  id: "addon/agent-rules",
+  when: (config) => config.addons.includes("agent-rules"),
+  implements: () => ["addon:agent-rules"],
+  files: { root: TEMPLATE_FILES["addon-agent-rules"] },
+  slots: (config) => ({
+    "home-included": '"AGENTS.md for AI coding agents",',
+    "readme-sections": README_AGENTS,
+    ...agentsSlots(config),
+  }),
 };

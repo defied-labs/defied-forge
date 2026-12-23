@@ -27,7 +27,7 @@ import {
 
 type MatrixSet = "nightly" | "weekly";
 
-/** Jobs per set: nightly 100 stacks -> 2 per job; weekly 3600 -> 15 per job (GitHub allows 256 jobs per matrix). */
+/** Jobs per set: nightly 100 stacks -> 2 per job; weekly 7200 -> 30 per job (GitHub allows 256 jobs per matrix). */
 export const SHARDS: Readonly<Record<MatrixSet, number>> = { nightly: 50, weekly: 240 };
 
 const ADDON_SETS: readonly Addon[][] = Array.from({ length: 2 ** ADDONS.length }, (_, mask) =>
@@ -59,7 +59,7 @@ function stacks(): Pick<ProjectConfig, "layout" | "backend" | "database" | "auth
 
 /**
  * nightly (100): every stack x every package manager with all addons, linters and UI libraries cycled so each
- * stack sees every linter and both libraries; plus every stack with no addons on pnpm. weekly (3600): every combination.
+ * stack sees every linter and both libraries; plus every stack with no addons on pnpm. weekly (7200): every combination.
  */
 export function matrixConfigs(set: MatrixSet): ProjectConfig[] {
   const all = stacks();

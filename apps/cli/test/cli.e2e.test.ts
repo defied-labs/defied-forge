@@ -124,7 +124,7 @@ describe("forge create (built CLI, no TTY)", () => {
       ui: "prism",
       database: "postgres-drizzle",
       auth: "better-auth",
-      addons: ["docker", "github-actions", "vitest"],
+      addons: ["docker", "github-actions", "vitest", "agent-rules"],
       lint: "biome",
       packageManager: "bun",
     });

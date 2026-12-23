@@ -60,9 +60,9 @@ import {
 // ---------------------------------------------------------------------------------------------------------------
 
 describe("generators", () => {
-  it("enumerates exactly the 3600 configs the schema accepts, out of 5184 combinations", () => {
-    expect(ALL_CANDIDATES).toHaveLength(5184);
-    expect(VALID).toHaveLength(3600);
+  it("enumerates exactly the 7200 configs the schema accepts, out of 10368 combinations", () => {
+    expect(ALL_CANDIDATES).toHaveLength(10368);
+    expect(VALID).toHaveLength(7200);
   });
 
   it("keeps VALID_VALUES valid, INVALID_VALUES invalid and unknown keys unknown", () => {
@@ -99,7 +99,7 @@ describe("generators", () => {
 // ---------------------------------------------------------------------------------------------------------------
 
 describe("round trip", () => {
-  it("reads back every config the schema accepts, with every run option combination (3600 x 4), also via a string", () => {
+  it("reads back every config the schema accepts, with every run option combination (7200 x 4), also via a string", () => {
     const found = violations(
       VALID.flatMap((config) => RUN_COMBOS.map((run) => ({ config, run }))),
       ({ config, run }) => {
@@ -138,7 +138,7 @@ describe("round trip", () => {
     const selections = orders(ADDONS).filter(
       (list, i, all) => all.findIndex((other) => canon(other) === canon(list)) === i,
     );
-    expect(selections).toHaveLength(16);
+    expect(selections).toHaveLength(65);
     const found = violations(selections, (addons) => {
       const config = { ...VALID[0], addons } as ProjectConfig;
       const back = configFromSearchParams(searchParamsFromConfig(config));
