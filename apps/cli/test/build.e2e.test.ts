@@ -595,7 +595,7 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
           `http://127.0.0.1:${port}`,
           "sign-in/social",
           { provider: "github", callbackURL: "/" },
-          { origin: configured },
+          { origin: configured, "x-forwarded-for": "198.18.3.1" },
         );
         expect(github.status, `${await github.clone().text()}\n${server.log()}`).toBe(200);
         const { url } = (await github.json()) as { url: string };
@@ -616,6 +616,8 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
       const origin = "http://localhost:3000";
       const server = startNext(port, { BETTER_AUTH_URL: origin, ...FAKE_GOOGLE });
       const serverBase = `http://127.0.0.1:${port}`;
+      // A client IP of its own: rate-limit counters are in the shared database, and earlier tests post to this path.
+      const headers = { origin, "x-forwarded-for": "198.18.3.2" };
       try {
         await waitForPage(`${serverBase}/`, 60_000).catch((error: Error) => {
           throw new Error(`${error.message}\nnext start output:\n${server.log()}`);
@@ -624,7 +626,7 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
           serverBase,
           "sign-in/social",
           { provider: "google", callbackURL: "/", idToken: { token: "not-a-real-id-token" } },
-          { origin },
+          headers,
         );
         // Without the option this is 401 "Invalid token": Better Auth tried to verify it.
         expect(posted.status, `${await posted.clone().text()}\n${server.log()}`).toBe(404);
@@ -633,7 +635,7 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
           serverBase,
           "sign-in/social",
           { provider: "google", callbackURL: "/" },
-          { origin },
+          headers,
         );
         expect(redirect.status, await redirect.clone().text()).toBe(200);
         const { url } = (await redirect.json()) as { url: string };
