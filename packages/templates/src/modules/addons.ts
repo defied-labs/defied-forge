@@ -26,11 +26,27 @@ function dockerSlots(config: ProjectConfig): Record<string, string> {
   };
 }
 
+/**
+ * compose names containers and volumes after the project, by default the folder: two projects in folders with the same
+ * name (my-app) would share their database volume. The CLI writes a name unique to this copy into the local .env.
+ */
+const composeProjectName = (config: ProjectConfig) => ({
+  key: "COMPOSE_PROJECT_NAME",
+  example: "",
+  // compose tags built images <project>-<service>: Docker allows '.' and '_' only between letters and digits ("app_",
+  // "a._b" fail), runs of '-' anywhere after the first character. Names start with a letter or digit (projectNameSchema).
+  local: { idPrefix: config.name.replace(/[._]/g, "-") },
+  localOnly: true as const,
+  description:
+    "compose's project name for this copy (containers and volumes are named after it). Keep it while you want the same database volume.",
+});
+
 /** Docker: production Dockerfile (Next standalone output) + compose.yaml, for any package manager and layout. */
 export const addonDocker: Module = {
   id: "addon/docker",
   when: (config) => config.addons.includes("docker"),
   implements: () => ["addon:docker"],
+  env: (config) => [composeProjectName(config)],
   files: (config) => ({
     root: {
       ...TEMPLATE_FILES["addon-docker"],

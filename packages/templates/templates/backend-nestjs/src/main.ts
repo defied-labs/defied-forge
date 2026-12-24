@@ -10,7 +10,9 @@ async function bootstrap() {
   // Express sends X-Powered-By by default: no need to name the framework to every scanner.
   app.disable("x-powered-by");
   const port = Number(process.env.PORT ?? 4000);
-  await app.listen(port);
+  // This machine only, unless NODE_ENV is production (the Dockerfile sets it): `dev` isn't reachable from the network.
+  const hostname = process.env.NODE_ENV === "production" ? undefined : "localhost";
+  await app.listen(port, hostname);
   console.log(`API listening on http://localhost:${port}`);
 }
 

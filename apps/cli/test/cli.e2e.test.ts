@@ -434,7 +434,7 @@ describe("project generation (built CLI)", () => {
 });
 
 describe("forge generate (built CLI)", () => {
-  it("regenerates a byte-identical project from forge.json (no auth here, so even .env has no random secret)", () => {
+  it("regenerates a byte-identical project from forge.json (.env apart from its random password and compose name)", () => {
     // Several fields away from the defaults, so a reader that ignored forge.json would produce a different tree.
     expect(
       defied("create", "shop", "--yes", "--lint", "none", "--auth", "none", "--addons", "docker,vitest", "--no-git")
@@ -450,8 +450,19 @@ describe("forge generate (built CLI)", () => {
     expect(original).not.toContain(".github/workflows/ci.yml"); // no github-actions addon
     expect(original).toContain("compose.yaml");
     expect(original).toContain(".env");
+    // No auth here: the only random values are compose's superuser password and project name, each copy's own.
+    const read = (project: string, file: string) => readFileSync(join(cwd, project, file), "utf8");
+    const password = /^POSTGRES_PASSWORD=(\S+)$/m;
+    expect(password.exec(read("copy", ".env"))?.[1]).not.toBe(password.exec(read("shop", ".env"))?.[1]);
+    // The name comes from the project name (the folder): a copy keeps the original's name, with its own suffix.
+    const composeName = /^COMPOSE_PROJECT_NAME=(\S+)$/m;
+    expect(composeName.exec(read("shop", ".env"))?.[1]).toMatch(/^shop-[0-9a-f]{8}$/);
+    expect(composeName.exec(read("copy", ".env"))?.[1]).toMatch(/^shop-[0-9a-f]{8}$/);
+    expect(composeName.exec(read("copy", ".env"))?.[1]).not.toBe(composeName.exec(read("shop", ".env"))?.[1]);
+    const masked = (text: string) =>
+      text.replace(password, "POSTGRES_PASSWORD=<random>").replace(composeName, "COMPOSE_PROJECT_NAME=<random>");
     for (const file of original) {
-      expect(readFileSync(join(cwd, "copy", file), "utf8"), file).toBe(readFileSync(join(cwd, "shop", file), "utf8"));
+      expect(masked(read("copy", file)), file).toBe(masked(read("shop", file)));
     }
   });
 
@@ -535,6 +546,62 @@ describe("forge generate (built CLI)", () => {
     expect(run.code).toBe(1);
     expect(run.stderr).toContain(message);
     expect(readdirSync(cwd).filter((entry) => entry !== "forge.json")).toEqual([]);
+  });
+
+  // A forge.json from someone else (a cloned repository) could otherwise clear the screen, retitle the window or hide
+  // text in the terminal through a key it names in an error.
+  it("shows control characters from forge.json keys escaped, never raw", () => {
+    const hostile = [
+      "\u001b]0;pwned\u0007",
+      "\u001b[2J",
+      "\u009b31m",
+      "line\rover",
+      "nul\u0000",
+      "del\u007f",
+      // Reordered or hidden text: bidi override and isolate, zero-width, separators, BOM, a tag character.
+      "admin\u202egnp.exe",
+      "\u2066rtl\u2069",
+      "zero\u200bwidth",
+      "line\u2028sep",
+      "bom\ufeff",
+      "tag\u{e0041}",
+    ];
+    const config = {
+      version: 1,
+      name: "x",
+      layout: "single",
+      backend: "next",
+      database: "none",
+      auth: "none",
+      addons: [],
+      lint: "biome",
+      packageManager: "pnpm",
+      ...Object.fromEntries(hostile.map((key) => [key, true])),
+    };
+    writeFileSync(join(cwd, "forge.json"), JSON.stringify(config));
+    const run = defied("generate", "out", "--no-git");
+    expect(run.code).toBe(1);
+    expect(run.stderr).toContain("Unrecognized key");
+    // Newlines separate messages; nothing else below U+0020, DEL or C1 reaches the terminal.
+    expect(run.stderr).not.toMatch(
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point.
+      /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/u,
+    );
+    for (const escaped of [
+      "\\u001b]0;pwned\\u0007",
+      "\\u001b[2J",
+      "\\u009b31m",
+      "line\\rover",
+      "nul\\u0000",
+      "admin\\u202egnp.exe",
+      "\\u2066rtl\\u2069",
+      "zero\\u200bwidth",
+      "line\\u2028sep",
+      "bom\\ufeff",
+      "tag\\u{e0041}",
+    ]) {
+      expect(run.stderr).toContain(escaped);
+    }
   });
 });
 

@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { VERSIONS } from "../src/versions";
 // The generated app's own module (copied verbatim into every auth project), tested as it ships.
-import { assertAuthEnv, authEnvProblems, isDevelopmentBuild } from "../templates/auth-better-auth/src/lib/auth-env";
+import {
+  assertAuthEnv,
+  authEnvProblems,
+  devRequestProblem,
+  isDevelopmentBuild,
+} from "../templates/auth-better-auth/src/lib/auth-env";
 
 const base = {
   BETTER_AUTH_URL: "https://app.example.com",
@@ -78,6 +83,27 @@ describe("authEnvProblems (generated src/lib/auth-env.ts)", () => {
     const problems = authEnvProblems({ ...base, AUTH_IP_HEADER: "x-real-ip", ...secret });
     expect(problems.join("\n")).toMatch(/BETTER_AUTH_SECRET/);
   });
+
+  // Varied but short: the 32-character floor itself refuses these, not the distinct-characters check.
+  it.each(["0123456789abcdefghijklmnopqrstu", "Zq7+Vb3/kR9zX2mT8wLp4Hs6Nc1Jd5F"])(
+    "refuses a secret under 32 characters even with 16+ distinct ones: %s",
+    (secret) => {
+      expect(secret).toHaveLength(31);
+      const problems = authEnvProblems({ ...base, AUTH_IP_HEADER: "x-real-ip", BETTER_AUTH_SECRET: secret });
+      expect(problems.join("\n")).toMatch(/BETTER_AUTH_SECRET must be .*at least 32 characters/);
+    },
+  );
+
+  // Better Auth signs with the string as it is: a space or line break pasted with it is part of the secret, and a
+  // secret padded with spaces to 32 is shorter than it looks. One rule for the whole string: no whitespace at all.
+  const RANDOM = "q3T9vZ1mK8pR2xW7nB4cY6hJ0sL5dF3gA9eU1iO7tMw=";
+  it.each([` ${RANDOM}`, `${RANDOM}\n`, `${RANDOM.slice(0, 20)} ${RANDOM.slice(20)}`, `${RANDOM}\t`])(
+    "refuses a secret with whitespace anywhere: %j",
+    (secret) => {
+      const problems = authEnvProblems({ ...base, AUTH_IP_HEADER: "x-real-ip", BETTER_AUTH_SECRET: secret });
+      expect(problems.join("\n")).toMatch(/BETTER_AUTH_SECRET contains whitespace/);
+    },
+  );
 
   // Long enough, and guessable: a repeated character or a short pattern. A random base64/hex secret has 16+ distinct
   // characters (32 random bytes in base64: ≈ 27 on average).
@@ -238,6 +264,87 @@ describe("assertAuthEnv under next dev (generated src/lib/auth-env.ts)", () => {
       expect(() => assertAuthEnv({ BETTER_AUTH_URL: url })).not.toThrow();
     },
   );
+  // Better Auth 1.7 takes its base URL from the first of these that is set (BASE_URL only when it isn't "/"): a public
+  // URL in any of them is a public dev server, while BETTER_AUTH_URL alone stays unset.
+  it.each([
+    "NEXT_PUBLIC_BETTER_AUTH_URL",
+    "PUBLIC_BETTER_AUTH_URL",
+    "NUXT_PUBLIC_BETTER_AUTH_URL",
+    "NUXT_PUBLIC_AUTH_URL",
+    "BASE_URL",
+  ])("refuses a public URL in %s, which Better Auth also reads", (name) => {
+    nextDev();
+    expect(() => assertAuthEnv({ [name]: "https://app.example.com" })).toThrow(/next dev.*localhost/s);
+  });
+
+  it("follows Better Auth's order: the first variable set is the base URL", () => {
+    nextDev();
+    const local = "http://localhost:3000";
+    expect(() =>
+      assertAuthEnv({ BETTER_AUTH_URL: local, NEXT_PUBLIC_BETTER_AUTH_URL: "https://app.example.com" }),
+    ).not.toThrow();
+    expect(() => assertAuthEnv({ BASE_URL: "/", NUXT_PUBLIC_AUTH_URL: "https://app.example.com" })).toThrow(/next dev/);
+    expect(() => assertAuthEnv({ BASE_URL: "/" })).not.toThrow();
+  });
+});
+
+// A tunnel (cloudflared, ngrok, ssh -R) or `-H 0.0.0.0` puts next dev, with rate limiting off, in front of other
+// people while BETTER_AUTH_URL stays localhost. Next fills x-forwarded-host/for itself (from Host and the socket), so
+// the values tell: a request from this machine's browser has a local Host and only loopback hops.
+describe("devRequestProblem (generated src/lib/auth-env.ts)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  const request = (headers: Record<string, string>) => new Request("http://localhost:3000/api/auth/ok", { headers });
+  const local = { host: "localhost:3000", "x-forwarded-host": "localhost:3000", "x-forwarded-for": "::1" };
+
+  it("lets this machine's browser through: local Host, loopback hops (what Next fills in)", () => {
+    vi.stubEnv("__NEXT_DEV_SERVER", "1");
+    for (const headers of <Record<string, string>[]>[
+      local,
+      { host: "127.0.0.1:3101", "x-forwarded-host": "127.0.0.1:3101", "x-forwarded-for": "127.0.0.1" },
+      { host: "[::1]:3000", "x-forwarded-for": "::ffff:127.0.0.1" },
+    ]) {
+      expect(devRequestProblem(request(headers)), JSON.stringify(headers)).toBeUndefined();
+    }
+  });
+
+  it.each([
+    ["a tunnel's Host", { ...local, host: "abc.trycloudflare.com", "x-forwarded-host": "abc.trycloudflare.com" }],
+    ["a LAN Host (-H 0.0.0.0)", { ...local, host: "192.168.1.20:3000", "x-forwarded-host": "192.168.1.20:3000" }],
+    ["a forwarded host behind a rewritten Host", { ...local, "x-forwarded-host": "abc.ngrok.app" }],
+    ["a client address from a proxy", { ...local, "x-forwarded-for": "203.0.113.9" }],
+    ["a client address before the loopback hop", { ...local, "x-forwarded-for": "203.0.113.9, 127.0.0.1" }],
+    ["a LAN client", { ...local, "x-forwarded-for": "192.168.1.30" }],
+    ["Cloudflare's client IP header", { ...local, "cf-connecting-ip": "203.0.113.9" }],
+    ["a Forwarded header", { ...local, forwarded: "for=203.0.113.9" }],
+    ["x-real-ip", { ...local, "x-real-ip": "203.0.113.9" }],
+    ["no Host", { "x-forwarded-for": "::1" }],
+    // Next always adds the socket's address: an empty header was sent to hide it (red-team).
+    ["no x-forwarded-for at all", { host: "localhost:3000" }],
+    ["an empty x-forwarded-for", { ...local, "x-forwarded-for": "" }],
+    ["an x-forwarded-for of commas only", { ...local, "x-forwarded-for": " , ," }],
+  ])("refuses %s under next dev", (_case, headers) => {
+    vi.stubEnv("__NEXT_DEV_SERVER", "1");
+    expect(devRequestProblem(request(headers))).toMatch(/next dev/);
+  });
+
+  it("checks nothing outside next dev (production has its own rate limits and IP rules)", () => {
+    vi.stubEnv("__NEXT_DEV_SERVER", "");
+    expect(devRequestProblem(request({ host: "app.example.com", "x-forwarded-for": "203.0.113.9" }))).toBeUndefined();
+  });
+
+  // Better Auth trusts BETTER_AUTH_TRUSTED_ORIGINS in every mode: under dev it would let a tunnel's page sign in.
+  it("refuses BETTER_AUTH_TRUSTED_ORIGINS under next dev too", () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("__NEXT_DEV_SERVER", "1");
+    vi.stubEnv("NEXT_RUNTIME", "nodejs");
+    expect(() => assertAuthEnv({ BETTER_AUTH_TRUSTED_ORIGINS: "https://abc.trycloudflare.com" })).toThrow(
+      /BETTER_AUTH_TRUSTED_ORIGINS/,
+    );
+    expect(() => assertAuthEnv({ BETTER_AUTH_TRUSTED_ORIGINS: " " })).not.toThrow();
+  });
 });
 
 // Next inlines all three at build time; here they are read at call time, so stubbing them reproduces each build.

@@ -12,6 +12,8 @@ app.get("/health", async (c) => {
 });
 
 const port = Number(process.env.PORT ?? 4000);
-serve({ fetch: app.fetch, port }, (info) => {
+// This machine only, unless NODE_ENV is production (the Dockerfile sets it): `dev` isn't reachable from the network.
+const hostname = process.env.NODE_ENV === "production" ? undefined : "localhost";
+serve({ fetch: app.fetch, port, hostname }, (info) => {
   console.log(`API listening on http://localhost:${info.port}`);
 });

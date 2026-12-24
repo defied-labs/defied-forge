@@ -3,6 +3,8 @@
 // Exiting is deliberate: Next only logs an error thrown here and keeps serving a broken app.
 // A development build (`next build --debug-prerender`) stops here too, unless debugged locally
 // (ALLOW_DEVELOPMENT_BUILD=1 with BETTER_AUTH_URL on http://localhost).
+// Under next dev it stops unless the dev server listens on loopback only, and holds the loopback address Next isn't
+// on so another local process can't take it (lib/dev-loopback).
 // In development it says which OAuth callback URLs to allow when the dev server isn't on BETTER_AUTH_URL's port.
 // It also says when emails go to this log (no RESEND_API_KEY).
 export async function register() {
@@ -15,6 +17,15 @@ export async function register() {
     } catch (error) {
       console.error(error instanceof Error ? error.message : error);
       process.exit(1);
+    }
+    // next dev: loopback only, and the other loopback address (::1 or 127.0.0.1) held and forwarded (lib/dev-loopback).
+    if (process.env.__NEXT_DEV_SERVER === "1") {
+      const { devLoopbackProblem } = await import("./lib/dev-loopback");
+      const problem = await devLoopbackProblem(Number(process.env.PORT));
+      if (problem) {
+        console.error(problem);
+        process.exit(1);
+      }
     }
     if (isDevelopmentBuild()) {
       console.warn(

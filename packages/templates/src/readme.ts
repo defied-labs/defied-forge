@@ -114,7 +114,7 @@ real sign-ups.
 - \`BETTER_AUTH_SECRET\`: \`.env\` has a random one for this machine. Use a different one in production
   (\`openssl rand -base64 32\`), set in your platform's environment, never in the image or the repository. The app
   refuses to start in production with a missing, short (under 32 characters) or repetitive (under 16 distinct
-  characters) secret, or with \`BETTER_AUTH_SECRETS\` or \`BETTER_AUTH_TRUSTED_ORIGINS\` set (list extra origins in
+  characters) secret, one with a space or line break in it, or with \`BETTER_AUTH_SECRETS\` or \`BETTER_AUTH_TRUSTED_ORIGINS\` set (list extra origins in
   \`trustedOrigins\` in \`src/lib/auth.ts\` instead).
 - \`BETTER_AUTH_URL\`: the public \`https://\` URL (\`http://\` only for localhost). The app refuses to start in
   production without it, and requests from any other origin are rejected.

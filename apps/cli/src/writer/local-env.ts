@@ -4,8 +4,10 @@ import type { EnvVar } from "@defied-forge/generator";
 export const LOCAL_ENV_FILE = ".env";
 
 function localValue(variable: EnvVar): string {
-  if (variable.local === "secret") return randomBytes(32).toString("base64");
-  return variable.local?.value ?? variable.example;
+  const { local } = variable;
+  if (local === "secret") return randomBytes(32).toString("base64");
+  if (local && "idPrefix" in local) return `${local.idPrefix}-${randomBytes(4).toString("hex")}`;
+  return local?.value ?? variable.example;
 }
 
 /**

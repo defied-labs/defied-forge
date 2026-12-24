@@ -15,6 +15,7 @@ import {
   PACKAGE_MANAGERS,
   type ProjectConfig,
   projectConfigSchema,
+  projectNameSchema,
   UI_LIBRARIES,
 } from "@defied-forge/stack-config";
 import { describe, expect, it } from "vitest";
@@ -447,6 +448,78 @@ describe("compose Postgres: the app connects without superuser", () => {
     expect(compose).toMatch(/CREATE ROLE app LOGIN PASSWORD 'app' NOSUPERUSER NOCREATEDB NOCREATEROLE;/);
     expect(compose).toMatch(/ALTER DATABASE app OWNER TO app;/);
     expect(tree.get(".env.example")).toMatch(/^DATABASE_URL=postgres:\/\/app:app@localhost:5432\/app$/m);
+  });
+});
+
+// The superuser password was "postgres" in every generated compose.yaml: anyone reaching the port (another container
+// on the host, a forwarded port) could log in with it. Now each project gets its own, in the gitignored .env.
+describe("compose Postgres: a random superuser password from .env", () => {
+  it.each(["single", "turborepo"] as const)("%s", (layout) => {
+    const { tree, env } = generateProject({
+      ...DEFAULT_STACK,
+      layout,
+      backend: layout === "turborepo" ? "hono" : "next",
+      addons: ["docker"],
+    });
+    const compose = tree.get("compose.yaml") ?? "";
+    expect(compose).not.toMatch(/POSTGRES_PASSWORD: postgres/);
+    // Compose stops with this message when .env doesn't set it, instead of starting with an empty password.
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: compose's interpolation, not a JS template.
+    expect(compose).toContain("POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}");
+    const password = env.find((variable) => variable.key === "POSTGRES_PASSWORD");
+    expect(password?.local).toBe("secret");
+    // Not a deployment variable: the README says to pass every .env.example variable to production.
+    expect(password?.localOnly).toBe(true);
+    expect(tree.get(".env.example")).not.toContain("POSTGRES_PASSWORD");
+    // The app and the API load .env through env_file: the superuser's password is blanked for them.
+    const services = compose.split(/^ {2}(?=[a-z]+:$)/m);
+    for (const name of layout === "turborepo" ? ["app", "api"] : ["app"]) {
+      const service = services.find((block) => block.startsWith(`${name}:`)) ?? "";
+      expect(service, name).toContain("env_file:");
+      expect(service, name).toMatch(/^ {6}POSTGRES_PASSWORD: ""$/m);
+    }
+    expect(services.find((block) => block.startsWith("db:"))).not.toContain('POSTGRES_PASSWORD: ""');
+  });
+
+  it("is not asked for without compose", () => {
+    for (const config of [
+      { ...DEFAULT_STACK, addons: [] },
+      { ...DEFAULT_STACK, database: "sqlite-drizzle" as const, addons: ["docker" as const] },
+    ]) {
+      const { tree, env } = generateProject(config);
+      expect(env.map((variable) => variable.key)).not.toContain("POSTGRES_PASSWORD");
+      expect(tree.get(".env.example") ?? "").not.toContain("POSTGRES_PASSWORD");
+    }
+  });
+});
+
+// compose names volumes after the project (the folder by default): two my-app folders shared one database.
+describe("compose project name: unique per copy, from the local .env", () => {
+  it.each(["postgres-drizzle", "sqlite-drizzle", "none"] as const)("%s", (database) => {
+    const auth = database === "none" ? ("none" as const) : DEFAULT_STACK.auth;
+    const { tree, env } = generateProject({ ...DEFAULT_STACK, name: "my.app", database, auth, addons: ["docker"] });
+    const name = env.find((variable) => variable.key === "COMPOSE_PROJECT_NAME");
+    // compose refuses dots in project names.
+    expect(name?.local).toEqual({ idPrefix: "my-app" });
+    expect(name?.localOnly).toBe(true);
+    expect(tree.get(".env.example") ?? "").not.toContain("COMPOSE_PROJECT_NAME");
+  });
+
+  // compose tags the app/api images <project>-<service>; Docker refuses '.', '_' or '__' that isn't between letters
+  // and digits (red-team: "app_" and "a._b" broke `docker compose build`).
+  it.each(["app_", "a._b", "my.app", "x__y", "a-.b", "9_", "a", "my-app"])("%s builds a valid image tag", (name) => {
+    expect(projectNameSchema.safeParse(name).success).toBe(true);
+    const { env } = generateProject({ ...DEFAULT_STACK, name, addons: ["docker"] });
+    const local = env.find((variable) => variable.key === "COMPOSE_PROJECT_NAME")?.local;
+    const prefix = local !== undefined && typeof local === "object" && "idPrefix" in local ? local.idPrefix : "";
+    for (const service of ["app", "api"]) {
+      expect(`${prefix}-deadbeef-${service}`).toMatch(/^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*$/);
+    }
+  });
+
+  it("is not asked for without Docker", () => {
+    const { env } = generateProject({ ...DEFAULT_STACK, addons: [] });
+    expect(env.map((variable) => variable.key)).not.toContain("COMPOSE_PROJECT_NAME");
   });
 });
 

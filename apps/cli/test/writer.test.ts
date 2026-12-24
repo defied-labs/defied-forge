@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { localEnvFile } from "../src/writer/local-env.js";
 import { writeProject } from "../src/writer/write-project.js";
 
 let cwd: string;
@@ -84,5 +85,28 @@ describe("writeProject (real filesystem)", () => {
     expect(result.ok).toBe(false);
     expect(readdirSync(cwd)).toEqual(["shop"]);
     expect(readdirSync(join(cwd, "shop"))).toEqual([]);
+  });
+});
+
+describe("localEnvFile", () => {
+  // compose reads COMPOSE_PROJECT_NAME from .env: two projects in folders with the same name got the same volumes.
+  it("writes a fresh project id for { idPrefix }: the prefix, a dash and 8 hex digits", () => {
+    const vars = [
+      { key: "COMPOSE_PROJECT_NAME", example: "", description: "d", local: { idPrefix: "my-app" }, localOnly: true },
+    ] as const;
+    const values = [localEnvFile(vars), localEnvFile(vars)].map(
+      (file) => /^COMPOSE_PROJECT_NAME=(.*)$/m.exec(file ?? "")?.[1] ?? "",
+    );
+    for (const value of values) expect(value).toMatch(/^my-app-[0-9a-f]{8}$/);
+    expect(values[0]).not.toBe(values[1]);
+  });
+
+  it('writes a random secret for "secret" and the example otherwise', () => {
+    const file = localEnvFile([
+      { key: "S", example: "", description: "s", local: "secret" },
+      { key: "E", example: "plain", description: "e" },
+    ]);
+    expect(/^S=(.+)$/m.exec(file ?? "")?.[1]).toMatch(/^[A-Za-z0-9+/]{43}=$/);
+    expect(file).toMatch(/^E=plain$/m);
   });
 });

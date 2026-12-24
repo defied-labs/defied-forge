@@ -12,7 +12,8 @@ export const base: Module = {
     web: {
       fields: { type: "module", engines: { node: ">=22" } },
       scripts: {
-        dev: "next dev",
+        // This machine only: next dev listens on every interface by default, with rate limiting and auth checks off.
+        dev: "next dev -H localhost",
         build: "next build",
         start: "next start",
         "check-types": "next typegen && tsc --noEmit",

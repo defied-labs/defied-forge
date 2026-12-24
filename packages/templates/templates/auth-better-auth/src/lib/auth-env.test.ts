@@ -29,6 +29,13 @@ describe("authEnvProblems", () => {
     ["a public http URL (the session cookie loses Secure)", { BETTER_AUTH_URL: "http://app.example.com" }, "https://"],
     ["no secret", { BETTER_AUTH_SECRET: "" }, "BETTER_AUTH_SECRET"],
     ["a short secret", { BETTER_AUTH_SECRET: "too-short" }, "BETTER_AUTH_SECRET"],
+    // 31 characters, all different: refused by the 32-character floor, not by the distinct-characters check.
+    ["a varied secret under 32 characters", { BETTER_AUTH_SECRET: "0123456789abcdefghijklmnopqrstu" }, "at least 32"],
+    [
+      "a secret with a pasted line break",
+      { BETTER_AUTH_SECRET: "q7Vb3kR9zX2mT8wLp4Hs6Nc1Jd5Fg0Ya+Ue/Ko=\n" },
+      "contains whitespace",
+    ],
     [
       "Better Auth's public default secret",
       { BETTER_AUTH_SECRET: "better-auth-secret-12345678901234567890" },

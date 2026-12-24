@@ -24,6 +24,16 @@ export const DB_SCRIPTS = {
  */
 const LOCAL_URL = "postgres://app:app@localhost:5432/app";
 
+/** compose's superuser password: the CLI writes a random one into the local .env; the app never uses it. */
+const POSTGRES_PASSWORD_ENV = {
+  key: "POSTGRES_PASSWORD",
+  example: "",
+  local: "secret",
+  localOnly: true,
+  description:
+    "Password of the local Postgres superuser (compose's db service, for administration only). Taken when the database volume is first created: after changing it, recreate the volume (compose down -v).",
+} as const;
+
 /** The role the app and its migrations use, created on the volume's first start (docker-entrypoint-initdb.d). */
 export const POSTGRES_APP_ROLE_SQL = `CREATE ROLE app LOGIN PASSWORD 'app' NOSUPERUSER NOCREATEDB NOCREATEROLE;
 ALTER DATABASE app OWNER TO app;`;
@@ -42,7 +52,8 @@ const composeService = (migrateCommand: string, workingDir: string) => `db:
   image: postgres:17-alpine
   environment:
     POSTGRES_USER: postgres
-    POSTGRES_PASSWORD: postgres
+    # The superuser's: random per project, from the root .env (applied when the volume is first created).
+    POSTGRES_PASSWORD: \${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     POSTGRES_DB: app
   ports:
     # Local machine only: the app container reaches it as db:5432 without this.
@@ -117,7 +128,10 @@ export const dbPostgresDrizzle: Module = {
       dependencies: ["drizzle-orm", "pg"],
       devDependencies: ["drizzle-kit", "@types/pg"],
     }),
-  env: [{ key: "DATABASE_URL", example: LOCAL_URL, description: "Postgres connection string." }],
+  env: (config) => [
+    { key: "DATABASE_URL", example: LOCAL_URL, description: "Postgres connection string." },
+    ...(addonDocker.when(config) ? [POSTGRES_PASSWORD_ENV] : []),
+  ],
   slots,
   nextSteps,
 };

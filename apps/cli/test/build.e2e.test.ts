@@ -1,8 +1,10 @@
 import { type ChildProcess, type SpawnOptions, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { lookup } from "node:dns/promises";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ProjectConfig, RunOptions } from "@defied-forge/stack-config";
@@ -355,6 +357,42 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
     }
   }, 10 * MINUTES);
 
+  // compose's superuser used to be postgres/postgres in every project: anyone who reached the port could log in.
+  it.runIf(hasDocker && config.database === "postgres-drizzle")(
+    "the compose superuser takes the random password the CLI wrote to .env, not 'postgres'",
+    () => {
+      const password = /^POSTGRES_PASSWORD=(\S+)$/m.exec(readFileSync(join(app, ".env"), "utf8"))?.[1] ?? "";
+      expect(password.length).toBeGreaterThanOrEqual(40);
+      // From another container, as the published port is reached: inside the db container the image trusts its own
+      // socket and loopback without a password.
+      const login = (candidate: string) =>
+        exec("docker", [
+          "compose",
+          "run",
+          "--rm",
+          "--no-deps",
+          "-T",
+          "-e",
+          `PGPASSWORD=${candidate}`,
+          "db",
+          "psql",
+          "-h",
+          "db",
+          "-U",
+          "postgres",
+          "-d",
+          "app",
+          "-tAc",
+          "select 1",
+        ]);
+      const refused = login("postgres");
+      expect(refused.code, refused.output).not.toBe(0);
+      expect(refused.output).toContain("password authentication failed");
+      const allowed = login(password);
+      expect(allowed.code, allowed.output).toBe(0);
+    },
+  );
+
   it("sends the security headers and no X-Powered-By", async () => {
     const response = await fetch(`${base}/`);
     expect(response.headers.get("x-powered-by")).toBeNull();
@@ -395,6 +433,44 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
       expect(await response.json()).toEqual(expectedApiHealth);
       // Express (under NestJS) sends X-Powered-By by default: it names the framework to every scanner.
       expect(response.headers.get("x-powered-by")).toBeNull();
+    },
+  );
+
+  // `dev` (tsx watch, nest start --watch) runs without NODE_ENV: the API must not be reachable from the network then.
+  it.runIf(apiEntry !== undefined)(
+    "the API server outside production answers on localhost and not on this machine's network address",
+    async () => {
+      const lan = Object.values(networkInterfaces())
+        .flat()
+        .find((address) => address?.family === "IPv4" && !address.internal)?.address;
+      if (process.env.CI) expect(lan).toBeDefined();
+      const port = await freePort();
+      const local = spawn(process.execPath, [apiEntry ?? ""], {
+        cwd: join(app, "apps/api"),
+        env: env({ PORT: String(port) }),
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let log = "";
+      local.stdout?.on("data", (chunk: Buffer) => {
+        log += chunk.toString();
+      });
+      local.stderr?.on("data", (chunk: Buffer) => {
+        log += chunk.toString();
+      });
+      try {
+        await waitForPage(`http://localhost:${port}/health`, 60_000).catch((error: Error) => {
+          throw new Error(`${error.message}\napi output:\n${log}`);
+        });
+        if (lan) {
+          const reached = await fetch(`http://${lan}:${port}/health`, { signal: AbortSignal.timeout(5000) }).then(
+            (response) => `answered ${response.status}`,
+            () => "refused",
+          );
+          expect(reached, log).toBe("refused");
+        }
+      } finally {
+        await stopProcessTree(local);
+      }
     },
   );
 
@@ -774,7 +850,7 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
       const port = await freePort();
       expect(port).not.toBe(3000);
       const devBase = `http://127.0.0.1:${port}`;
-      const dev = spawnNext(["dev", "--port", String(port)], {
+      const dev = spawnNext([...devScriptArgs(), "--port", String(port)], {
         cwd: join(app, webDir),
         env: env(FAKE_GITHUB),
         stdio: ["ignore", "pipe", "pipe"],
@@ -844,7 +920,7 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
       const before = ruleFiles.map(read);
       expect(before.filter((content) => content !== null)).toHaveLength(config.addons.includes("agent-rules") ? 2 : 0);
       const port = await freePort();
-      const dev = spawnNext(["dev", "--port", String(port)], {
+      const dev = spawnNext([...devScriptArgs(), "--port", String(port)], {
         cwd: join(app, webDir),
         env: env({ AI_AGENT: "forge-test" }),
         stdio: ["ignore", "pipe", "pipe"],
@@ -867,6 +943,119 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
       }
     },
     6 * MINUTES,
+  );
+
+  // next dev listens on every interface by default, with rate limiting and the auth checks off: anyone on the same
+  // network (a café, a conference) could reach it. The generated `dev` script keeps it on this machine.
+  it(
+    "the `dev` script's server answers on localhost and not on this machine's network address",
+    async () => {
+      const scripts = JSON.parse(readFileSync(join(app, webDir, "package.json"), "utf8")).scripts as Record<
+        string,
+        string
+      >;
+      const [bin, command, ...args] = (scripts.dev ?? "").split(" ");
+      expect([bin, command]).toEqual(["next", "dev"]);
+      const lan = Object.values(networkInterfaces())
+        .flat()
+        .find((address) => address?.family === "IPv4" && !address.internal)?.address;
+      // GitHub's runners always have one: without it the second half would prove nothing.
+      if (process.env.CI) expect(lan).toBeDefined();
+      const port = await freePort();
+      const dev = spawnNext([command ?? "dev", ...args, "--port", String(port)], {
+        cwd: join(app, webDir),
+        env: env(),
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let log = "";
+      const append = (chunk: Buffer) => {
+        log += chunk.toString();
+      };
+      dev.stdout?.on("data", append);
+      dev.stderr?.on("data", append);
+      try {
+        await waitForPage(`http://localhost:${port}/`, 3 * MINUTES).catch((error: Error) => {
+          throw new Error(`${error.message}\nnext dev output:\n${log}`);
+        });
+        if (lan) {
+          const reached = await fetch(`http://${lan}:${port}/`, { signal: AbortSignal.timeout(5000) }).then(
+            (response) => `answered ${response.status}`,
+            () => "refused",
+          );
+          expect(reached, `http://${lan}:${port}/\nnext dev output:\n${log}`).toBe("refused");
+        }
+        // A tunnel or proxy in front of it (rate limiting is off under dev): auth answers this machine's browser only.
+        if (hasAuth) {
+          const status = (headers: Record<string, string>) => rawGet(port, "/api/auth/ok", headers);
+          expect(await status({}), log).toBe(200);
+          for (const headers of <Record<string, string>[]>[
+            { host: "abc.trycloudflare.com" },
+            { "x-forwarded-host": "abc.ngrok.app" },
+            { "x-forwarded-for": "203.0.113.9" },
+            { "cf-connecting-ip": "203.0.113.9" },
+          ]) {
+            expect(await status(headers), JSON.stringify(headers)).toBe(403);
+          }
+          // Both loopback addresses lead to this server: instrumentation holds the one Next isn't on and forwards it.
+          for (const host of (await hasIPv6Loopback()) ? ["127.0.0.1", "[::1]"] : ["127.0.0.1"]) {
+            const response = await fetch(`http://${host}:${port}/api/auth/ok`, { signal: AbortSignal.timeout(30_000) });
+            expect(response.status, `${host}\nnext dev output:\n${log}`).toBe(200);
+          }
+        }
+      } finally {
+        await stopProcessTree(dev);
+      }
+    },
+    6 * MINUTES,
+  );
+
+  // A local process on the loopback address next dev isn't on would get OAuth callbacks and verification links from
+  // browsers that resolve localhost there: the auth app's dev server stops instead.
+  authIt(
+    "the `dev` script stops when another process listens on the other loopback address of its port",
+    async () => {
+      if (!(await hasIPv6Loopback())) {
+        if (process.env.CI) throw new Error("No IPv6 loopback on this runner: the guard can't be tested.");
+        return;
+      }
+      const port = await freePort();
+      const { family } = await lookup("localhost");
+      const other = family === 6 ? "127.0.0.1" : "::1";
+      const squatter = spawn(
+        process.execPath,
+        [
+          "-e",
+          `require("node:net").createServer().listen({ host: "${other}", port: ${port} }, () => console.log("up"))`,
+        ],
+        { stdio: ["ignore", "pipe", "inherit"] },
+      );
+      try {
+        await new Promise((resolve) => squatter.stdout?.once("data", resolve));
+        const { code, log } = await devUntilExit(devScriptArgs(), port);
+        expect(code, log).toBe(1);
+        expect(log).toContain(
+          `next dev: another process is listening on ${family === 6 ? other : `[${other}]`}:${port}`,
+        );
+      } finally {
+        squatter.kill();
+      }
+    },
+    6 * MINUTES,
+  );
+
+  // Rate limiting is off under dev, and a client on the network can send Host: localhost and X-Forwarded-For:
+  // 127.0.0.1: only where the server listens tells. With auth, dev refuses every interface (-H 0.0.0.0, plain next dev).
+  authIt(
+    "the auth app's dev server stops when it listens beyond this machine",
+    async () => {
+      for (const host of [["-H", "0.0.0.0"], []]) {
+        const port = await freePort();
+        const { code, log } = await devUntilExit(["dev", ...host], port);
+        expect(code, `next dev ${host.join(" ")}\n${log}`).toBe(1);
+        expect(log).toContain("next dev listens beyond this machine (every interface)");
+      }
+    },
+    10 * MINUTES,
   );
 
   authIt(
@@ -1085,9 +1274,10 @@ let apiBase = "";
 async function startApi(): Promise<string> {
   const port = await freePort();
   apiBase = `http://127.0.0.1:${port}`;
+  // As the Dockerfile and a deployment run it: outside production it listens on localhost only (tested below).
   apiServer = spawn(process.execPath, [apiEntry ?? ""], {
     cwd: join(app, "apps/api"),
-    env: env({ PORT: String(port) }),
+    env: env({ PORT: String(port), NODE_ENV: "production" }),
     stdio: ["ignore", "pipe", "pipe"],
   });
   let log = "";
@@ -1147,14 +1337,22 @@ ${exec("docker", ["compose", "logs", "--no-color", "--tail", "60"]).output}`);
           Config: { "max-size": "10m", "max-file": "3" },
         });
       }
-      // Logs rotate: a stream of refused requests (each one logged) can't fill the host's disk.
-      for (const service of apiEntry === undefined ? ["app"] : ["app", "api"]) {
-        const container = exec("docker", ["compose", "ps", "--quiet", service]).output.trim();
-        const logConfig = exec("docker", ["inspect", "--format", "{{json .HostConfig.LogConfig}}", container]);
-        expect(JSON.parse(logConfig.output), `${service} logging`).toEqual({
-          Type: "json-file",
-          Config: { "max-size": "10m", "max-file": "3" },
-        });
+      // .env (env_file) carries the db superuser's password: the app and the API get it blanked, so code running
+      // in them can't log in as the superuser.
+      if (config.database === "postgres-drizzle") {
+        expect(readFileSync(join(app, ".env"), "utf8")).toMatch(/^POSTGRES_PASSWORD=\S{40,}$/m);
+        for (const service of apiEntry === undefined ? ["app"] : ["app", "api"]) {
+          const seen = exec("docker", [
+            "compose",
+            "exec",
+            "-T",
+            service,
+            "node",
+            "-e",
+            "process.stdout.write(JSON.stringify(process.env.POSTGRES_PASSWORD ?? null))",
+          ]);
+          expect(seen.output.trim(), `${service} sees POSTGRES_PASSWORD`).toBe('""');
+        }
       }
       // No .env (secrets) and no local database (accounts, sessions) anywhere under /app, in the web or API image.
       for (const service of apiEntry === undefined ? ["app"] : ["app", "api"]) {
@@ -1265,6 +1463,61 @@ function nextBin(): string {
 }
 
 /** Postgres from the project's own compose file when it has one, otherwise a plain container matching .env. */
+/** GET over node:http (fetch can't set Host), to localhost: the status code. */
+/** The web app's `dev` script after `next`: ["dev", "-H", "localhost"]. */
+function devScriptArgs(): string[] {
+  const scripts = JSON.parse(readFileSync(join(app, webDir, "package.json"), "utf8")).scripts as Record<string, string>;
+  return (scripts.dev ?? "").split(" ").slice(1);
+}
+
+/** Runs next dev with `args` on `port` and waits (3 minutes at most) for it to exit: its exit code and output. */
+async function devUntilExit(args: string[], port: number): Promise<{ code: number | null | string; log: string }> {
+  const dev = spawnNext([...args, "--port", String(port)], {
+    cwd: join(app, webDir),
+    env: env(),
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let log = "";
+  const append = (chunk: Buffer) => {
+    log += chunk.toString();
+  };
+  dev.stdout?.on("data", append);
+  dev.stderr?.on("data", append);
+  try {
+    const exited = new Promise<number | null>((resolve) => dev.once("exit", resolve));
+    // Instrumentation runs while the server prepares; a request makes sure it does.
+    void fetch(`http://localhost:${port}/`).catch(() => undefined);
+    const code = await Promise.race([
+      exited,
+      new Promise<string>((resolve) => setTimeout(() => resolve("still running after 3 minutes"), 3 * MINUTES)),
+    ]);
+    return { code, log };
+  } finally {
+    await stopProcessTree(dev);
+  }
+}
+
+let ipv6Loopback: Promise<boolean> | undefined;
+/** Whether this machine has ::1 (the loopback guard needs both families to be tested). */
+function hasIPv6Loopback(): Promise<boolean> {
+  ipv6Loopback ??= new Promise((resolve) => {
+    const probe = createServer().listen({ host: "::1", port: 0 }, () => probe.close(() => resolve(true)));
+    probe.on("error", () => resolve(false));
+  });
+  return ipv6Loopback;
+}
+
+function rawGet(port: number, path: string, headers: Record<string, string>): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest({ host: "localhost", port, path, headers }, (response) => {
+      response.resume();
+      resolve(response.statusCode ?? 0);
+    });
+    request.on("error", reject);
+    request.end();
+  });
+}
+
 async function startDatabase(): Promise<void> {
   if (config.database !== "postgres-drizzle") return;
   // Another project's Postgres on 5432 would fail the bind deep inside compose: say which one, up front.

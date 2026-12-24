@@ -1,6 +1,6 @@
 import { DEFAULTS, type ProjectConfig } from "@defied-forge/stack-config";
 import { describe, expect, it } from "vitest";
-import { describeSelection, GeneratorError, generate, type Module, requiredSelections } from "../src";
+import { describeSelection, type EnvVar, GeneratorError, generate, type Module, requiredSelections } from "../src";
 
 const config: ProjectConfig = { name: "shop", ...DEFAULTS, addons: [...DEFAULTS.addons] };
 const versions = { next: "16.4.6", react: "19.3.1", typescript: "5.9.3", "@biomejs/biome": "2.6.9" };
@@ -92,6 +92,34 @@ describe("generate", () => {
     expect(run([base, db]).tree.get(".env.example")).toBe(
       "# Postgres connection\nDATABASE_URL=postgres://localhost:5432/shop\n",
     );
+  });
+
+  // Machine-only variables (compose's superuser password, its project name) are not part of a deployment: the README
+  // says to pass every .env.example variable to production.
+  it("keeps localOnly variables out of .env.example, and writes none when every variable is local", () => {
+    const password: EnvVar = {
+      key: "POSTGRES_PASSWORD",
+      example: "",
+      description: "local",
+      local: "secret",
+      localOnly: true,
+    };
+    const local: Module = {
+      id: "local",
+      when: () => true,
+      implements: () => [],
+      env: [
+        { key: "DATABASE_URL", example: "postgres://localhost:5432/shop", description: "Postgres connection" },
+        password,
+      ],
+    };
+    const result = run([base, local]);
+    expect(result.tree.get(".env.example")).toBe(
+      "# Postgres connection\nDATABASE_URL=postgres://localhost:5432/shop\n",
+    );
+    expect(result.env.map((variable) => variable.key)).toEqual(["DATABASE_URL", "POSTGRES_PASSWORD"]);
+    const onlyLocal: Module = { ...local, env: [password] };
+    expect(run([base, onlyLocal]).tree.has(".env.example")).toBe(false);
   });
 
   it("accepts extra placeholders, but projectName always comes from the config", () => {
@@ -443,6 +471,7 @@ describe("requiredSelections", () => {
       "addon:docker",
       "addon:github-actions",
       "addon:vitest",
+      "addon:agent-rules",
     ]);
   });
 });

@@ -185,12 +185,13 @@ function collectFills(
 }
 
 function buildEnvExample(vars: readonly EnvVar[]): string | undefined {
-  if (vars.length === 0) return undefined;
   const seen = new Set<string>();
-  const blocks = vars.map((variable) => {
+  for (const variable of vars) {
     if (seen.has(variable.key)) throw new GeneratorError(`env var ${variable.key} is declared twice`);
     seen.add(variable.key);
-    return `# ${variable.description}\n${variable.key}=${variable.example}`;
-  });
-  return `${blocks.join("\n\n")}\n`;
+  }
+  const blocks = vars
+    .filter((variable) => !variable.localOnly)
+    .map((variable) => `# ${variable.description}\n${variable.key}=${variable.example}`);
+  return blocks.length === 0 ? undefined : `${blocks.join("\n\n")}\n`;
 }

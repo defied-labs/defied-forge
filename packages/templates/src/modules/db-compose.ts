@@ -13,7 +13,9 @@ const MIGRATE_DONE = `  migrate:
 export function composeDatabase(config: ProjectConfig): ComposeDatabase | undefined {
   if (config.database === "postgres-drizzle") {
     return {
-      environment: "DATABASE_URL: postgres://app:app@db:5432/app",
+      // env_file loads .env, which holds the superuser's password for the db service: blank it here, so code running
+      // in the app or the API can't log in as the superuser.
+      environment: 'DATABASE_URL: postgres://app:app@db:5432/app\nPOSTGRES_PASSWORD: ""',
       rest: `depends_on:
   db:
     condition: service_healthy
