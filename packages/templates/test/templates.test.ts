@@ -879,8 +879,38 @@ describe("tests shipped with the vitest addon", () => {
     expect(tree.has(`${email}/send-email.ts`)).toBe(true);
   });
 
-  it("without the vitest addon the test isn't shipped (vitest isn't installed)", () => {
-    const { tree } = generateProject({ ...AUTH_STACK, addons: [] });
-    expect([...tree.keys()].filter((path) => path.endsWith(".test.ts"))).toEqual([]);
+  // site.test.ts only checked that SITE_NAME equals package.json's name (test-authenticator, 22/12): gone. A separate
+  // API server's client is real code with failure paths: its test ships wherever it does.
+  it.each(LAYOUTS.flatMap((layout) => BACKENDS.map((backend) => [layout, backend] as const)))(
+    "%s + %s: the API client's test ships next to it, and no example test ships anywhere",
+    (layout, backend) => {
+      const { tree } = generateProject({ ...DEFAULT_STACK, layout, backend, addons: ["vitest"] });
+      const client = [...tree.keys()].find((path) => path.endsWith("src/lib/api.ts"));
+      const tests = [...tree.keys()].filter((path) => /\.test\.tsx?$/.test(path));
+      expect(tests.filter((path) => path.endsWith("site.test.ts"))).toEqual([]);
+      if (client) {
+        expect(tree.get(client.replace(/\.ts$/, ".test.ts"))).toBe(
+          TEMPLATE_FILES["web-api-client"]["src/lib/api.test.ts"],
+        );
+      }
+      expect(tests.some((path) => path.endsWith("api.test.ts"))).toBe(client !== undefined);
+      // Every shipped test sits next to the module it tests.
+      for (const test of tests) expect(tree.has(test.replace(/\.test\.(tsx?)$/, ".$1")), test).toBe(true);
+    },
+  );
+
+  it("a stack with nothing worth testing ships no test, and `test` still passes (passWithNoTests)", () => {
+    const { tree } = generateProject({ ...DEFAULT_STACK, database: "none", auth: "none", addons: ["vitest"] });
+    expect([...tree.keys()].filter((path) => /\.test\.tsx?$/.test(path))).toEqual([]);
+    expect(tree.get("vitest.config.ts")).toMatch(/passWithNoTests: true/);
+    expect(tree.get("README.md")).toContain("passWithNoTests");
   });
+
+  it.each(LAYOUTS.flatMap((layout) => BACKENDS.map((backend) => [layout, backend] as const)))(
+    "%s + %s: without the vitest addon no test is shipped (vitest isn't installed)",
+    (layout, backend) => {
+      const { tree } = generateProject({ ...AUTH_STACK, layout, backend, addons: [] });
+      expect([...tree.keys()].filter((path) => /\.test\.tsx?$/.test(path))).toEqual([]);
+    },
+  );
 });

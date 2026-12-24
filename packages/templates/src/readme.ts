@@ -138,6 +138,10 @@ real sign-ups.
   - The local \`.env\` says \`x-forwarded-for\`: fine on this machine, and accepted only while \`BETTER_AUTH_URL\` is on
     localhost (a production run here). On a server the app refuses it without \`TRUSTED_PROXIES\`: proxies append
     to it and clients can send their own, so anyone could pick a new IP on every request and never be limited.
+- The rate limit covers requests to \`/api/auth/*\` only. A Server Action or route that calls \`getAuth().api\` to sign
+  in, sign up, send an email or change a password skips it (and the auth route's body size cap): call those from the
+  browser through \`authClient\`, or add a limit of your own. This project calls \`getAuth().api\` only to read the
+  session.
 - \`RESEND_API_KEY\` and \`EMAIL_FROM\`: without the key the app still starts, prints a warning, and writes verification
   links to its log, where anyone who reads the logs can use them to sign in. With the key, a missing or malformed
   \`EMAIL_FROM\` stops it from starting.
@@ -169,6 +173,8 @@ export const README_TESTS = `
 ## Tests
 
 Vitest: \`test\` runs the suite once, \`test:watch\` reruns on change. Tests live next to the code as \`*.test.ts\`.
+The project ships tests only for code worth testing (auth's production checks, the API client): with none, \`test\`
+passes (\`passWithNoTests\`) until you add one.
 `;
 
 export const README_ESLINT = (ui: UiLibrary) => `

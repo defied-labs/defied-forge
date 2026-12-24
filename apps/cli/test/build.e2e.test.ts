@@ -2,7 +2,7 @@ import { type ChildProcess, type SpawnOptions, spawn, spawnSync } from "node:chi
 import { randomBytes } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { request as httpRequest } from "node:http";
+import { createServer as createHttpServer, request as httpRequest } from "node:http";
 import { createServer } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -303,14 +303,14 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
   let serverLog = "";
 
   /** The verification link the console sender printed for `email`, waiting for after() to send it. */
-  async function verificationLink(email: string): Promise<string> {
+  async function verificationLink(email: string, log: () => string = () => serverLog): Promise<string> {
     for (let attempt = 0; attempt < 40; attempt++) {
-      const block = serverLog.split(`Email to ${email} `)[1];
+      const block = log().split(`Email to ${email} `)[1];
       const link = block && /https?:\/\/\S+\/api\/auth\/verify-email\?token=\S+/.exec(block)?.[0];
       if (link) return link;
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
-    throw new Error(`no verification email for ${email} in the server log:\n${serverLog.slice(-3000)}`);
+    throw new Error(`no verification email for ${email} in the server log:\n${log().slice(-3000)}`);
   }
 
   /** Signs up, opens the emailed link (it signs no one in), then signs in with `headers`. Returns the session cookie. */
@@ -1085,6 +1085,87 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
     3 * MINUTES,
   );
 
+  // Account squatting: someone signs up with another person's email and never verifies it. When the owner later signs
+  // in with GitHub (which says the email is theirs and verified), linking it would hand them the squatter's account,
+  // password included: accountLinking.requireLocalEmailVerified refuses. Once the owner verifies, GitHub links.
+  // GitHub itself is a local stub: a preload sends the server's fetches to github.com / api.github.com there.
+  authIt(
+    "GitHub sign-in doesn't link to an unverified local account with its email; it links once that email is verified",
+    async () => {
+      const email = `forge-squat-${randomBytes(4).toString("hex")}@example.com`;
+      const github = await startGitHubStub({ id: 4242, login: "forge-owner", name: "Owner", email });
+      const port = await freePort();
+      const serverBase = `http://127.0.0.1:${port}`;
+      const server = startNext(port, {
+        BETTER_AUTH_URL: serverBase,
+        ...FAKE_GITHUB,
+        FORGE_GITHUB_STUB: github.url,
+        NODE_OPTIONS: `--import=${pathToFileURL(github.preload).href}`,
+      });
+      const headers = { origin: serverBase, "x-forwarded-for": "198.18.6.1" };
+      /** The whole GitHub flow as a browser runs it: start, GitHub's redirect back with a code, the callback. */
+      const signInWithGitHub = async () => {
+        const start = await authPost(serverBase, "sign-in/social", { provider: "github", callbackURL: "/" }, headers);
+        expect(start.status, `${await start.clone().text()}\n${server.log()}`).toBe(200);
+        const state = new URL(((await start.json()) as { url: string }).url).searchParams.get("state") ?? "";
+        const callback = await fetch(`${serverBase}/api/auth/callback/github?code=stub-code&state=${state}`, {
+          redirect: "manual",
+          headers: { ...headers, cookie: sessionCookie(start) },
+        });
+        return {
+          status: callback.status,
+          location: callback.headers.get("location") ?? "",
+          cookie: sessionCookie(callback),
+        };
+      };
+      const githubAccounts = () =>
+        Number(
+          sqlScalar(
+            `select count(*) from account a join "user" u on u.id = a.user_id where u.email = '${email}' and a.provider_id = 'github'`,
+          ),
+        );
+      try {
+        await waitForPage(`${serverBase}/`, 60_000).catch((error: Error) => {
+          throw new Error(`${error.message}\nnext start output:\n${server.log()}`);
+        });
+        // The squatter: an email + password account nobody verified.
+        const signUp = await authPost(
+          serverBase,
+          "sign-up/email",
+          { name: "Squatter", email, password: PASSWORD },
+          headers,
+        );
+        expect(signUp.status, await signUp.clone().text()).toBe(200);
+
+        const refused = await signInWithGitHub();
+        expect(refused.status, server.log()).toBe(302);
+        expect(refused.location).toMatch(/error=/);
+        expect(refused.cookie).not.toMatch(/session_token=/);
+        expect(githubAccounts()).toBe(0);
+        // The stub was really asked: the code exchange (with the app's credentials), then the profile and emails.
+        expect(github.requests.map((request) => request.split(" ").slice(0, 2).join(" "))).toEqual([
+          "POST /github.com/login/oauth/access_token",
+          "GET /api.github.com/user",
+          "GET /api.github.com/user/emails",
+        ]);
+        expect(github.requests[0]).toContain("forge-test-client");
+
+        // The owner opens the link in their mailbox; now GitHub may link and sign them in.
+        const opened = await fetch(await verificationLink(email, server.log), { redirect: "manual", headers });
+        expect(opened.status, await opened.clone().text()).toBe(302);
+        const linked = await signInWithGitHub();
+        expect(linked.status, server.log()).toBe(302);
+        expect(linked.location).not.toMatch(/error=/);
+        expect(linked.cookie).toMatch(/session_token=/);
+        expect(githubAccounts()).toBe(1);
+      } finally {
+        await stopProcessTree(server.process);
+        await github.close();
+      }
+    },
+    3 * MINUTES,
+  );
+
   // Posting a Google ID token skips state and PKCE (its nonce is optional): only the redirect flow is allowed.
   authIt(
     "Google sign-in with a posted ID token is refused; the redirect flow still starts",
@@ -1697,6 +1778,57 @@ async function waitForPage(url: string, timeoutMs: number): Promise<string> {
 }
 
 /** A second `next start` of the built web app on `port`, with env overrides; its output is collected for messages. */
+/**
+ * A stand-in for GitHub's OAuth and API endpoints, for one user whose single email GitHub says is verified, plus the
+ * preload that sends the app's fetches to github.com and api.github.com here (`/<host><path>`). Better Auth hardcodes
+ * those hosts. Each request is recorded as "METHOD /host/path body".
+ */
+async function startGitHubStub(user: { id: number; login: string; name: string; email: string }) {
+  const requests: string[] = [];
+  const server = createHttpServer((request, response) => {
+    let body = "";
+    request.on("data", (chunk: Buffer) => {
+      body += chunk.toString();
+    });
+    request.on("end", () => {
+      requests.push(`${request.method} ${request.url} ${body}`);
+      const path = new URL(request.url ?? "/", "http://stub").pathname;
+      const answer =
+        path === "/github.com/login/oauth/access_token"
+          ? { access_token: "stub-access-token", token_type: "bearer", scope: "read:user,user:email" }
+          : path === "/api.github.com/user"
+            ? { ...user, avatar_url: "https://avatars.example.com/u/4242" }
+            : path === "/api.github.com/user/emails"
+              ? [{ email: user.email, primary: true, verified: true, visibility: "public" }]
+              : undefined;
+      response.writeHead(answer ? 200 : 404, { "content-type": "application/json" });
+      response.end(JSON.stringify(answer ?? { message: "Not Found" }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const url = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+  const preload = join(root, "github-stub-preload.mjs");
+  writeFileSync(
+    preload,
+    `const stub = process.env.FORGE_GITHUB_STUB;
+const original = globalThis.fetch;
+globalThis.fetch = (input, init) => {
+  const url = new URL(input instanceof Request ? input.url : String(input));
+  if (!stub || (url.hostname !== "github.com" && url.hostname !== "api.github.com")) return original(input, init);
+  const target = new URL(\`/\${url.hostname}\${url.pathname}\${url.search}\`, stub);
+  return input instanceof Request ? original(new Request(target, input), init) : original(target, init);
+};
+`,
+  );
+  return {
+    url,
+    preload,
+    requests,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
 function startNext(port: number, overrides: Record<string, string>): { process: ChildProcess; log: () => string } {
   const child = spawnNext(["start", "--port", String(port)], {
     cwd: join(app, webDir),

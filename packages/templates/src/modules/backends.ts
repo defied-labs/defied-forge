@@ -70,7 +70,15 @@ function apiFiles(config: ProjectConfig, server: Files): PerWorkspace<Files> {
   const health = config.database === "none" ? TEMPLATE_FILES["api-health-plain"] : TEMPLATE_FILES["api-health-db"];
   return {
     api: { ...server, ...TEMPLATE_FILES["api-env"], ...health },
-    web: { ...TEMPLATE_FILES["web-api-client"], ...UI_LAYERS[config.ui].api },
+    // The client's test ships only with Vitest, which runs it.
+    web: {
+      ...Object.fromEntries(
+        Object.entries(TEMPLATE_FILES["web-api-client"]).filter(
+          ([path]) => !path.endsWith(".test.ts") || config.addons.includes("vitest"),
+        ),
+      ),
+      ...UI_LAYERS[config.ui].api,
+    },
   };
 }
 
