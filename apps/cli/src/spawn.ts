@@ -1,5 +1,7 @@
-import { accessSync, constants, statSync } from "node:fs";
+import { type ChildProcess, execFileSync } from "node:child_process";
+import { accessSync, constants, readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import { posix, win32 } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 /**
  * Finding and spawning external commands (git, the package manager) without the
@@ -132,9 +134,8 @@ export type SpawnPlan = Readonly<{
   windowsVerbatimArguments: boolean;
 }>;
 
-function cmdExe(env: Env): string {
-  const root = envValue(env, "SystemRoot", "win32") || "C:\\Windows";
-  return win32.join(root, "System32", "cmd.exe");
+function system32(env: Env, file: string): string {
+  return win32.join(envValue(env, "SystemRoot", "win32") || "C:\\Windows", "System32", file);
 }
 
 /**
@@ -156,7 +157,7 @@ export function spawnPlan(
   const unsafe = args.find((arg) => !CMD_SAFE_ARGUMENT.test(arg));
   if (unsafe !== undefined) throw new Error(`Refusing to pass "${unsafe}" through cmd.exe.`);
   const line = [`"${resolved}"`, ...args].join(" ");
-  return { file: cmdExe(env), args: ["/d", "/s", "/c", `"${line}"`], windowsVerbatimArguments: true };
+  return { file: system32(env, "cmd.exe"), args: ["/d", "/s", "/c", `"${line}"`], windowsVerbatimArguments: true };
 }
 
 /**
@@ -183,4 +184,112 @@ export function disableCurrentFolderLookup(
   platform: Platform = process.platform,
 ) {
   if (platform === "win32") env.NoDefaultCurrentDirectoryInExePath = "1";
+}
+
+/** How long helpers that list or stop processes may take themselves. */
+const HELPER_TIMEOUT_MS = 5_000;
+
+type ProcessRow = Readonly<{ pid: number; parent: number }>;
+
+/** The pids below `pid`, parents before children. */
+export function descendantPids(pid: number, processes: readonly ProcessRow[]): number[] {
+  return processes
+    .filter((row) => row.parent === pid && row.pid !== pid)
+    .flatMap((row) => [row.pid, ...descendantPids(row.pid, processes)]);
+}
+
+/** Rows of `ps -A -o pid=,ppid=`. */
+export function parsePs(output: string): ProcessRow[] {
+  return output
+    .split("\n")
+    .map((line) => /^\s*(\d+)\s+(\d+)\s*$/.exec(line))
+    .flatMap((match) => (match ? [{ pid: Number(match[1]), parent: Number(match[2]) }] : []));
+}
+
+/** The parent pid in /proc/<pid>/stat: "pid (name) state ppid ...", where the name may hold spaces and parentheses. */
+export function parentFromStat(stat: string): number {
+  return Number(
+    stat
+      .slice(stat.lastIndexOf(")") + 1)
+      .trim()
+      .split(" ")[1],
+  );
+}
+
+function linuxProcesses(): ProcessRow[] {
+  // A sandbox can show another pid namespace's /proc, whose numbers aren't the ones process.kill takes.
+  if (readlinkSync("/proc/self") !== String(process.pid)) return [];
+  return readdirSync("/proc")
+    .filter((name) => /^\d+$/.test(name))
+    .flatMap((name) => {
+      try {
+        return [{ pid: Number(name), parent: parentFromStat(readFileSync(`/proc/${name}/stat`, "utf8")) }];
+      } catch {
+        return []; // Exited since the folder was listed.
+      }
+    });
+}
+
+/** Linux reads /proc: slim images have no ps. macOS always has one. */
+function listProcesses(untrusted: readonly string[]): ProcessRow[] {
+  try {
+    if (process.platform === "linux") return linuxProcesses();
+    const ps = resolveCommand("ps", process.env, process.platform, untrusted);
+    if (ps === undefined) return [];
+    const output = execFileSync(ps, ["-A", "-o", "pid=,ppid="], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: HELPER_TIMEOUT_MS,
+    });
+    return parsePs(output);
+  } catch {
+    return []; // Then only the child itself is stopped.
+  }
+}
+
+/** Sends `name` (0 only checks); false when the process is gone. */
+function signal(pid: number, name: NodeJS.Signals | 0): boolean {
+  try {
+    return process.kill(pid, name);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Stops `child` (which must not have exited: its pid could be another process's by then)
+ * and every process it started: killing only the child would leave a package manager
+ * behind its cmd.exe shim, or a hook behind git, running and holding the terminal.
+ * Windows has no signals, so taskkill ends the tree; elsewhere SIGTERM comes first (git
+ * removes its lock files), then SIGKILL for what is still there after `graceMs`.
+ * Known gap on Windows: Git Bash starts a script's programs through a helper that exits,
+ * so taskkill can't reach what a git hook runs through another shell script (npx, pnpm).
+ */
+export async function stopTree(child: ChildProcess, untrusted: readonly string[], graceMs = 2_000): Promise<void> {
+  const { pid } = child;
+  if (pid === undefined) return;
+  if (process.platform === "win32") {
+    try {
+      execFileSync(system32(process.env, "taskkill.exe"), ["/pid", String(pid), "/t", "/f"], {
+        stdio: "ignore",
+        timeout: HELPER_TIMEOUT_MS,
+        windowsHide: true,
+      });
+    } catch {
+      child.kill(); // Already gone, or taskkill refused: at least the child.
+    }
+    return;
+  }
+  let alive = [pid, ...descendantPids(pid, listProcesses(untrusted))];
+  for (const each of alive) signal(each, "SIGTERM");
+  const deadline = Date.now() + graceMs;
+  while (alive.length > 0 && Date.now() < deadline) {
+    await sleep(50);
+    alive = alive.filter((each) => signal(each, 0)); // Gone for good: its pid may become another process's.
+  }
+  if (alive.length === 0) return;
+  // Listed again: a shell that traps SIGTERM goes on to its next command.
+  const processes = listProcesses(untrusted);
+  const rest = new Set(alive.flatMap((each) => [each, ...descendantPids(each, processes)]));
+  for (const each of rest) signal(each, "SIGKILL");
 }

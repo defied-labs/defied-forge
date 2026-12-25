@@ -3,7 +3,15 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { childEnv, disableCurrentFolderLookup, resolveCommand, spawnPlan } from "../src/spawn.js";
+import {
+  childEnv,
+  descendantPids,
+  disableCurrentFolderLookup,
+  parentFromStat,
+  parsePs,
+  resolveCommand,
+  spawnPlan,
+} from "../src/spawn.js";
 
 let root: string;
 beforeEach(() => {
@@ -226,5 +234,18 @@ describe("childEnv", () => {
 
   it("leaves POSIX environments alone", () => {
     expect(childEnv({ PATH: "x", UNSET: undefined }, "linux")).toEqual({ PATH: "x" });
+  });
+});
+
+describe("the process tree", () => {
+  it("finds children and grandchildren only, in ps output of any order and padding", () => {
+    const rows = parsePs("    0     0\n   30    20\n    1     0\n   20    10\n   10     1\n   21    10\n   40     1\n");
+    expect(descendantPids(10, rows)).toEqual([20, 30, 21]);
+    expect(descendantPids(40, rows)).toEqual([]);
+  });
+
+  it("reads the parent from /proc/<pid>/stat, whatever the process is called", () => {
+    expect(parentFromStat("20 (node) S 10 20 1 0 -1")).toBe(10);
+    expect(parentFromStat("20 (a) S 99 (b) R 10 20 1 0 -1")).toBe(10);
   });
 });
