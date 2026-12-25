@@ -473,7 +473,7 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
 
   // `dev` (tsx watch, nest start --watch) runs without NODE_ENV: the API must not be reachable from the network then.
   it.runIf(apiEntry !== undefined)(
-    "the API server outside production answers on localhost and not on this machine's network address",
+    "the API server outside production answers on localhost and 127.0.0.1, and not on this machine's network address",
     async () => {
       const lan = Object.values(networkInterfaces())
         .flat()
@@ -496,6 +496,8 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
         await waitForPage(`http://localhost:${port}/health`, 60_000).catch((error: Error) => {
           throw new Error(`${error.message}\napi output:\n${log}`);
         });
+        // Where the web app's fetch("http://localhost:4000") goes in a container without IPv6.
+        expect((await fetch(`http://127.0.0.1:${port}/health`)).status, log).toBe(200);
         if (lan) {
           const reached = await fetch(`http://${lan}:${port}/health`, { signal: AbortSignal.timeout(5000) }).then(
             (response) => `answered ${response.status}`,
@@ -995,8 +997,9 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
       dev.stdout?.on("data", append);
       dev.stderr?.on("data", append);
       try {
-        // The rules are written at startup, before the first request is served.
-        await waitForPage(`http://127.0.0.1:${port}/`, 3 * MINUTES).catch((error: Error) => {
+        // The rules are written at startup, before the first request is served. localhost, not 127.0.0.1: without auth,
+        // dev listens on one loopback address only, ::1 on many Linux machines.
+        await waitForPage(`http://localhost:${port}/`, 3 * MINUTES).catch((error: Error) => {
           throw new Error(`${error.message}\nnext dev output:\n${log}`);
         });
         expect(ruleFiles.map(read), `next dev output:\n${log}`).toEqual(before);
@@ -1418,7 +1421,7 @@ let apiBase = "";
 async function startApi(): Promise<string> {
   const port = await freePort();
   apiBase = `http://127.0.0.1:${port}`;
-  // As the Dockerfile and a deployment run it: outside production it listens on localhost only (tested below).
+  // As the Dockerfile and a deployment run it: outside production it listens on 127.0.0.1 only (tested below).
   // PORT is the web app's (the root .env serves both): another free port, which the API must not take.
   const webPort = await freePort();
   apiServer = spawn(process.execPath, [apiEntry ?? ""], {

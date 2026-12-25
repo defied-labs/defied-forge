@@ -13,7 +13,8 @@ afterEach(() => {
 
 /** A server in this process, standing in for Next: answers "next" on every connection. */
 async function next(host: string, port = 0): Promise<Server> {
-  const server = createServer((socket) => socket.end("next"));
+  // The guard's probe hangs up without reading: a reset connection on Linux, which Next's server handles too.
+  const server = createServer((socket) => socket.on("error", () => {}).end("next"));
   server.listen({ host, port, exclusive: true });
   await once(server, "listening");
   cleanup.push(() => server.close());

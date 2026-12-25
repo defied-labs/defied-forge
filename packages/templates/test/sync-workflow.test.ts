@@ -210,7 +210,8 @@ describe("pr's 'Apply only template snapshot paths' step", () => {
     });
     expect(result.code, result.output).not.toBe(0);
     expect(result.output).toContain("sync-ok");
-    expect(result.output).not.toMatch(/^::/m);
+    // The step's own annotation is the only one.
+    expect(result.output.match(/^::.*$/gm)).toEqual(["::error::refusing paths the syncs don't write"]);
   });
 
   // Red team, 23/12: git apply echoes a line with trailing whitespace as it is, before any check: an allowed component

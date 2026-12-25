@@ -13,8 +13,9 @@ async function bootstrap() {
   // PORT is the fallback, for hosts that inject it (Heroku, Cloud Run, Railway).
   const port = Number(process.env.API_PORT || (process.env.NODE_ENV === "production" && process.env.PORT) || 4000);
   // This machine only, unless NODE_ENV is production (the Dockerfile sets it): `dev` isn't reachable from the network.
-  const hostname = process.env.NODE_ENV === "production" ? undefined : "localhost";
-  await app.listen(port, hostname);
+  // 127.0.0.1, not localhost: in a container without IPv6, localhost is ::1 here but 127.0.0.1 for the web app's fetch.
+  if (process.env.NODE_ENV === "production") await app.listen(port);
+  else await app.listen(port, "127.0.0.1");
   console.log(`API listening on http://localhost:${port}`);
 }
 

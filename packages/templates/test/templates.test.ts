@@ -926,9 +926,12 @@ describe("Node engines", () => {
   // @eslint/config-helpers and @eslint/core (the ESLint stacks) declare ^20.19 || ^22.13 || >=24.
   it.each(LAYOUTS)("every %s package.json declares ^22.13.0 || >=24", (layout) => {
     const { tree } = generateProject({ ...DEFAULT_STACK, layout, backend: "hono", lint: "eslint" });
-    const manifests = [...tree].filter(([path]) => path.endsWith("package.json") && path.startsWith(layout === "single" ? "package" : "apps/"));
+    const manifests = [...tree].filter(
+      ([path]) => path.endsWith("package.json") && path.startsWith(layout === "single" ? "package" : "apps/"),
+    );
     expect(manifests.length).toBe(layout === "single" ? 1 : 2);
-    for (const [path, content] of manifests) expect(JSON.parse(content).engines, path).toEqual({ node: "^22.13.0 || >=24" });
+    for (const [path, content] of manifests)
+      expect(JSON.parse(content).engines, path).toEqual({ node: "^22.13.0 || >=24" });
   });
 });
 
