@@ -113,7 +113,7 @@ describe("round trip", () => {
       },
     );
     expect(found).toEqual([]);
-  });
+  }, 60_000); // 28,800 round trips: ~1.6s locally, over 5s on CI runners under turbo's parallel tasks.
 
   it("accepts a config exactly when the schema does: the other 1584 combinations throw", () => {
     const found = violations(ALL_CANDIDATES, (candidate) => {
