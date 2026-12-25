@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { authBetterAuth } from "../src/modules/auth-better-auth";
 import { VERSIONS } from "../src/versions";
 // The generated app's own module (copied verbatim into every auth project), tested as it ships.
 import {
@@ -167,6 +168,23 @@ describe("authEnvProblems (generated src/lib/auth-env.ts)", () => {
 // Without TRUSTED_PROXIES, Better Auth takes x-forwarded-for as sent: behind a proxy that appends to it (nginx's
 // default proxy_add_x_forwarded_for) or with the app port reachable, every request can pick a new IP and sign-in is
 // never rate limited. Only a local production run (the CLI's .env, docker compose on 127.0.0.1) keeps it.
+// .env.example states the narrowest proxy ranges; they must be the guard's, or deployments follow the wrong number.
+describe("TRUSTED_PROXIES in .env.example", () => {
+  const env = Array.isArray(authBetterAuth.env) ? authBetterAuth.env : [];
+  const description = env.find((variable) => variable.key === "TRUSTED_PROXIES")?.description ?? "";
+  const stated = description.match(/at least \/(\d+) IPv4, \/(\d+) IPv6/);
+
+  it.each([
+    ["IPv4", 1, "10.0.0.0"],
+    ["IPv6", 2, "2001:db8::"],
+  ] as const)("names the guard's minimum %s prefix: that one passes, one bit wider is refused", (_, group, address) => {
+    expect(stated, description).not.toBeNull();
+    const prefix = Number(stated?.[group]);
+    expect(authEnvProblems({ ...base, TRUSTED_PROXIES: `${address}/${prefix}` })).toEqual([]);
+    expect(authEnvProblems({ ...base, TRUSTED_PROXIES: `${address}/${prefix - 1}` })).not.toEqual([]);
+  });
+});
+
 describe("x-forwarded-for in AUTH_IP_HEADER (generated src/lib/auth-env.ts)", () => {
   it.each([
     { AUTH_IP_HEADER: "x-forwarded-for" },

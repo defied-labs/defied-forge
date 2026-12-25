@@ -319,7 +319,7 @@ describe("project generation (built CLI)", () => {
       "Next steps:",
       "cd shop",
       "pnpm install",
-      "docker compose up -d db  (start Postgres)",
+      "docker compose up -d --wait db  (start Postgres, wait until ready)",
       "pnpm db:migrate  (create the tables)",
       "pnpm dev",
     ]);
@@ -333,7 +333,7 @@ describe("project generation (built CLI)", () => {
     expect(run.code).toBe(0);
     expect(run.stdout).not.toContain("Not generated yet");
     expect(run.stdout).toContain(step);
-    expect(run.stdout).toContain("docker compose up -d db");
+    expect(run.stdout).toContain("docker compose up -d --wait db");
     expect(readFileSync(join(cwd, "shop", ".github/workflows/ci.yml"), "utf8")).toContain(ciInstall);
     expect(readFileSync(join(cwd, "shop", "Dockerfile"), "utf8")).toContain(dockerInstall);
   });

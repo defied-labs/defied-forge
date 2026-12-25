@@ -47,6 +47,8 @@ services:
     logging: *logging
     environment:
       NODE_ENV: production
+      # Over .env's API_PORT: the published port and API_URL below say 4000.
+      API_PORT: "4000"
       DATABASE_URL: postgres://app:app@db:5432/app
       POSTGRES_PASSWORD: ""
     depends_on:
@@ -76,6 +78,8 @@ services:
       interval: 2s
       timeout: 5s
       retries: 15
+      # First start initialises the data folder: slow hosts (WSL2) get this long before failures count.
+      start_period: 30s
   # One-shot: creates/updates the tables before the app starts (development schema sync).
   migrate:
     build:
@@ -154,6 +158,8 @@ services:
       interval: 2s
       timeout: 5s
       retries: 15
+      # First start initialises the data folder: slow hosts (WSL2) get this long before failures count.
+      start_period: 30s
   # One-shot: creates/updates the tables before the app starts (development schema sync).
   migrate:
     build:
@@ -241,7 +247,7 @@ BETTER_AUTH_URL=http://localhost:3000
 # Header where your proxy/CDN puts the client IP, one address (e.g. cf-connecting-ip, x-real-ip), for rate limiting. In production this or TRUSTED_PROXIES is required (README, Deploying). The local .env says x-forwarded-for: accepted only while BETTER_AUTH_URL is on localhost; on a server it needs TRUSTED_PROXIES.
 AUTH_IP_HEADER=
 
-# Comma-separated IPs/CIDR ranges (at least /8 IPv4, /32 IPv6) of every proxy that appends to x-forwarded-for, CDN included. In production this or AUTH_IP_HEADER is required (README, Deploying).
+# Comma-separated IPs/CIDR ranges (at least /8 IPv4, /29 IPv6) of every proxy that appends to x-forwarded-for, CDN included. In production this or AUTH_IP_HEADER is required (README, Deploying).
 TRUSTED_PROXIES=
 
 # Sends verification emails through Resend (https://resend.com/api-keys). Not set: they are printed to the server log, also in production (with a warning). Never commit the real value.
@@ -342,7 +348,7 @@ Run these from the repository root.
 - \`pnpm lint\` checks lint and formatting (Biome); \`pnpm format\` fixes what it can.
 - \`pnpm test\` runs the tests once (Vitest).
 - \`pnpm db:migrate\` applies the migrations; \`pnpm db:generate\` writes one after a schema change.
-- \`docker compose up -d db\` starts a local Postgres that matches \`DATABASE_URL\` in \`.env\`.
+- \`docker compose up -d --wait db\` starts a local Postgres that matches \`DATABASE_URL\` in \`.env\` and returns once it accepts connections.
 
 Before you call a change done, run \`pnpm lint\`, \`pnpm check-types\`, \`pnpm test\`, \`pnpm build\` and fix everything they report.
 
@@ -432,14 +438,16 @@ server either. A separate API server listens on localhost outside production.
 ## UI
 
 Components live in \`src/components/ui\` as source: they are yours to edit. They come from
-[Defied Prism](https://www.npmjs.com/package/@defied/prism-cli); add more with \`npx @defied/prism-cli add <name>\`.
-Import them from \`@/components/ui\`.
+[Defied Prism](https://www.npmjs.com/package/@defied/prism-cli); add more with
+\`pnpm dlx @defied/prism-cli@0.5.1 add <name>\` (the version that made these). Import them from
+\`@/components/ui\`.
 
 ## Database
 
 PostgreSQL through Drizzle ORM. Tables live in \`src/db\`: export new ones from \`src/db/schema.ts\`.
 
-Start a local Postgres with \`docker compose up -d db\` (it matches \`DATABASE_URL\` in the web app's \`.env\`).
+Start a local Postgres that matches \`DATABASE_URL\` in the web app's \`.env\` with \`docker compose up -d --wait db\` (it
+returns once Postgres accepts connections).
 
 - \`db:migrate\` applies the migrations in \`drizzle/\` (the first one ships with the project). In production run it
   before starting a new version; with Docker, compose's \`migrate\` service runs it before the app starts.
@@ -561,9 +569,9 @@ Commit \`pnpm-lock.yaml\` so CI installs exactly what you tested.
 
 ## Tests
 
-Vitest: \`test\` runs the suite once, \`test:watch\` reruns on change. Tests live next to the code as \`*.test.ts\`.
-The project ships tests only for code worth testing (auth's production checks, the API client): with none, \`test\`
-passes (\`passWithNoTests\`) until you add one.
+Vitest: \`test\` runs the suite once, \`test:watch\` reruns on change.
+Tests live next to the code as \`*.test.ts\`. The project ships tests only for code worth testing (auth's production
+checks, the API client): with none, \`test\` passes (\`passWithNoTests\`) until you add one.
 
 ## AI coding agents
 
@@ -576,6 +584,7 @@ The generated code belongs to you, with no restrictions (MIT-0). Defied Forge cl
 ",
   "biome.json": "{
   "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": {
     "includes": [
       "**",
@@ -591,6 +600,7 @@ The generated code belongs to you, with no restrictions (MIT-0). Defied Forge cl
   },
   "formatter": { "enabled": true, "indentStyle": "space", "lineWidth": 120 },
   "linter": { "enabled": true },
+  "css": { "parser": { "tailwindDirectives": true } },
   "assist": { "actions": { "source": { "organizeImports": "on" } } }
 }
 ",
@@ -649,6 +659,8 @@ services:
       interval: 2s
       timeout: 5s
       retries: 15
+      # First start initialises the data folder: slow hosts (WSL2) get this long before failures count.
+      start_period: 30s
   # One-shot: creates/updates the tables before the app starts (development schema sync).
   migrate:
     build:
@@ -1235,7 +1247,7 @@ export default nextConfig;
   "version": "0.1.0",
   "private": true,
   "engines": {
-    "node": ">=22"
+    "node": "^22.13.0 || >=24"
   },
   "packageManager": "pnpm@10.34.9",
   "pnpm": {
@@ -3345,7 +3357,7 @@ BETTER_AUTH_URL=http://localhost:3000
 # Header where your proxy/CDN puts the client IP, one address (e.g. cf-connecting-ip, x-real-ip), for rate limiting. In production this or TRUSTED_PROXIES is required (README, Deploying). The local .env says x-forwarded-for: accepted only while BETTER_AUTH_URL is on localhost; on a server it needs TRUSTED_PROXIES.
 AUTH_IP_HEADER=
 
-# Comma-separated IPs/CIDR ranges (at least /8 IPv4, /32 IPv6) of every proxy that appends to x-forwarded-for, CDN included. In production this or AUTH_IP_HEADER is required (README, Deploying).
+# Comma-separated IPs/CIDR ranges (at least /8 IPv4, /29 IPv6) of every proxy that appends to x-forwarded-for, CDN included. In production this or AUTH_IP_HEADER is required (README, Deploying).
 TRUSTED_PROXIES=
 
 # Sends verification emails through Resend (https://resend.com/api-keys). Not set: they are printed to the server log, also in production (with a warning). Never commit the real value.
@@ -3468,6 +3480,8 @@ services:
       interval: 2s
       timeout: 5s
       retries: 15
+      # First start initialises the data folder: slow hosts (WSL2) get this long before failures count.
+      start_period: 30s
   # One-shot: creates/updates the tables before the app starts (development schema sync).
   migrate:
     build:
@@ -3529,7 +3543,7 @@ exports[`golden: the default stack > key files > package.json 1`] = `
   "version": "0.1.0",
   "private": true,
   "engines": {
-    "node": ">=22"
+    "node": "^22.13.0 || >=24"
   },
   "packageManager": "pnpm@10.34.9",
   "pnpm": {
@@ -3730,7 +3744,7 @@ BETTER_AUTH_URL=http://localhost:3000
 # Header where your proxy/CDN puts the client IP, one address (e.g. cf-connecting-ip, x-real-ip), for rate limiting. In production this or TRUSTED_PROXIES is required (README, Deploying). The local .env says x-forwarded-for: accepted only while BETTER_AUTH_URL is on localhost; on a server it needs TRUSTED_PROXIES.
 AUTH_IP_HEADER=
 
-# Comma-separated IPs/CIDR ranges (at least /8 IPv4, /32 IPv6) of every proxy that appends to x-forwarded-for, CDN included. In production this or AUTH_IP_HEADER is required (README, Deploying).
+# Comma-separated IPs/CIDR ranges (at least /8 IPv4, /29 IPv6) of every proxy that appends to x-forwarded-for, CDN included. In production this or AUTH_IP_HEADER is required (README, Deploying).
 TRUSTED_PROXIES=
 
 # Sends verification emails through Resend (https://resend.com/api-keys). Not set: they are printed to the server log, also in production (with a warning). Never commit the real value.
@@ -3831,7 +3845,7 @@ Run these from the repository root.
 - \`pnpm lint\` checks lint and formatting (Biome); \`pnpm format\` fixes what it can.
 - \`pnpm test\` runs the tests once (Vitest).
 - \`pnpm db:migrate\` applies the migrations; \`pnpm db:generate\` writes one after a schema change.
-- \`docker compose up -d db\` starts a local Postgres that matches \`DATABASE_URL\` in \`.env\`.
+- \`docker compose up -d --wait db\` starts a local Postgres that matches \`DATABASE_URL\` in \`.env\` and returns once it accepts connections.
 
 Before you call a change done, run \`pnpm lint\`, \`pnpm check-types\`, \`pnpm test\`, \`pnpm build\` and fix everything they report.
 
@@ -3928,7 +3942,8 @@ Components live in \`src/components/ui\` as source: they are yours to edit. They
 
 PostgreSQL through Drizzle ORM. Tables live in \`src/db\`: export new ones from \`src/db/schema.ts\`.
 
-Start a local Postgres with \`docker compose up -d db\` (it matches \`DATABASE_URL\` in the web app's \`.env\`).
+Start a local Postgres that matches \`DATABASE_URL\` in the web app's \`.env\` with \`docker compose up -d --wait db\` (it
+returns once Postgres accepts connections).
 
 - \`db:migrate\` applies the migrations in \`drizzle/\` (the first one ships with the project). In production run it
   before starting a new version; with Docker, compose's \`migrate\` service runs it before the app starts.
@@ -4051,9 +4066,9 @@ Commit \`pnpm-lock.yaml\` so CI installs exactly what you tested.
 
 ## Tests
 
-Vitest: \`test\` runs the suite once, \`test:watch\` reruns on change. Tests live next to the code as \`*.test.ts\`.
-The project ships tests only for code worth testing (auth's production checks, the API client): with none, \`test\`
-passes (\`passWithNoTests\`) until you add one.
+Vitest: \`test\` runs the suite once, \`test:watch\` reruns on change.
+Tests live next to the code as \`*.test.ts\`. The project ships tests only for code worth testing (auth's production
+checks, the API client): with none, \`test\` passes (\`passWithNoTests\`) until you add one.
 
 ## AI coding agents
 
@@ -4066,6 +4081,7 @@ The generated code belongs to you, with no restrictions (MIT-0). Defied Forge cl
 ",
   "biome.json": "{
   "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": {
     "includes": [
       "**",
@@ -4084,6 +4100,7 @@ The generated code belongs to you, with no restrictions (MIT-0). Defied Forge cl
   },
   "formatter": { "enabled": true, "indentStyle": "space", "lineWidth": 120 },
   "linter": { "enabled": true },
+  "css": { "parser": { "tailwindDirectives": true } },
   "assist": { "actions": { "source": { "organizeImports": "on" } } }
 }
 ",
@@ -4166,6 +4183,8 @@ services:
       interval: 2s
       timeout: 5s
       retries: 15
+      # First start initialises the data folder: slow hosts (WSL2) get this long before failures count.
+      start_period: 30s
   # One-shot: creates/updates the tables before the app starts (development schema sync).
   migrate:
     build:
@@ -4752,7 +4771,7 @@ export default nextConfig;
   "version": "0.1.0",
   "private": true,
   "engines": {
-    "node": ">=22"
+    "node": "^22.13.0 || >=24"
   },
   "packageManager": "pnpm@10.34.9",
   "pnpm": {

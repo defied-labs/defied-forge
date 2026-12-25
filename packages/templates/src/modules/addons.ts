@@ -95,7 +95,10 @@ export const addonVitest: Module = {
   packageJson: {
     web: { scripts: { test: "vitest run", "test:watch": "vitest" }, devDependencies: ["vitest", "vite"] },
   },
-  slots: { "home-included": '"Vitest unit tests",', "readme-sections": README_TESTS },
+  slots: (config) => ({
+    "home-included": '"Vitest unit tests",',
+    "readme-sections": README_TESTS(config.layout === "turborepo"),
+  }),
 };
 
 /** Agent rules: AGENTS.md (commands, layout and rules for this stack) and a CLAUDE.md that imports it. */

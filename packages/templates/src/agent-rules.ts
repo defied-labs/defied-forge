@@ -58,7 +58,7 @@ function commands(f: Facts): string {
     f.hasDb &&
       config.database === "postgres-drizzle" &&
       config.addons.includes("docker") &&
-      "`docker compose up -d db` starts a local Postgres that matches `DATABASE_URL` in `.env`.",
+      "`docker compose up -d --wait db` starts a local Postgres that matches `DATABASE_URL` in `.env` and returns once it accepts connections.",
   ]);
   const checks = [lint && run("lint"), run("check-types"), tests && run("test"), run("build")].filter(Boolean);
   return `${list}\n\nBefore you call a change done, run ${checks.join(", ")} and fix everything they report.`;
@@ -72,7 +72,7 @@ function apiPlace(f: Facts): string | false {
     config.backend === "hono"
       ? "`apps/api/src/index.ts`: the API server (Hono)"
       : "`apps/api/src/main.ts` and `apps/api/src/app.module.ts`: the API server (NestJS)";
-  return `${entry}. It loads the root \`.env\` through \`apps/api/src/env.ts\` (keep that the first import); the web app calls it through \`API_URL\` (\`apps/web/src/lib/api.ts\`).`;
+  return `${entry}. It loads the root \`.env\` through \`apps/api/src/env.ts\` (keep that the first import) and listens on \`API_PORT\` (default 4000; PORT is the web app's); the web app calls it through \`API_URL\` (\`apps/web/src/lib/api.ts\`).`;
 }
 
 function dbPlace(f: Facts): string | false {

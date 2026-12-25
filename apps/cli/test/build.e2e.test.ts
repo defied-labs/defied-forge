@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ProjectConfig, RunOptions } from "@defied-forge/stack-config";
 import { PACKAGE_MANAGERS, POSTGRES_APP_ROLE_SQL, VERSIONS } from "@defied-forge/templates";
-import { afterAll, beforeAll, describe, expect, it, type RunnerTask } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, type RunnerTask } from "vitest";
 
 /**
  * Generate & build, for one stack: `forge create app --yes --install $FORGE_BUILD_ARGS`, then
@@ -252,6 +252,41 @@ describe(`${JSON.stringify(config)}: repository`, () => {
     10 * MINUTES,
   );
 
+  // A Tailwind v4 stylesheet is the first thing people customise; generated folders (coverage, reports) and whatever
+  // else the user adds to .gitignore must not fail lint. Anchored to the web app's folder: in a Turborepo ESLint runs
+  // in apps/web and must resolve the root .gitignore from the root (gitignoreResolution).
+  it.runIf(config.lint !== "none")(
+    "lint reads Tailwind v4 at-rules and skips what .gitignore lists",
+    () => {
+      const gitignore = join(app, ".gitignore");
+      const original = readFileSync(gitignore, "utf8");
+      const ignored = join(app, webDir, "forge-lint-probe");
+      const stylesheet = join(app, webDir, "src", "app", "forge-probe.css");
+      try {
+        writeFileSync(gitignore, `${original}\n/${webDir ? `${webDir}/` : ""}forge-lint-probe/\n`);
+        mkdirSync(ignored, { recursive: true });
+        // Fails every linter and formatter (a parse error), unless it is skipped.
+        writeFileSync(join(ignored, "broken.ts"), "this is not ( valid code\n");
+        writeFileSync(
+          stylesheet,
+          "@theme {\n  --color-forge-probe: #5ad1a1;\n}\n\n.forge-probe {\n  @apply px-2 text-forge-probe;\n}\n",
+        );
+        const result = runScript("lint");
+        expect(result.code, result.output).toBe(0);
+        // Only the ignore rule keeps the broken file out: without it, lint fails on that file.
+        writeFileSync(gitignore, original);
+        const unignored = runScript("lint");
+        expect(unignored.code, "lint passed on a broken file .gitignore no longer lists").not.toBe(0);
+        expect(unignored.output).toMatch(/forge-lint-probe[\\/]broken\.ts/);
+      } finally {
+        writeFileSync(gitignore, original);
+        rmSync(ignored, { recursive: true, force: true });
+        rmSync(stylesheet, { force: true });
+      }
+    },
+    10 * MINUTES,
+  );
+
   it(
     "check-types passes",
     () => {
@@ -447,7 +482,7 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
       const port = await freePort();
       const local = spawn(process.execPath, [apiEntry ?? ""], {
         cwd: join(app, "apps/api"),
-        env: env({ PORT: String(port) }),
+        env: env({ API_PORT: String(port) }),
         stdio: ["ignore", "pipe", "pipe"],
       });
       let log = "";
@@ -470,6 +505,34 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
         }
       } finally {
         await stopProcessTree(local);
+      }
+    },
+  );
+
+  // Heroku, Cloud Run and Railway inject PORT and route only to it; in development PORT is the web app's.
+  it.runIf(apiEntry !== undefined)(
+    "in production with no API_PORT the API server takes the PORT its host injects",
+    async () => {
+      const port = await freePort();
+      const hosted = spawn(process.execPath, [apiEntry ?? ""], {
+        cwd: join(app, "apps/api"),
+        // Empty, not unset: the root .env's API_PORT=4000 would fill an unset one.
+        env: env({ API_PORT: "", PORT: String(port), NODE_ENV: "production" }),
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let log = "";
+      hosted.stdout?.on("data", (chunk: Buffer) => {
+        log += chunk.toString();
+      });
+      hosted.stderr?.on("data", (chunk: Buffer) => {
+        log += chunk.toString();
+      });
+      try {
+        await waitForPage(`http://127.0.0.1:${port}/health`, 60_000).catch((error: Error) => {
+          throw new Error(`${error.message}\napi output:\n${log}`);
+        });
+      } finally {
+        await stopProcessTree(hosted);
       }
     },
   );
@@ -1351,14 +1414,16 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
 
 let apiBase = "";
 
-/** Starts the built API server (apps/api) on a free port; it loads the root .env itself, like in development. */
+/** Starts the built API server (apps/api) on a free port (API_PORT); it loads the root .env itself, like in development. */
 async function startApi(): Promise<string> {
   const port = await freePort();
   apiBase = `http://127.0.0.1:${port}`;
   // As the Dockerfile and a deployment run it: outside production it listens on localhost only (tested below).
+  // PORT is the web app's (the root .env serves both): another free port, which the API must not take.
+  const webPort = await freePort();
   apiServer = spawn(process.execPath, [apiEntry ?? ""], {
     cwd: join(app, "apps/api"),
-    env: env({ PORT: String(port), NODE_ENV: "production" }),
+    env: env({ API_PORT: String(port), PORT: String(webPort === port ? port + 1 : webPort), NODE_ENV: "production" }),
     stdio: ["ignore", "pipe", "pipe"],
   });
   let log = "";
@@ -1384,6 +1449,14 @@ describe.runIf(hasDocker && !SKIP_DOCKER)(`${JSON.stringify(config)}: Docker`, (
       expect(await portIsFree(3000), "port 3000 is taken: stop whatever uses it to run this test").toBe(true);
       if (apiEntry !== undefined)
         expect(await portIsFree(4000), "port 4000 is taken: stop whatever uses it to run this test").toBe(true);
+      // compose pins API_PORT over env_file: a local API_PORT in .env can't move the container off 4000.
+      const envFile = join(app, ".env");
+      const localEnv = readFileSync(envFile, "utf8");
+      if (apiEntry !== undefined) {
+        expect(localEnv).toMatch(/^API_PORT=4000$/m);
+        writeFileSync(envFile, localEnv.replace(/^API_PORT=4000$/m, "API_PORT=4999"));
+        onTestFinished(() => writeFileSync(envFile, localEnv));
+      }
       exec("docker", ["compose", "down", "--volumes"]);
       const up = exec("docker", ["compose", "up", "--detach", "--build"]);
       expect(up.code, up.output).toBe(0);

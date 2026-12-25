@@ -1,6 +1,12 @@
 import type { Module } from "@defied-forge/generator";
 import { TEMPLATE_FILES } from "../generated/files";
 
+/**
+ * Node versions generated projects run on: 22.13+ (not 23, end of life) or 24+, as ESLint's own packages
+ * (@eslint/config-helpers, @eslint/core) and other current tools declare.
+ */
+export const NODE_ENGINES = "^22.13.0 || >=24";
+
 /** Next.js App Router + TypeScript + Tailwind v4. Always selected; the pages and components come from a ui/* module. */
 export const base: Module = {
   id: "base",
@@ -10,7 +16,7 @@ export const base: Module = {
   files: { root: TEMPLATE_FILES["base-root"], web: TEMPLATE_FILES.base },
   packageJson: {
     web: {
-      fields: { type: "module", engines: { node: ">=22" } },
+      fields: { type: "module", engines: { node: NODE_ENGINES } },
       scripts: {
         // This machine only: next dev listens on every interface by default, with rate limiting and auth checks off.
         dev: "next dev -H localhost",

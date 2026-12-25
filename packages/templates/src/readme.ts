@@ -15,9 +15,11 @@ const dbPlaces = (inPackage: boolean) =>
     : { dir: "src/db", schema: "src/db/schema.ts", env: "the web app's `.env`" };
 
 /** The database scripts: migrations from the first run, so development and production create tables the same way. */
-const DB_SCRIPTS_README = `- \`db:migrate\` applies the migrations in \`drizzle/\` (the first one ships with the project). In production run it
+const dbScriptsReadme = (inPackage: boolean) => {
+  const drizzle = inPackage ? "packages/db/drizzle/" : "drizzle/";
+  return `- \`db:migrate\` applies the migrations in \`${drizzle}\` (the first one ships with the project). In production run it
   before starting a new version; with Docker, compose's \`migrate\` service runs it before the app starts.
-- \`db:generate\` writes a new migration to \`drizzle/\` after you change the schema; commit it.
+- \`db:generate\` writes a new migration to \`${drizzle}\` after you change the schema; commit it.
 - \`db:push\` applies the schema directly, without migrations: for prototyping on a throwaway database only. Don't mix
   it with \`db:migrate\` on the same database (the migration then finds its tables already there).
 
@@ -25,6 +27,7 @@ There is no \`db:studio\` script on purpose: \`drizzle-kit studio\` answers any 
 every origin and private-network requests) and runs the SQL it is sent, so a page could read or change the database.
 If you run it, close other tabs first and point it at a database you can lose.
 `;
+};
 
 export const README_DATABASE = (withDocker: boolean, inPackage: boolean) => {
   const at = dbPlaces(inPackage);
@@ -32,8 +35,8 @@ export const README_DATABASE = (withDocker: boolean, inPackage: boolean) => {
 ## Database
 
 PostgreSQL through Drizzle ORM. Tables live in \`${at.dir}\`: export new ones from \`${at.schema}\`.
-${withDocker ? `\nStart a local Postgres with \`docker compose up -d db\` (it matches \`DATABASE_URL\` in ${at.env}).\n` : `\nSet \`DATABASE_URL\` in ${at.env} to your Postgres.\n`}
-${DB_SCRIPTS_README}`;
+${withDocker ? `\nStart a local Postgres that matches \`DATABASE_URL\` in ${at.env} with \`docker compose up -d --wait db\` (it\nreturns once Postgres accepts connections).\n` : `\nSet \`DATABASE_URL\` in ${at.env} to your Postgres.\n`}
+${dbScriptsReadme(inPackage)}`;
 };
 
 export const README_SQLITE = (inPackage: boolean) => {
@@ -47,7 +50,7 @@ export const README_SQLITE = (inPackage: boolean) => {
 SQLite through Drizzle ORM and libSQL: the database is ${file}. Tables live in
 \`${at.dir}\`: export new ones from \`${at.schema}\`. \`DATABASE_URL\` also accepts a hosted libSQL (Turso) URL.
 
-${DB_SCRIPTS_README}`;
+${dbScriptsReadme(inPackage)}`;
 };
 
 export const README_TURBOREPO = `
@@ -169,12 +172,12 @@ export const README_CI = (lockfile: string) => `
 Commit \`${lockfile}\` so CI installs exactly what you tested.
 `;
 
-export const README_TESTS = `
+export const README_TESTS = (turborepo: boolean) => `
 ## Tests
 
-Vitest: \`test\` runs the suite once, \`test:watch\` reruns on change. Tests live next to the code as \`*.test.ts\`.
-The project ships tests only for code worth testing (auth's production checks, the API client): with none, \`test\`
-passes (\`passWithNoTests\`) until you add one.
+Vitest: \`test\` runs the suite once, \`test:watch\` reruns on change${turborepo ? " (run it in `apps/web`, where the tests are)" : ""}.
+Tests live next to the code as \`*.test.ts\`. The project ships tests only for code worth testing (auth's production
+checks, the API client): with none, \`test\` passes (\`passWithNoTests\`) until you add one.
 `;
 
 export const README_ESLINT = (ui: UiLibrary) => `

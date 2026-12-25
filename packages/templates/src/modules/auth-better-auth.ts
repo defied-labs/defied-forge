@@ -89,7 +89,7 @@ export const authBetterAuth: Module = {
       key: "TRUSTED_PROXIES",
       example: "",
       description:
-        "Comma-separated IPs/CIDR ranges (at least /8 IPv4, /32 IPv6) of every proxy that appends to x-forwarded-for, CDN included. In production this or AUTH_IP_HEADER is required (README, Deploying).",
+        "Comma-separated IPs/CIDR ranges (at least /8 IPv4, /29 IPv6) of every proxy that appends to x-forwarded-for, CDN included. In production this or AUTH_IP_HEADER is required (README, Deploying).",
     },
     {
       key: "RESEND_API_KEY",

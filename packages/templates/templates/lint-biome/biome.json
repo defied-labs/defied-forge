@@ -1,5 +1,6 @@
 {
   "$schema": "https://biomejs.dev/schemas/__biomeVersion__/schema.json",
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": {
     "includes": [
       "**",
@@ -14,6 +15,7 @@
   },
   "formatter": { "enabled": true, "indentStyle": "space", "lineWidth": 120 },
   "linter": { "enabled": true },
+  "css": { "parser": { "tailwindDirectives": true } },
   // forge:slot biome-extra
   "assist": { "actions": { "source": { "organizeImports": "on" } } }
 }

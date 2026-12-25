@@ -11,7 +11,9 @@ app.get("/health", async (c) => {
   return c.json(status, status.ok ? 200 : 503);
 });
 
-const port = Number(process.env.PORT ?? 4000);
+// API_PORT, not PORT: in development the root .env is shared with the web app, whose port is PORT. In production
+// PORT is the fallback, for hosts that inject it (Heroku, Cloud Run, Railway).
+const port = Number(process.env.API_PORT || (process.env.NODE_ENV === "production" && process.env.PORT) || 4000);
 // This machine only, unless NODE_ENV is production (the Dockerfile sets it): `dev` isn't reachable from the network.
 const hostname = process.env.NODE_ENV === "production" ? undefined : "localhost";
 serve({ fetch: app.fetch, port, hostname }, (info) => {

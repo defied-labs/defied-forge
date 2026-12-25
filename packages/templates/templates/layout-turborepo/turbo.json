@@ -15,7 +15,6 @@
     "start": { "dependsOn": ["build"], "cache": false, "persistent": true },
     "db:push": { "cache": false },
     "db:generate": { "cache": false },
-    "db:migrate": { "cache": false },
-    "db:studio": { "cache": false, "persistent": true }
+    "db:migrate": { "cache": false }
   }
 }

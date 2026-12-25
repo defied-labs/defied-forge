@@ -19,7 +19,14 @@ import {
   UI_LIBRARIES,
 } from "@defied-forge/stack-config";
 import { describe, expect, it } from "vitest";
-import { generateProject, MODULES, PNPM_VERSION, VERSIONS } from "../src";
+import {
+  generateProject,
+  MODULES,
+  PACKAGE_MANAGERS as PM_PROFILES,
+  PNPM_VERSION,
+  PRISM_CLI_VERSION,
+  VERSIONS,
+} from "../src";
 import { collectTemplateFiles, renderFilesModule } from "../src/embed";
 import { TEMPLATE_FILES } from "../src/generated/files";
 import { MIGRATION_DIALECTS, type MigrationDialect, migrationInputHash, migrationOutputHash } from "../src/migrations";
@@ -127,7 +134,7 @@ describe("golden: the default stack", () => {
 
   it("tells the user to start Postgres and apply the migrations", () => {
     expect(nextSteps).toEqual([
-      { command: "docker compose up -d db", note: "start Postgres" },
+      { command: "docker compose up -d --wait db", note: "start Postgres, wait until ready" },
       { script: "db:migrate", note: "create the tables" },
     ]);
   });
@@ -242,7 +249,7 @@ describe("cross-module slots", () => {
     // Over TCP: on first start the image's init server listens on the Unix socket only, then restarts. A socket check
     // passes during init and lets migrate connect to a server that is about to stop.
     expect(tree.get("compose.yaml")).toContain('"pg_isready -h 127.0.0.1 -U postgres -d app"');
-    expect(tree.get("README.md")).toContain("docker compose up -d db");
+    expect(tree.get("README.md")).toContain("docker compose up -d --wait db");
     expect(tree.get(".env.example")).not.toContain("docker");
   });
 
@@ -554,13 +561,14 @@ describe("README, Deploying: the proxy must be the only way in", () => {
 // Private Network Access allowed, and runs whatever SQL it is sent: a page open in the browser reads or rewrites the
 // database (with the compose superuser, runs commands). No project ships a script for it.
 describe("drizzle-kit studio", () => {
-  it("is no script in any generated project, and the README says why", () => {
+  it("is no script or task in any generated project, and the README says why", () => {
     const configs = allConfigs().filter((config) => config.database !== "none");
     expect(configs.length).toBeGreaterThan(0);
     for (const config of configs) {
       const { tree } = generateProject(config);
+      // package.json scripts, turbo.json tasks, CI steps...: only the Markdown docs may name it (to warn).
       for (const [path, content] of tree)
-        if (path.endsWith("package.json")) expect(content, `${config.layout} ${path}`).not.toMatch(/studio/);
+        if (!path.endsWith(".md")) expect(content, `${config.layout} ${path}`).not.toMatch(/studio/);
       expect(tree.get("README.md"), config.layout).toMatch(/drizzle-kit studio[\s\S]*any website/);
     }
   }, 60_000); // Thousands of generations: ~1s locally, over 5s on CI runners (see "every combination").
@@ -729,10 +737,39 @@ describe("Turborepo: web, API and the shared database", () => {
     expect(tree.get(".env.example")).toContain("API_URL=http://localhost:4000");
   });
 
+  it("the README names the paths as they are in the monorepo: packages/db/drizzle/, test:watch in apps/web", () => {
+    const readme = generateProject(turbo).tree.get("README.md") ?? "";
+    expect(readme).toContain("applies the migrations in `packages/db/drizzle/`");
+    expect(readme).toContain("writes a new migration to `packages/db/drizzle/`");
+    expect(readme).not.toMatch(/[^/]`drizzle\/`/);
+    expect(readme).toContain("`test:watch` reruns on change (run it in `apps/web`, where the tests are)");
+    const single = generateProject(DEFAULT_STACK).tree.get("README.md") ?? "";
+    expect(single).toContain("applies the migrations in `drizzle/`");
+    expect(single).not.toContain("apps/web");
+  });
+
   it("npm links the workspace package with a plain range (it has no workspace: protocol)", () => {
     const { tree } = generateProject({ ...turbo, packageManager: "npm" });
     expect(JSON.parse(tree.get("apps/api/package.json") ?? "").dependencies["@repo/db"]).toBe("*");
   });
+
+  it.each(["hono", "nestjs"] as const)(
+    "the %s server listens on API_PORT (PORT, the web app's in development, only in production); compose pins 4000",
+    (backend) => {
+      const { tree } = generateProject({ ...turbo, backend });
+      const entry = tree.get(backend === "hono" ? "apps/api/src/index.ts" : "apps/api/src/main.ts") ?? "";
+      expect(entry).toContain(
+        'Number(process.env.API_PORT || (process.env.NODE_ENV === "production" && process.env.PORT) || 4000)',
+      );
+      expect(entry.match(/process\.env\.PORT\b/g)).toHaveLength(1);
+      expect(tree.get(".env.example")).toMatch(/^API_PORT=4000$/m);
+      // The image leaves the port to the host (PORT on Heroku, Cloud Run...), 4000 when it sets none.
+      expect(tree.get("Dockerfile")).toMatch(/FROM build AS api\n(?:.*\n)*?ENV NODE_ENV=production\n/);
+      expect(tree.get("Dockerfile")).not.toContain("API_PORT");
+      // compose's environment wins over env_file: a local API_PORT can't move the container off its published port.
+      expect(tree.get("compose.yaml")).toMatch(/^ {6}API_PORT: "4000"$/m);
+    },
+  );
 
   it("compose: the API reaches the database by service name, the web app reaches the API", () => {
     const compose = generateProject(turbo).tree.get("compose.yaml") ?? "";
@@ -859,6 +896,50 @@ describe("setup-node in generated CI", () => {
 });
 
 // The Vitest addon's tests must test generated code: an auth project ships the tests of its production guards.
+describe("lint configs", () => {
+  // biome.json is plain JSON (no comments, unlike biome.jsonc): Biome refuses to start on anything else.
+  it.each(BACKENDS)("Biome (%s) reads .gitignore and Tailwind v4 at-rules, from strict JSON", (backend) => {
+    const layout = backend === "nestjs" ? "turborepo" : "single";
+    const biome = JSON.parse(generateProject({ ...DEFAULT_STACK, layout, backend }).tree.get("biome.json") ?? "");
+    expect(biome.vcs).toEqual({ enabled: true, clientKind: "git", useIgnoreFile: true });
+    expect(biome.css).toEqual({ parser: { tailwindDirectives: true } });
+  });
+
+  it.each(LAYOUTS)("ESLint (%s) reads the root .gitignore from its own folder, in every app", (layout) => {
+    const config: ProjectConfig = { ...DEFAULT_STACK, layout, backend: "hono", lint: "eslint" };
+    const { tree } = generateProject(config);
+    const apps = layout === "turborepo" ? ["apps/web/", "apps/api/"] : [""];
+    for (const dir of apps) {
+      const eslint = tree.get(`${dir}eslint.config.mjs`) ?? "";
+      const up = dir === "" ? "./" : "../../";
+      expect(eslint, dir).toContain(
+        `includeIgnoreFile(fileURLToPath(new URL("${up}.gitignore", import.meta.url)), { gitignoreResolution: true }),`,
+      );
+      expect(JSON.parse(tree.get(`${dir}package.json`) ?? "").devDependencies["@eslint/config-helpers"], dir).toBe(
+        VERSIONS["@eslint/config-helpers"],
+      );
+    }
+  });
+});
+
+describe("Node engines", () => {
+  // @eslint/config-helpers and @eslint/core (the ESLint stacks) declare ^20.19 || ^22.13 || >=24.
+  it.each(LAYOUTS)("every %s package.json declares ^22.13.0 || >=24", (layout) => {
+    const { tree } = generateProject({ ...DEFAULT_STACK, layout, backend: "hono", lint: "eslint" });
+    const manifests = [...tree].filter(([path]) => path.endsWith("package.json") && path.startsWith(layout === "single" ? "package" : "apps/"));
+    expect(manifests.length).toBe(layout === "single" ? 1 : 2);
+    for (const [path, content] of manifests) expect(JSON.parse(content).engines, path).toEqual({ node: "^22.13.0 || >=24" });
+  });
+});
+
+describe("README: Prism", () => {
+  it.each(PACKAGE_MANAGERS)("%s: adds components with the project's runner and the Prism CLI that made them", (pm) => {
+    const readme = generateProject({ ...DEFAULT_STACK, packageManager: pm }).tree.get("README.md") ?? "";
+    expect(readme).toContain(`\`${PM_PROFILES[pm].dlx} @defied/prism-cli@${PRISM_CLI_VERSION} add <name>\``);
+    expect(readme).not.toMatch(/prism-cli add/);
+  });
+});
+
 describe("tests shipped with the vitest addon", () => {
   const AUTH_STACK: ProjectConfig = { ...DEFAULT_STACK, database: "sqlite-drizzle", auth: "better-auth" };
   it.each(LAYOUTS)("%s: an auth project ships auth-env.test.ts next to auth-env.ts", (layout) => {

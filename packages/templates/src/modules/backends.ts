@@ -2,6 +2,7 @@ import type { Files, Module, PackageFragment, PerWorkspace } from "@defied-forge
 import type { ProjectConfig } from "@defied-forge/stack-config";
 import { TEMPLATE_FILES } from "../generated/files";
 import { UI_LAYERS } from "../ui";
+import { NODE_ENGINES } from "./base";
 import { composeDatabase } from "./db-compose";
 
 /** Next.js route handlers: the API lives in the app, one route.ts per endpoint (example: /api/health). */
@@ -41,7 +42,7 @@ function apiDocker(config: ProjectConfig, entry: string): Record<string, string>
 # docker build --target api .
 FROM build AS api
 WORKDIR /app/apps/api
-ENV NODE_ENV=production PORT=4000
+ENV NODE_ENV=production
 USER 1001:1001
 EXPOSE 4000
 CMD ["node", "${entry}"]`,
@@ -57,7 +58,9 @@ CMD ["node", "${entry}"]`,
       required: false
   logging: *logging
   environment:
-    NODE_ENV: production`,
+    NODE_ENV: production
+    # Over .env's API_PORT: the published port and API_URL below say 4000.
+    API_PORT: "4000"`,
       ...(database ? [indent(database.environment, 4), indent(database.rest, 2)] : []),
     ].join("\n"),
     // The web app calls the API by its service name inside the stack.
@@ -88,7 +91,7 @@ function apiPackage(
 ): PerWorkspace<PackageFragment> {
   return {
     api: {
-      fields: { type: "module", engines: { node: ">=22" } },
+      fields: { type: "module", engines: { node: NODE_ENGINES } },
       scripts: fragment.scripts,
       dependencies: [...fragment.dependencies, ...(config.database === "none" ? [] : ["@repo/db"])],
       devDependencies: fragment.devDependencies,
@@ -106,7 +109,7 @@ const apiScripts = (dev: string, build: string, entry: string) => ({
 /** The web app's view of the API: its URL in .env, and its status on the home page. */
 function apiSlots(config: ProjectConfig, label: string, entry: string): Record<string, string> {
   return {
-    "home-included": `"API: ${label} in apps/api (port 4000)",`,
+    "home-included": `"API: ${label} in apps/api",`,
     "home-imports": 'import { ApiStatus } from "@/components/api-status";',
     "home-actions": "<ApiStatus />",
     ...apiDocker(config, entry),
@@ -115,6 +118,11 @@ function apiSlots(config: ProjectConfig, label: string, entry: string): Record<s
 
 const API_ENV = [
   { key: "API_URL", example: API_URL, description: "Where the web app reaches the API server (apps/api)." },
+  {
+    key: "API_PORT",
+    example: "4000",
+    description: "The port the API server (apps/api) listens on; change API_URL with it.",
+  },
 ];
 
 /** Hono as its own Node server in apps/api (Turborepo), next to the Next.js app. */

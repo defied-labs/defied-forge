@@ -54,6 +54,8 @@ export const VERSIONS = {
   // ESLint 10 is out, but eslint-config-next's plugins (react, import, jsx-a11y) only support 9.
   eslint: "9.39.5",
   "eslint-config-next": "16.4.6",
+  // includeIgnoreFile with gitignoreResolution (ESLint 9 doesn't re-export it from eslint/config; 10 does).
+  "@eslint/config-helpers": "0.7.0",
   "eslint-config-prettier": "10.1.9",
   prettier: "3.10.1",
   "typescript-eslint": "8.74.0",

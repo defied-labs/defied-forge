@@ -70,6 +70,8 @@ const composeService = (migrateCommand: string, workingDir: string) => `db:
     interval: 2s
     timeout: 5s
     retries: 15
+    # First start initialises the data folder: slow hosts (WSL2) get this long before failures count.
+    start_period: 30s
 # One-shot: creates/updates the tables before the app starts (development schema sync).
 migrate:
   build:
@@ -111,7 +113,7 @@ function slots(config: ProjectConfig): Record<string, string> {
 
 function nextSteps(config: ProjectConfig): NextStep[] {
   const database: NextStep = addonDocker.when(config)
-    ? { command: "docker compose up -d db", note: "start Postgres" }
+    ? { command: "docker compose up -d --wait db", note: "start Postgres, wait until ready" }
     : { text: "Point DATABASE_URL in .env at your Postgres" };
   return [database, { script: "db:migrate", note: "create the tables" }];
 }
