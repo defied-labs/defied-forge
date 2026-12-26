@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { type AuthFormProps, PROVIDER_LABELS, useAuthForm } from "@/components/auth/use-auth-form";
+import { VerificationNotice, VerificationPanel } from "@/components/auth/verification";
 import {
   Button,
   Card,
@@ -16,8 +17,13 @@ import {
   Input,
 } from "@/components/ui";
 
-export function AuthForm({ mode, providers }: AuthFormProps) {
-  const { copy, error, busy, onSocial, onSubmit } = useAuthForm(mode);
+export function AuthForm({ mode, providers, verification }: AuthFormProps) {
+  const { copy, error, busy, pendingVerification, lastEmail, emailField, startOver, onSocial, onSubmit } =
+    useAuthForm(mode);
+
+  if (pendingVerification) {
+    return <VerificationPanel pending={pendingVerification} onBack={startOver} />;
+  }
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-prism-4 py-prism-12">
@@ -26,6 +32,12 @@ export function AuthForm({ mode, providers }: AuthFormProps) {
           <CardTitle level={1}>{copy.title}</CardTitle>
           <CardDescription>{copy.description}</CardDescription>
         </CardHeader>
+        {/* Out of date once a sign-in or sign-up was tried from here. */}
+        {verification && lastEmail === null ? (
+          <CardContent className="pb-0">
+            <VerificationNotice result={verification} />
+          </CardContent>
+        ) : null}
         {providers.length > 0 ? (
           <CardContent className="flex flex-col gap-prism-2">
             {providers.map((provider) => (
@@ -54,7 +66,14 @@ export function AuthForm({ mode, providers }: AuthFormProps) {
             ) : null}
             <Field>
               <FieldLabel>Email</FieldLabel>
-              <Input name="email" type="email" autoComplete="email" required />
+              <Input
+                ref={emailField}
+                name="email"
+                type="email"
+                defaultValue={lastEmail ?? ""}
+                autoComplete="email"
+                required
+              />
             </Field>
             <Field invalid={error !== null}>
               <FieldLabel>Password</FieldLabel>

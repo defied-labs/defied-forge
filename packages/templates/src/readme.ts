@@ -96,8 +96,10 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
 Sign-up sends a link to verify the email address. Opening it verifies the address and lands on
 \`/sign-in?verified=1\` (\`&error=...\` when the link is expired or invalid), where the user signs in: a link that signed
 in by itself would let someone send you theirs and have you working in their account. Until then sign-in answers
-"Email not verified" (403), and \`authClient.sendVerificationEmail\` (the \`useResendVerification\` hook) sends a new
-link, at most 3 times per 10 minutes per client IP. Sign-up answers the same for an email that already has an
+"Email not verified" (403). After a sign-up, \`src/components/auth/verification.tsx\` replaces the form and says to check
+the inbox; after a refused sign-in it also sends a new link, at most 3 times per 10 minutes per client IP. Not after a
+sign-up on purpose: someone else may have registered that address first, with a password of their own, and a new link
+would have its owner verify that account. Sign-up answers the same for an email that already has an
 account, so it doesn't tell who is registered (that address gets no email).
 
 Whoever asks, the app mails one address at most 3 times and everyone together at most 30 times per 10 minutes, at
@@ -146,7 +148,7 @@ real sign-ups.
   browser through \`authClient\`, or add a limit of your own. This project calls \`getAuth().api\` only to read the
   session.
 - \`RESEND_API_KEY\` and \`EMAIL_FROM\`: without the key the app still starts, prints a warning, and writes verification
-  links to its log, where anyone who reads the logs can use them to sign in. With the key, a missing or malformed
+  links to its log, where anyone who reads the logs can use them to verify an address that isn't theirs. With the key, a missing or malformed
   \`EMAIL_FROM\` stops it from starting.
 - Never serve \`next dev\` on a public URL: rate limiting and every check above are off under it. It refuses to start
   when \`BETTER_AUTH_URL\` isn't on localhost.

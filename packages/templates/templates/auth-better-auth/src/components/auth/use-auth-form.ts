@@ -3,7 +3,9 @@
 import { useRouter } from "next/navigation";
 import { type FormEvent, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
+import type { VerificationResult } from "@/lib/email/verification-result";
 import type { OAuthProvider } from "@/lib/oauth";
+import { usePendingVerification } from "./use-pending-verification";
 
 export const PROVIDER_LABELS: Record<OAuthProvider, string> = { github: "GitHub", google: "Google" };
 
@@ -31,16 +33,12 @@ export type AuthMode = keyof typeof COPY;
 /** Where a verification link lands: the sign-in page, which says the email is verified (or why the link failed). */
 export const VERIFIED_URL = "/sign-in?verified=1";
 
-/**
- * An email/password account signs in only once its email is verified (src/lib/auth.ts). "signed-up": the link was
- * just sent. "unverified": a sign-in was refused for that; offer to send a new link (useResendVerification).
- */
-export type PendingVerification = Readonly<{ email: string; reason: "signed-up" | "unverified" }>;
-
 export type AuthFormProps = Readonly<{
   mode: AuthMode;
   /** OAuth providers configured on the server (src/lib/oauth.ts); empty means email and password only. */
   providers: readonly OAuthProvider[];
+  /** How the verification link that led here went (src/lib/email/verification-result.ts). */
+  verification?: VerificationResult;
 }>;
 
 /** Everything the sign-in/up form does; auth-form.tsx only draws it with your UI library. */
@@ -49,7 +47,7 @@ export function useAuthForm(mode: AuthMode) {
   const [error, setError] = useState<string | null>(null);
   // What is running: an email sign-in/up or an OAuth redirect. The forms mark that button busy, disable the others.
   const [busy, setBusy] = useState<"email" | OAuthProvider | null>(null);
-  const [pendingVerification, setPendingVerification] = useState<PendingVerification | null>(null);
+  const { pendingVerification, lastEmail, emailField, waitFor, startOver } = usePendingVerification();
   // One request at a time for the whole form. The busy button stays focusable (not disabled), so
   // Enter or a second click, even during an OAuth redirect, must be ignored here.
   const running = useRef(false);
@@ -84,7 +82,6 @@ export function useAuthForm(mode: AuthMode) {
     const password = String(form.get("password") ?? "");
     setBusy("email");
     setError(null);
-    setPendingVerification(null);
     try {
       // The verification link lands on /sign-in?verified=1 (with &error=... when it's expired or invalid).
       const { error: failure } =
@@ -98,15 +95,14 @@ export function useAuthForm(mode: AuthMode) {
           : await authClient.signIn.email({ email, password });
       // Signed up: not signed in until the link is opened. The same answer for an email that already has an account.
       if (!failure && mode === "sign-up") {
-        setPendingVerification({ email, reason: "signed-up" });
+        waitFor({ email, reason: "signed-up" });
       } else if (!failure) {
         // Signed in: the page is leaving for "/", so stay busy (a second submit would sign in again).
         router.push("/");
         router.refresh();
         return;
       } else if (failure.code === "EMAIL_NOT_VERIFIED") {
-        setPendingVerification({ email, reason: "unverified" });
-        setError("Verify your email address first: open the link we sent you.");
+        waitFor({ email, reason: "unverified" });
       } else {
         setError(failure.message ?? "Something went wrong. Try again.");
       }
@@ -117,5 +113,5 @@ export function useAuthForm(mode: AuthMode) {
     setBusy(null);
   };
 
-  return { copy: COPY[mode], error, busy, pendingVerification, onSocial, onSubmit };
+  return { copy: COPY[mode], error, busy, pendingVerification, lastEmail, emailField, startOver, onSocial, onSubmit };
 }

@@ -492,8 +492,10 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
 Sign-up sends a link to verify the email address. Opening it verifies the address and lands on
 \`/sign-in?verified=1\` (\`&error=...\` when the link is expired or invalid), where the user signs in: a link that signed
 in by itself would let someone send you theirs and have you working in their account. Until then sign-in answers
-"Email not verified" (403), and \`authClient.sendVerificationEmail\` (the \`useResendVerification\` hook) sends a new
-link, at most 3 times per 10 minutes per client IP. Sign-up answers the same for an email that already has an
+"Email not verified" (403). After a sign-up, \`src/components/auth/verification.tsx\` replaces the form and says to check
+the inbox; after a refused sign-in it also sends a new link, at most 3 times per 10 minutes per client IP. Not after a
+sign-up on purpose: someone else may have registered that address first, with a password of their own, and a new link
+would have its owner verify that account. Sign-up answers the same for an email that already has an
 account, so it doesn't tell who is registered (that address gets no email).
 
 Whoever asks, the app mails one address at most 3 times and everyone together at most 30 times per 10 minutes, at
@@ -542,7 +544,7 @@ real sign-ups.
   browser through \`authClient\`, or add a limit of your own. This project calls \`getAuth().api\` only to read the
   session.
 - \`RESEND_API_KEY\` and \`EMAIL_FROM\`: without the key the app still starts, prints a warning, and writes verification
-  links to its log, where anyone who reads the logs can use them to sign in. With the key, a missing or malformed
+  links to its log, where anyone who reads the logs can use them to verify an address that isn't theirs. With the key, a missing or malformed
   \`EMAIL_FROM\` stops it from starting.
 - Never serve \`next dev\` on a public URL: rate limiting and every check above are off under it. It refuses to start
   when \`BETTER_AUTH_URL\` isn't on localhost.
@@ -1323,14 +1325,24 @@ Allow: /
   "src/app/(auth)/sign-in/page.tsx": "import type { Metadata } from "next";
 import { connection } from "next/server";
 import { AuthForm } from "@/components/auth/auth-form";
+import { verificationResult } from "@/lib/email/verification-result";
 import { enabledProviders } from "@/lib/oauth";
 
 export const metadata: Metadata = { title: "Sign in" };
 
-export default async function SignInPage() {
+type Props = Readonly<{ searchParams: Promise<Record<string, string | string[] | undefined>> }>;
+
+export default async function SignInPage({ searchParams }: Props) {
   // Per request, not at build time: which OAuth providers are on depends on the runtime environment.
   await connection();
-  return <AuthForm mode="sign-in" providers={enabledProviders()} />;
+  return (
+    <AuthForm
+      mode="sign-in"
+      providers={enabledProviders()}
+      // A verification link lands here (VERIFIED_URL in use-auth-form.ts).
+      verification={verificationResult(await searchParams)}
+    />
+  );
 }
 ",
   "src/app/(auth)/sign-up/page.tsx": "import type { Metadata } from "next";
@@ -1453,6 +1465,7 @@ export default function Home() {
 
 import Link from "next/link";
 import { type AuthFormProps, PROVIDER_LABELS, useAuthForm } from "@/components/auth/use-auth-form";
+import { VerificationNotice, VerificationPanel } from "@/components/auth/verification";
 import {
   Button,
   Card,
@@ -1467,8 +1480,13 @@ import {
   Input,
 } from "@/components/ui";
 
-export function AuthForm({ mode, providers }: AuthFormProps) {
-  const { copy, error, busy, onSocial, onSubmit } = useAuthForm(mode);
+export function AuthForm({ mode, providers, verification }: AuthFormProps) {
+  const { copy, error, busy, pendingVerification, lastEmail, emailField, startOver, onSocial, onSubmit } =
+    useAuthForm(mode);
+
+  if (pendingVerification) {
+    return <VerificationPanel pending={pendingVerification} onBack={startOver} />;
+  }
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-prism-4 py-prism-12">
@@ -1477,6 +1495,12 @@ export function AuthForm({ mode, providers }: AuthFormProps) {
           <CardTitle level={1}>{copy.title}</CardTitle>
           <CardDescription>{copy.description}</CardDescription>
         </CardHeader>
+        {/* Out of date once a sign-in or sign-up was tried from here. */}
+        {verification && lastEmail === null ? (
+          <CardContent className="pb-0">
+            <VerificationNotice result={verification} />
+          </CardContent>
+        ) : null}
         {providers.length > 0 ? (
           <CardContent className="flex flex-col gap-prism-2">
             {providers.map((provider) => (
@@ -1505,7 +1529,14 @@ export function AuthForm({ mode, providers }: AuthFormProps) {
             ) : null}
             <Field>
               <FieldLabel>Email</FieldLabel>
-              <Input name="email" type="email" autoComplete="email" required />
+              <Input
+                ref={emailField}
+                name="email"
+                type="email"
+                defaultValue={lastEmail ?? ""}
+                autoComplete="email"
+                required
+              />
             </Field>
             <Field invalid={error !== null}>
               <FieldLabel>Password</FieldLabel>
@@ -1591,7 +1622,9 @@ export function SignOutButton() {
 import { useRouter } from "next/navigation";
 import { type FormEvent, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
+import type { VerificationResult } from "@/lib/email/verification-result";
 import type { OAuthProvider } from "@/lib/oauth";
+import { usePendingVerification } from "./use-pending-verification";
 
 export const PROVIDER_LABELS: Record<OAuthProvider, string> = { github: "GitHub", google: "Google" };
 
@@ -1619,16 +1652,12 @@ export type AuthMode = keyof typeof COPY;
 /** Where a verification link lands: the sign-in page, which says the email is verified (or why the link failed). */
 export const VERIFIED_URL = "/sign-in?verified=1";
 
-/**
- * An email/password account signs in only once its email is verified (src/lib/auth.ts). "signed-up": the link was
- * just sent. "unverified": a sign-in was refused for that; offer to send a new link (useResendVerification).
- */
-export type PendingVerification = Readonly<{ email: string; reason: "signed-up" | "unverified" }>;
-
 export type AuthFormProps = Readonly<{
   mode: AuthMode;
   /** OAuth providers configured on the server (src/lib/oauth.ts); empty means email and password only. */
   providers: readonly OAuthProvider[];
+  /** How the verification link that led here went (src/lib/email/verification-result.ts). */
+  verification?: VerificationResult;
 }>;
 
 /** Everything the sign-in/up form does; auth-form.tsx only draws it with your UI library. */
@@ -1637,7 +1666,7 @@ export function useAuthForm(mode: AuthMode) {
   const [error, setError] = useState<string | null>(null);
   // What is running: an email sign-in/up or an OAuth redirect. The forms mark that button busy, disable the others.
   const [busy, setBusy] = useState<"email" | OAuthProvider | null>(null);
-  const [pendingVerification, setPendingVerification] = useState<PendingVerification | null>(null);
+  const { pendingVerification, lastEmail, emailField, waitFor, startOver } = usePendingVerification();
   // One request at a time for the whole form. The busy button stays focusable (not disabled), so
   // Enter or a second click, even during an OAuth redirect, must be ignored here.
   const running = useRef(false);
@@ -1672,7 +1701,6 @@ export function useAuthForm(mode: AuthMode) {
     const password = String(form.get("password") ?? "");
     setBusy("email");
     setError(null);
-    setPendingVerification(null);
     try {
       // The verification link lands on /sign-in?verified=1 (with &error=... when it's expired or invalid).
       const { error: failure } =
@@ -1686,15 +1714,14 @@ export function useAuthForm(mode: AuthMode) {
           : await authClient.signIn.email({ email, password });
       // Signed up: not signed in until the link is opened. The same answer for an email that already has an account.
       if (!failure && mode === "sign-up") {
-        setPendingVerification({ email, reason: "signed-up" });
+        waitFor({ email, reason: "signed-up" });
       } else if (!failure) {
         // Signed in: the page is leaving for "/", so stay busy (a second submit would sign in again).
         router.push("/");
         router.refresh();
         return;
       } else if (failure.code === "EMAIL_NOT_VERIFIED") {
-        setPendingVerification({ email, reason: "unverified" });
-        setError("Verify your email address first: open the link we sent you.");
+        waitFor({ email, reason: "unverified" });
       } else {
         setError(failure.message ?? "Something went wrong. Try again.");
       }
@@ -1705,7 +1732,43 @@ export function useAuthForm(mode: AuthMode) {
     setBusy(null);
   };
 
-  return { copy: COPY[mode], error, busy, pendingVerification, onSocial, onSubmit };
+  return { copy: COPY[mode], error, busy, pendingVerification, lastEmail, emailField, startOver, onSocial, onSubmit };
+}
+",
+  "src/components/auth/use-pending-verification.ts": ""use client";
+
+import { useEffect, useRef, useState } from "react";
+
+/**
+ * An email/password account signs in only once its email is verified (src/lib/auth.ts). "signed-up": the link was
+ * just sent. "unverified": a sign-in was refused for that. Either way the form gives way to the verification panel.
+ */
+export type PendingVerification = Readonly<{ email: string; reason: "signed-up" | "unverified" }>;
+
+/** The email waiting to be verified, and the way back to the form. */
+export function usePendingVerification() {
+  const [pendingVerification, setPendingVerification] = useState<PendingVerification | null>(null);
+  const emailField = useRef<HTMLInputElement>(null);
+  // Kept for the form when it comes back; until then, no email has been waited for.
+  const [lastEmail, setLastEmail] = useState<string | null>(null);
+  const [returning, setReturning] = useState(false);
+
+  // The button that brings the form back goes away with the panel: focus the email field, or it falls to <body>.
+  useEffect(() => {
+    if (returning) emailField.current?.focus();
+  }, [returning]);
+
+  const waitFor = (pending: PendingVerification) => {
+    setPendingVerification(pending);
+    setLastEmail(pending.email);
+    setReturning(false);
+  };
+  const startOver = () => {
+    setPendingVerification(null);
+    setReturning(true);
+  };
+
+  return { pendingVerification, lastEmail, emailField, waitFor, startOver };
 }
 ",
   "src/components/auth/use-resend-verification.ts": ""use client";
@@ -1714,10 +1777,16 @@ import { useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import { VERIFIED_URL } from "./use-auth-form";
 
+// Better Auth refuses these only when this browser has a session (signed in meanwhile, in another tab).
+const REFUSED: Readonly<Record<string, string>> = {
+  EMAIL_ALREADY_VERIFIED: "This email is already verified. Go back and sign in.",
+  EMAIL_MISMATCH: "You're signed in with another account. Sign out first, then try again.",
+};
+
 export type ResendStatus = "idle" | "sending" | "sent" | "error";
 
 /**
- * The "send the link again" button's logic; the UI library only draws it. The server answers the same whether or not
+ * The "send a new link" button's logic; the UI library only draws it. The server answers the same whether or not
  * the address has an unverified account, and allows 3 resends per 10 minutes per client (src/lib/auth.ts).
  */
 export function useResendVerification() {
@@ -1740,7 +1809,7 @@ export function useResendVerification() {
         setError(
           failure.status === 429
             ? "Too many links requested. Wait a few minutes, then try again."
-            : (failure.message ?? "Couldn't send the link. Try again."),
+            : (REFUSED[failure.code ?? ""] ?? failure.message ?? "Couldn't send the link. Try again."),
         );
       }
     } catch {
@@ -1784,6 +1853,143 @@ export function useSignOut(onError: (message: string) => void) {
     }
   };
   return { pending, signOut };
+}
+",
+  "src/components/auth/use-verification-panel.ts": ""use client";
+
+import { useEffect, useRef } from "react";
+import type { PendingVerification } from "./use-pending-verification";
+import { useResendVerification } from "./use-resend-verification";
+
+/** The email goes between \`before\` and \`after\`. */
+const COPY = {
+  "signed-up": {
+    title: "Check your inbox",
+    // Sign-up answers the same when the address already has an account, and mails nothing: said to everyone.
+    before: "If",
+    after: " doesn't have an account yet, we sent it a link. Open it to verify your address, then sign in.",
+    hint: "Nothing after a few minutes? Check your spam folder, or sign in: if the address isn't verified yet, you can ask for a new link there.",
+    back: "Use another email",
+  },
+  unverified: {
+    title: "Verify your email",
+    before: "You can sign in once you've verified",
+    after: ". Open the link we sent there, or ask for a new one.",
+    hint: "Nothing in your inbox? Check your spam folder.",
+    back: "Back to sign in",
+  },
+} as const;
+
+// The server never says whether it sent one (src/lib/auth.ts): it skips an address past its limit.
+const REQUESTED =
+  "Request received. A new link should arrive in a few minutes. We limit how many we send: if you've asked several times, use the latest one.";
+
+/** Shown under \`next dev\` only (NODE_ENV is fixed at build time). */
+const DEV_HINT =
+  process.env.NODE_ENV === "development"
+    ? "Development: without RESEND_API_KEY no email is sent. The link is in the terminal running the dev server."
+    : null;
+
+/** Everything the "check your inbox" panel does; verification.tsx only draws it with your UI library. */
+export function useVerificationPanel({ email, reason }: PendingVerification) {
+  const { status, error, resend } = useResendVerification();
+  const copy = { ...COPY[reason], devHint: DEV_HINT };
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  // The panel replaced the form and its focused button: move focus here, so screen readers read it out.
+  useEffect(() => {
+    heading.current?.focus();
+  }, []);
+
+  return {
+    copy,
+    heading,
+    // Never right after a sign-up: the address may have an unverified account someone else made, with their own
+    // password. A new link would have its owner verify that account for them. A refused sign-in proves the password.
+    canResend: reason === "unverified",
+    sending: status === "sending",
+    message: status === "sent" ? REQUESTED : error,
+    failed: status === "error",
+    resend: () => resend(email),
+  };
+}
+",
+  "src/components/auth/verification.tsx": ""use client";
+
+import Link from "next/link";
+import type { PendingVerification } from "@/components/auth/use-pending-verification";
+import { useVerificationPanel } from "@/components/auth/use-verification-panel";
+import { Button, Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui";
+import { VERIFICATION_NOTICE, type VerificationResult } from "@/lib/email/verification-result";
+
+const LINK =
+  "rounded-prism-sm text-prism-link underline focus-visible:[outline:var(--prism-focus-ring-width)_solid_var(--prism-color-ring)] focus-visible:[outline-offset:var(--prism-focus-ring-offset)]";
+
+type PanelProps = Readonly<{ pending: PendingVerification; onBack: () => void }>;
+
+/** In place of the form while an email waits to be verified: what to do, and after a refused sign-in a button for a new link. */
+export function VerificationPanel({ pending, onBack }: PanelProps) {
+  const { copy, heading, canResend, sending, message, failed, resend } = useVerificationPanel(pending);
+
+  return (
+    // Not centred like the form: the resend message would push its button away from the pointer.
+    <main className="mx-auto flex min-h-dvh max-w-md flex-col px-prism-4 pt-[15dvh] pb-prism-12">
+      <Card variant="outlined">
+        <CardHeader>
+          <CardTitle level={1} ref={heading} tabIndex={-1} className="outline-none">
+            {copy.title}
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-prism-3">
+          <p>
+            {copy.before} <strong className="wrap-anywhere">{pending.email}</strong>
+            {copy.after}
+          </p>
+          <p className="text-prism-muted-fg">{copy.hint}</p>
+          {copy.devHint ? <p className="text-prism-muted-fg">{copy.devHint}</p> : null}
+        </CardContent>
+        <CardFooter className="flex flex-col items-start gap-prism-4">
+          {canResend ? (
+            <div>
+              <Button variant="outline" loading={sending} onClick={resend}>
+                Send a new link
+              </Button>
+              {/* Always rendered: screen readers announce text that changes in it, not a region that appears with it. */}
+              <p
+                aria-live="polite"
+                className={\`text-prism-sm not-empty:mt-prism-3 \${failed ? "text-prism-danger-fg" : "text-prism-fg"}\`}
+              >
+                {message}
+              </p>
+            </div>
+          ) : null}
+          <p className="flex flex-wrap gap-x-prism-4 gap-y-prism-2 text-prism-sm">
+            {pending.reason === "signed-up" ? (
+              <Link href="/sign-in" className={LINK}>
+                Sign in
+              </Link>
+            ) : null}
+            <button type="button" onClick={onBack} className={\`cursor-pointer \${LINK}\`}>
+              {copy.back}
+            </button>
+          </p>
+        </CardFooter>
+      </Card>
+    </main>
+  );
+}
+
+/** On the sign-in page, after opening a verification link: verified, or why not. */
+export function VerificationNotice({ result }: Readonly<{ result: VerificationResult }>) {
+  const colors =
+    result === "verified"
+      ? "border-prism-success-border bg-prism-success-bg text-prism-success-fg"
+      : "border-prism-warning-border bg-prism-warning-bg text-prism-warning-fg";
+  return (
+    <p role="status" className={\`rounded-prism-md border px-prism-3 py-prism-2 text-prism-sm \${colors}\`}>
+      {VERIFICATION_NOTICE[result]}
+    </p>
+  );
 }
 ",
   "src/components/toast-demo.tsx": ""use client";
@@ -3238,7 +3444,7 @@ export function emailEnvProblems(env: EmailEnv): string[] {
 export function emailNotice(env: EmailEnv, production: boolean): string | undefined {
   if (resendKey(env)) return undefined;
   return production
-    ? "RESEND_API_KEY isn't set: verification links are printed to this server log instead of emailed. Anyone who can read the log can use them to sign in as that user. Set RESEND_API_KEY and EMAIL_FROM (README, Email)."
+    ? "RESEND_API_KEY isn't set: verification links are printed to this server log instead of emailed. Anyone who can read the log can use them to verify an address that isn't theirs. Set RESEND_API_KEY and EMAIL_FROM (README, Email)."
     : "Emails (verification links) are printed to this log: RESEND_API_KEY isn't set.";
 }
 ",
@@ -3264,6 +3470,28 @@ export function verificationEmail(to: string, url: string): Email {
     text: \`Open this link to verify your email address and sign in:\\n\\n\${url}\\n\\nThe link expires in 1 hour. If you didn't create an account, ignore this email.\`,
     html: \`<p>Open this link to verify your email address and sign in:</p><p><a href="\${link}">\${link}</a></p><p>The link expires in 1 hour. If you didn't create an account, ignore this email.</p>\`,
   };
+}
+",
+  "src/lib/email/verification-result.ts": "/** How a verification link went: it lands on /sign-in?verified=1, with &error=<code> when it failed. */
+export type VerificationResult = "verified" | "expired" | "invalid";
+
+/** What the sign-in page says. A new link needs the account's password: signing in offers it (use-verification-panel.ts). */
+export const VERIFICATION_NOTICE: Readonly<Record<VerificationResult, string>> = {
+  verified: "Your email is verified. Sign in to continue.",
+  expired: "That link has expired. Sign in to get a new one.",
+  invalid: "That link isn't valid. Sign in to get a new one.",
+};
+
+/**
+ * Reads the page's query. Anyone can write that URL, so its text is never shown: only Better Auth's code for an
+ * expired link is told apart, and every other error is "invalid".
+ */
+export function verificationResult(
+  query: Readonly<Record<string, string | string[] | undefined>>,
+): VerificationResult | undefined {
+  if (query.verified !== "1") return undefined;
+  if (query.error === undefined) return "verified";
+  return query.error === "TOKEN_EXPIRED" ? "expired" : "invalid";
 }
 ",
   "src/lib/oauth.ts": "/**
@@ -3682,8 +3910,11 @@ exports[`golden: the default stack > produces exactly this file list 1`] = `
   "src/components/auth/auth-status.tsx",
   "src/components/auth/sign-out-button.tsx",
   "src/components/auth/use-auth-form.ts",
+  "src/components/auth/use-pending-verification.ts",
   "src/components/auth/use-resend-verification.ts",
   "src/components/auth/use-sign-out.ts",
+  "src/components/auth/use-verification-panel.ts",
+  "src/components/auth/verification.tsx",
   "src/components/toast-demo.tsx",
   "src/components/ui/Button.tsx",
   "src/components/ui/Card.tsx",
@@ -3710,6 +3941,7 @@ exports[`golden: the default stack > produces exactly this file list 1`] = `
   "src/lib/email/send-email.test.ts",
   "src/lib/email/send-email.ts",
   "src/lib/email/verification-email.ts",
+  "src/lib/email/verification-result.ts",
   "src/lib/oauth.ts",
   "src/lib/site.ts",
   "tsconfig.json",
@@ -3988,8 +4220,10 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
 Sign-up sends a link to verify the email address. Opening it verifies the address and lands on
 \`/sign-in?verified=1\` (\`&error=...\` when the link is expired or invalid), where the user signs in: a link that signed
 in by itself would let someone send you theirs and have you working in their account. Until then sign-in answers
-"Email not verified" (403), and \`authClient.sendVerificationEmail\` (the \`useResendVerification\` hook) sends a new
-link, at most 3 times per 10 minutes per client IP. Sign-up answers the same for an email that already has an
+"Email not verified" (403). After a sign-up, \`src/components/auth/verification.tsx\` replaces the form and says to check
+the inbox; after a refused sign-in it also sends a new link, at most 3 times per 10 minutes per client IP. Not after a
+sign-up on purpose: someone else may have registered that address first, with a password of their own, and a new link
+would have its owner verify that account. Sign-up answers the same for an email that already has an
 account, so it doesn't tell who is registered (that address gets no email).
 
 Whoever asks, the app mails one address at most 3 times and everyone together at most 30 times per 10 minutes, at
@@ -4038,7 +4272,7 @@ real sign-ups.
   browser through \`authClient\`, or add a limit of your own. This project calls \`getAuth().api\` only to read the
   session.
 - \`RESEND_API_KEY\` and \`EMAIL_FROM\`: without the key the app still starts, prints a warning, and writes verification
-  links to its log, where anyone who reads the logs can use them to sign in. With the key, a missing or malformed
+  links to its log, where anyone who reads the logs can use them to verify an address that isn't theirs. With the key, a missing or malformed
   \`EMAIL_FROM\` stops it from starting.
 - Never serve \`next dev\` on a public URL: rate limiting and every check above are off under it. It refuses to start
   when \`BETTER_AUTH_URL\` isn't on localhost.
@@ -4837,14 +5071,24 @@ Allow: /
   "src/app/(auth)/sign-in/page.tsx": "import type { Metadata } from "next";
 import { connection } from "next/server";
 import { AuthForm } from "@/components/auth/auth-form";
+import { verificationResult } from "@/lib/email/verification-result";
 import { enabledProviders } from "@/lib/oauth";
 
 export const metadata: Metadata = { title: "Sign in" };
 
-export default async function SignInPage() {
+type Props = Readonly<{ searchParams: Promise<Record<string, string | string[] | undefined>> }>;
+
+export default async function SignInPage({ searchParams }: Props) {
   // Per request, not at build time: which OAuth providers are on depends on the runtime environment.
   await connection();
-  return <AuthForm mode="sign-in" providers={enabledProviders()} />;
+  return (
+    <AuthForm
+      mode="sign-in"
+      providers={enabledProviders()}
+      // A verification link lands here (VERIFIED_URL in use-auth-form.ts).
+      verification={verificationResult(await searchParams)}
+    />
+  );
 }
 ",
   "src/app/(auth)/sign-up/page.tsx": "import type { Metadata } from "next";
@@ -5107,17 +5351,23 @@ import { LoaderCircleIcon } from "lucide-react";
 import Link from "next/link";
 import { useId } from "react";
 import { type AuthFormProps, PROVIDER_LABELS, useAuthForm } from "@/components/auth/use-auth-form";
+import { VerificationNotice, VerificationPanel } from "@/components/auth/verification";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
-export function AuthForm({ mode, providers }: AuthFormProps) {
-  const { copy, error, busy, onSocial, onSubmit } = useAuthForm(mode);
+export function AuthForm({ mode, providers, verification }: AuthFormProps) {
+  const { copy, error, busy, pendingVerification, lastEmail, emailField, startOver, onSocial, onSubmit } =
+    useAuthForm(mode);
   const invalid = error !== null;
   // Unique per form: a page can hold two (a dialog and the page), and labels and the error must point at their own.
   const id = useId();
   const field = (name: string) => \`\${id}-\${name}\`;
+
+  if (pendingVerification) {
+    return <VerificationPanel pending={pendingVerification} onBack={startOver} />;
+  }
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-4 py-12">
@@ -5128,6 +5378,12 @@ export function AuthForm({ mode, providers }: AuthFormProps) {
           </CardTitle>
           <CardDescription>{copy.description}</CardDescription>
         </CardHeader>
+        {/* Out of date once a sign-in or sign-up was tried from here. */}
+        {verification && lastEmail === null ? (
+          <CardContent>
+            <VerificationNotice result={verification} />
+          </CardContent>
+        ) : null}
         {providers.length > 0 ? (
           <CardContent className="flex flex-col gap-2">
             {providers.map((provider) => (
@@ -5159,7 +5415,15 @@ export function AuthForm({ mode, providers }: AuthFormProps) {
             ) : null}
             <div className="flex flex-col gap-2">
               <Label htmlFor={field("email")}>Email</Label>
-              <Input id={field("email")} name="email" type="email" autoComplete="email" required />
+              <Input
+                ref={emailField}
+                id={field("email")}
+                name="email"
+                type="email"
+                defaultValue={lastEmail ?? ""}
+                autoComplete="email"
+                required
+              />
             </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor={field("password")}>Password</Label>
@@ -5270,7 +5534,9 @@ export function SignOutButton() {
 import { useRouter } from "next/navigation";
 import { type FormEvent, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
+import type { VerificationResult } from "@/lib/email/verification-result";
 import type { OAuthProvider } from "@/lib/oauth";
+import { usePendingVerification } from "./use-pending-verification";
 
 export const PROVIDER_LABELS: Record<OAuthProvider, string> = { github: "GitHub", google: "Google" };
 
@@ -5298,16 +5564,12 @@ export type AuthMode = keyof typeof COPY;
 /** Where a verification link lands: the sign-in page, which says the email is verified (or why the link failed). */
 export const VERIFIED_URL = "/sign-in?verified=1";
 
-/**
- * An email/password account signs in only once its email is verified (src/lib/auth.ts). "signed-up": the link was
- * just sent. "unverified": a sign-in was refused for that; offer to send a new link (useResendVerification).
- */
-export type PendingVerification = Readonly<{ email: string; reason: "signed-up" | "unverified" }>;
-
 export type AuthFormProps = Readonly<{
   mode: AuthMode;
   /** OAuth providers configured on the server (src/lib/oauth.ts); empty means email and password only. */
   providers: readonly OAuthProvider[];
+  /** How the verification link that led here went (src/lib/email/verification-result.ts). */
+  verification?: VerificationResult;
 }>;
 
 /** Everything the sign-in/up form does; auth-form.tsx only draws it with your UI library. */
@@ -5316,7 +5578,7 @@ export function useAuthForm(mode: AuthMode) {
   const [error, setError] = useState<string | null>(null);
   // What is running: an email sign-in/up or an OAuth redirect. The forms mark that button busy, disable the others.
   const [busy, setBusy] = useState<"email" | OAuthProvider | null>(null);
-  const [pendingVerification, setPendingVerification] = useState<PendingVerification | null>(null);
+  const { pendingVerification, lastEmail, emailField, waitFor, startOver } = usePendingVerification();
   // One request at a time for the whole form. The busy button stays focusable (not disabled), so
   // Enter or a second click, even during an OAuth redirect, must be ignored here.
   const running = useRef(false);
@@ -5351,7 +5613,6 @@ export function useAuthForm(mode: AuthMode) {
     const password = String(form.get("password") ?? "");
     setBusy("email");
     setError(null);
-    setPendingVerification(null);
     try {
       // The verification link lands on /sign-in?verified=1 (with &error=... when it's expired or invalid).
       const { error: failure } =
@@ -5365,15 +5626,14 @@ export function useAuthForm(mode: AuthMode) {
           : await authClient.signIn.email({ email, password });
       // Signed up: not signed in until the link is opened. The same answer for an email that already has an account.
       if (!failure && mode === "sign-up") {
-        setPendingVerification({ email, reason: "signed-up" });
+        waitFor({ email, reason: "signed-up" });
       } else if (!failure) {
         // Signed in: the page is leaving for "/", so stay busy (a second submit would sign in again).
         router.push("/");
         router.refresh();
         return;
       } else if (failure.code === "EMAIL_NOT_VERIFIED") {
-        setPendingVerification({ email, reason: "unverified" });
-        setError("Verify your email address first: open the link we sent you.");
+        waitFor({ email, reason: "unverified" });
       } else {
         setError(failure.message ?? "Something went wrong. Try again.");
       }
@@ -5384,7 +5644,43 @@ export function useAuthForm(mode: AuthMode) {
     setBusy(null);
   };
 
-  return { copy: COPY[mode], error, busy, pendingVerification, onSocial, onSubmit };
+  return { copy: COPY[mode], error, busy, pendingVerification, lastEmail, emailField, startOver, onSocial, onSubmit };
+}
+",
+  "src/components/auth/use-pending-verification.ts": ""use client";
+
+import { useEffect, useRef, useState } from "react";
+
+/**
+ * An email/password account signs in only once its email is verified (src/lib/auth.ts). "signed-up": the link was
+ * just sent. "unverified": a sign-in was refused for that. Either way the form gives way to the verification panel.
+ */
+export type PendingVerification = Readonly<{ email: string; reason: "signed-up" | "unverified" }>;
+
+/** The email waiting to be verified, and the way back to the form. */
+export function usePendingVerification() {
+  const [pendingVerification, setPendingVerification] = useState<PendingVerification | null>(null);
+  const emailField = useRef<HTMLInputElement>(null);
+  // Kept for the form when it comes back; until then, no email has been waited for.
+  const [lastEmail, setLastEmail] = useState<string | null>(null);
+  const [returning, setReturning] = useState(false);
+
+  // The button that brings the form back goes away with the panel: focus the email field, or it falls to <body>.
+  useEffect(() => {
+    if (returning) emailField.current?.focus();
+  }, [returning]);
+
+  const waitFor = (pending: PendingVerification) => {
+    setPendingVerification(pending);
+    setLastEmail(pending.email);
+    setReturning(false);
+  };
+  const startOver = () => {
+    setPendingVerification(null);
+    setReturning(true);
+  };
+
+  return { pendingVerification, lastEmail, emailField, waitFor, startOver };
 }
 ",
   "src/components/auth/use-resend-verification.ts": ""use client";
@@ -5393,10 +5689,16 @@ import { useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import { VERIFIED_URL } from "./use-auth-form";
 
+// Better Auth refuses these only when this browser has a session (signed in meanwhile, in another tab).
+const REFUSED: Readonly<Record<string, string>> = {
+  EMAIL_ALREADY_VERIFIED: "This email is already verified. Go back and sign in.",
+  EMAIL_MISMATCH: "You're signed in with another account. Sign out first, then try again.",
+};
+
 export type ResendStatus = "idle" | "sending" | "sent" | "error";
 
 /**
- * The "send the link again" button's logic; the UI library only draws it. The server answers the same whether or not
+ * The "send a new link" button's logic; the UI library only draws it. The server answers the same whether or not
  * the address has an unverified account, and allows 3 resends per 10 minutes per client (src/lib/auth.ts).
  */
 export function useResendVerification() {
@@ -5419,7 +5721,7 @@ export function useResendVerification() {
         setError(
           failure.status === 429
             ? "Too many links requested. Wait a few minutes, then try again."
-            : (failure.message ?? "Couldn't send the link. Try again."),
+            : (REFUSED[failure.code ?? ""] ?? failure.message ?? "Couldn't send the link. Try again."),
         );
       }
     } catch {
@@ -5463,6 +5765,153 @@ export function useSignOut(onError: (message: string) => void) {
     }
   };
   return { pending, signOut };
+}
+",
+  "src/components/auth/use-verification-panel.ts": ""use client";
+
+import { useEffect, useRef } from "react";
+import type { PendingVerification } from "./use-pending-verification";
+import { useResendVerification } from "./use-resend-verification";
+
+/** The email goes between \`before\` and \`after\`. */
+const COPY = {
+  "signed-up": {
+    title: "Check your inbox",
+    // Sign-up answers the same when the address already has an account, and mails nothing: said to everyone.
+    before: "If",
+    after: " doesn't have an account yet, we sent it a link. Open it to verify your address, then sign in.",
+    hint: "Nothing after a few minutes? Check your spam folder, or sign in: if the address isn't verified yet, you can ask for a new link there.",
+    back: "Use another email",
+  },
+  unverified: {
+    title: "Verify your email",
+    before: "You can sign in once you've verified",
+    after: ". Open the link we sent there, or ask for a new one.",
+    hint: "Nothing in your inbox? Check your spam folder.",
+    back: "Back to sign in",
+  },
+} as const;
+
+// The server never says whether it sent one (src/lib/auth.ts): it skips an address past its limit.
+const REQUESTED =
+  "Request received. A new link should arrive in a few minutes. We limit how many we send: if you've asked several times, use the latest one.";
+
+/** Shown under \`next dev\` only (NODE_ENV is fixed at build time). */
+const DEV_HINT =
+  process.env.NODE_ENV === "development"
+    ? "Development: without RESEND_API_KEY no email is sent. The link is in the terminal running the dev server."
+    : null;
+
+/** Everything the "check your inbox" panel does; verification.tsx only draws it with your UI library. */
+export function useVerificationPanel({ email, reason }: PendingVerification) {
+  const { status, error, resend } = useResendVerification();
+  const copy = { ...COPY[reason], devHint: DEV_HINT };
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  // The panel replaced the form and its focused button: move focus here, so screen readers read it out.
+  useEffect(() => {
+    heading.current?.focus();
+  }, []);
+
+  return {
+    copy,
+    heading,
+    // Never right after a sign-up: the address may have an unverified account someone else made, with their own
+    // password. A new link would have its owner verify that account for them. A refused sign-in proves the password.
+    canResend: reason === "unverified",
+    sending: status === "sending",
+    message: status === "sent" ? REQUESTED : error,
+    failed: status === "error",
+    resend: () => resend(email),
+  };
+}
+",
+  "src/components/auth/verification.tsx": ""use client";
+
+import { LoaderCircleIcon } from "lucide-react";
+import Link from "next/link";
+import type { PendingVerification } from "@/components/auth/use-pending-verification";
+import { useVerificationPanel } from "@/components/auth/use-verification-panel";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { VERIFICATION_NOTICE, type VerificationResult } from "@/lib/email/verification-result";
+
+const LINK =
+  "rounded-sm text-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary";
+
+type PanelProps = Readonly<{ pending: PendingVerification; onBack: () => void }>;
+
+/** In place of the form while an email waits to be verified: what to do, and after a refused sign-in a button for a new link. */
+export function VerificationPanel({ pending, onBack }: PanelProps) {
+  const { copy, heading, canResend, sending, message, failed, resend } = useVerificationPanel(pending);
+
+  return (
+    // Not centred like the form: the resend message would push its button away from the pointer.
+    <main className="mx-auto flex min-h-dvh max-w-md flex-col px-4 pt-[15dvh] pb-12">
+      <Card>
+        <CardHeader className="gap-0">
+          <CardTitle>
+            <h1 ref={heading} tabIndex={-1} className="text-2xl outline-none">
+              {copy.title}
+            </h1>
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3 text-sm">
+          <p>
+            {copy.before} <strong className="wrap-anywhere">{pending.email}</strong>
+            {copy.after}
+          </p>
+          <p className="text-muted-foreground">{copy.hint}</p>
+          {copy.devHint ? <p className="text-muted-foreground">{copy.devHint}</p> : null}
+        </CardContent>
+        <CardFooter className="flex flex-col items-start gap-4">
+          {canResend ? (
+            <div>
+              {/* Busy: still focusable (aria-disabled, not disabled), so keyboard focus stays here. */}
+              <Button
+                type="button"
+                variant="outline"
+                aria-busy={sending || undefined}
+                aria-disabled={sending || undefined}
+                className="aria-busy:cursor-wait aria-busy:hover:bg-background aria-busy:hover:text-foreground dark:aria-busy:hover:bg-input/30"
+                onClick={resend}
+              >
+                {sending ? <LoaderCircleIcon className="animate-spin" aria-hidden="true" /> : null}
+                Send a new link
+              </Button>
+              {/* Always rendered: screen readers announce text that changes in it, not a region that appears with it. */}
+              <p
+                aria-live="polite"
+                className={\`text-sm not-empty:mt-3 \${failed ? "text-destructive" : "text-foreground"}\`}
+              >
+                {message}
+              </p>
+            </div>
+          ) : null}
+          <p className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
+            {pending.reason === "signed-up" ? (
+              <Link href="/sign-in" className={LINK}>
+                Sign in
+              </Link>
+            ) : null}
+            <button type="button" onClick={onBack} className={\`cursor-pointer \${LINK}\`}>
+              {copy.back}
+            </button>
+          </p>
+        </CardFooter>
+      </Card>
+    </main>
+  );
+}
+
+/** On the sign-in page, after opening a verification link: verified, or why not. */
+export function VerificationNotice({ result }: Readonly<{ result: VerificationResult }>) {
+  const colors = result === "verified" ? "bg-muted text-foreground" : "border-destructive/50 text-destructive";
+  return (
+    <p role="status" className={\`rounded-md border px-3 py-2 text-sm \${colors}\`}>
+      {VERIFICATION_NOTICE[result]}
+    </p>
+  );
 }
 ",
   "src/components/toast-demo.tsx": ""use client";
@@ -6901,7 +7350,7 @@ export function emailEnvProblems(env: EmailEnv): string[] {
 export function emailNotice(env: EmailEnv, production: boolean): string | undefined {
   if (resendKey(env)) return undefined;
   return production
-    ? "RESEND_API_KEY isn't set: verification links are printed to this server log instead of emailed. Anyone who can read the log can use them to sign in as that user. Set RESEND_API_KEY and EMAIL_FROM (README, Email)."
+    ? "RESEND_API_KEY isn't set: verification links are printed to this server log instead of emailed. Anyone who can read the log can use them to verify an address that isn't theirs. Set RESEND_API_KEY and EMAIL_FROM (README, Email)."
     : "Emails (verification links) are printed to this log: RESEND_API_KEY isn't set.";
 }
 ",
@@ -6927,6 +7376,28 @@ export function verificationEmail(to: string, url: string): Email {
     text: \`Open this link to verify your email address and sign in:\\n\\n\${url}\\n\\nThe link expires in 1 hour. If you didn't create an account, ignore this email.\`,
     html: \`<p>Open this link to verify your email address and sign in:</p><p><a href="\${link}">\${link}</a></p><p>The link expires in 1 hour. If you didn't create an account, ignore this email.</p>\`,
   };
+}
+",
+  "src/lib/email/verification-result.ts": "/** How a verification link went: it lands on /sign-in?verified=1, with &error=<code> when it failed. */
+export type VerificationResult = "verified" | "expired" | "invalid";
+
+/** What the sign-in page says. A new link needs the account's password: signing in offers it (use-verification-panel.ts). */
+export const VERIFICATION_NOTICE: Readonly<Record<VerificationResult, string>> = {
+  verified: "Your email is verified. Sign in to continue.",
+  expired: "That link has expired. Sign in to get a new one.",
+  invalid: "That link isn't valid. Sign in to get a new one.",
+};
+
+/**
+ * Reads the page's query. Anyone can write that URL, so its text is never shown: only Better Auth's code for an
+ * expired link is told apart, and every other error is "invalid".
+ */
+export function verificationResult(
+  query: Readonly<Record<string, string | string[] | undefined>>,
+): VerificationResult | undefined {
+  if (query.verified !== "1") return undefined;
+  if (query.error === undefined) return "verified";
+  return query.error === "TOKEN_EXPIRED" ? "expired" : "invalid";
 }
 ",
   "src/lib/oauth.ts": "/**
@@ -7042,8 +7513,11 @@ exports[`golden: the default stack with shadcn/ui > produces exactly this file l
   "src/components/auth/auth-status.tsx",
   "src/components/auth/sign-out-button.tsx",
   "src/components/auth/use-auth-form.ts",
+  "src/components/auth/use-pending-verification.ts",
   "src/components/auth/use-resend-verification.ts",
   "src/components/auth/use-sign-out.ts",
+  "src/components/auth/use-verification-panel.ts",
+  "src/components/auth/verification.tsx",
   "src/components/toast-demo.tsx",
   "src/components/ui/button.tsx",
   "src/components/ui/card.tsx",
@@ -7067,6 +7541,7 @@ exports[`golden: the default stack with shadcn/ui > produces exactly this file l
   "src/lib/email/send-email.test.ts",
   "src/lib/email/send-email.ts",
   "src/lib/email/verification-email.ts",
+  "src/lib/email/verification-result.ts",
   "src/lib/oauth.ts",
   "src/lib/site.ts",
   "src/lib/utils.ts",

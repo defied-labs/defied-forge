@@ -8,4 +8,4 @@ Better Auth projects verify email addresses: an email and password account signs
 - Sending runs after the response and never fails the request, so a sign-up can't be timed or made to fail differently for an existing account.
 - Whoever asks, one address gets at most 3 emails and the app sends at most 30 per 10 minutes, a few at a time (counters in the `rate_limit` table): rotating IPs can't turn sign-up or resend into a mail cannon.
 - Resending a link (`useResendVerification`, `POST /api/auth/send-verification-email`) is limited to 3 per 10 minutes per client IP.
-- `useAuthForm` no longer redirects after a sign-up: it returns `pendingVerification` (`{ email, reason }`), also set when a sign-in is refused because the email isn't verified yet.
+- After a sign-up, or a sign-in refused because the email isn't verified yet, the form gives way to a panel that says to check the inbox; after a refused sign-in it also sends a new link (Prism and shadcn/ui). The sign-in page says whether the link worked, expired or isn't valid.

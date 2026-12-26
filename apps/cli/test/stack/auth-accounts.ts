@@ -103,6 +103,22 @@ export function authAccountTests(): void {
     }
   });
 
+  authIt("the sign-in page says how the verification link went, and never repeats the URL's own text", async () => {
+    // React escapes the apostrophes: compare on text without them.
+    const page = async (query: string) =>
+      (await (await fetch(`${base}/sign-in${query}`)).text()).replaceAll("&#x27;", "'").replaceAll("<!-- -->", "");
+    expect(await page("?verified=1")).toContain("Your email is verified.");
+    const expired = await page("?verified=1&error=TOKEN_EXPIRED");
+    expect(expired).toContain("That link has expired.");
+    expect(expired).not.toContain("Your email is verified.");
+    // Anyone can send a link to this page: an unknown error gets the fixed text. (Next's own data repeats the query in
+    // a <script>, as JSON: only what the page shows counts.)
+    const visible = (await page("?verified=1&error=Call-555-0100")).replace(/<script\b[\s\S]*?<\/script>/g, "");
+    expect(visible).toContain("That link isn't valid.");
+    expect(visible).not.toContain("555-0100");
+    expect(await page("")).not.toMatch(/Your email is verified|That link/);
+  });
+
   // The resend endpoint takes any email without a session: it mails whoever owns it, so it's limited hard.
   authIt(
     "resending a link answers the same for any email and is limited to 3 per 10 minutes",

@@ -89,13 +89,24 @@ describe("auth form", () => {
       .map((name) => name.trim()) ?? [];
 
   it("the hook returns what the forms draw", () => {
-    expect(returned).toEqual(["copy: COPY[mode]", "error", "busy", "pendingVerification", "onSocial", "onSubmit"]);
+    expect(returned).toEqual([
+      "copy: COPY[mode]",
+      "error",
+      "busy",
+      "pendingVerification",
+      "lastEmail",
+      "emailField",
+      "startOver",
+      "onSocial",
+      "onSubmit",
+    ]);
   });
 
   it.each(UI_LIBRARIES)("%s draws every value the hook returns, and a button per OAuth provider", (ui) => {
     const form = UI_LAYERS[ui].auth["src/components/auth/auth-form.tsx"] ?? "";
-    // Not pendingVerification yet: the "check your inbox" screens that draw it come next; add it here with them.
-    for (const name of ["copy", "error", "busy", "onSocial", "onSubmit"]) {
+    const names = returned.map((name) => name.split(":")[0] ?? "");
+    expect(names).toContain("pendingVerification");
+    for (const name of names) {
       expect(form, name).toMatch(new RegExp(`\\b${name}\\b[\\s\\S]*\\b${name}\\b`)); // destructured, then used
     }
     expect(form).toContain("providers.map((provider)");
@@ -131,6 +142,93 @@ describe("auth form", () => {
       expect(button, name).toContain(`disabled={busy !== null && busy !== ${key}}`);
       expect(button.match(DISABLED), name).toHaveLength(1);
     }
+  });
+
+  // Without these a sign-up looks like nothing happened: the server signs no one in before the email is verified.
+  it.each(UI_LIBRARIES)("%s: a pending verification replaces the form with the panel, with a way back", (ui) => {
+    const form = UI_LAYERS[ui].auth["src/components/auth/auth-form.tsx"] ?? "";
+    expect(form).toMatch(
+      /if \(pendingVerification\) \{?\s*return <VerificationPanel pending=\{pendingVerification\} onBack=\{startOver\} \/>;/,
+    );
+    // Not once a sign-in was tried from the page: "expired" would come back after a new link was sent.
+    expect(form).toMatch(
+      /\{verification && lastEmail === null \? \(\s*<CardContent[^>]*>\s*<VerificationNotice result=\{verification\} \/>/,
+    );
+    expect(form).toMatch(/<Input[^>]*ref=\{emailField\}[^>]*name="email"[^>]*defaultValue=\{lastEmail \?\? ""\}/);
+  });
+
+  it.each(UI_LIBRARIES)("%s: the panel draws every value its hook returns, and announces what a resend did", (ui) => {
+    const hook = TEMPLATE_FILES["auth-better-auth"]["src/components/auth/use-verification-panel.ts"] ?? "";
+    const code = hook.replace(/^\s*\/\/.*$/gm, ""); // comments have commas too
+    const values = (/return \{([^}]+)\};\s*\}\s*$/.exec(code)?.[1] ?? "")
+      .split(",")
+      .map((name) => name.split(":")[0]?.trim() ?? "")
+      .filter(Boolean);
+    expect(values).toEqual(["copy", "heading", "canResend", "sending", "message", "failed", "resend"]);
+    const panel = UI_LAYERS[ui].auth["src/components/auth/verification.tsx"] ?? "";
+    for (const name of values) expect(panel, name).toMatch(new RegExp(`\\b${name}\\b[\\s\\S]*\\b${name}\\b`));
+    expect(panel).toMatch(/\{copy\.before\} <strong[^>]*>\{pending\.email\}<\/strong>\s*\{copy\.after\}/);
+    expect(panel).toMatch(/<button type="button" onClick=\{onBack\}[^>]*>\s*\{copy\.back\}/);
+    expect(panel).toContain('result === "verified"');
+    expect(panel).toContain("{VERIFICATION_NOTICE[result]}");
+    // The form's submit button is gone: focus goes to the panel's heading, or keyboard users start from the top.
+    expect(panel).toMatch(/ref=\{heading\}[^>]*tabIndex=\{-1\}/);
+    // Rendered before it has text: a live region added together with its text isn't announced.
+    expect(panel).toMatch(/<p\s+aria-live="polite"/);
+    const button = /<Button\b(?:(?!<\/Button>)[\s\S])*?onClick=\{resend\}[\s\S]*?<\/Button>/.exec(panel)?.[0] ?? "";
+    for (const marker of busyMarkers(ui, "sending")) expect(button).toContain(marker);
+    expect(button.match(DISABLED)).toBeNull();
+  });
+
+  const authFile = (name: string) => TEMPLATE_FILES["auth-better-auth"][`src/components/auth/${name}` as never] ?? "";
+
+  // Someone else may have signed up with this address first, unverified, with their own password. A link sent from the
+  // sign-up panel would have the owner verify that account (red team, 26/12): only a proven password gets a new one.
+  it("a new link is offered only after a sign-in with the right password, never after a sign-up", () => {
+    expect(authFile("use-verification-panel.ts")).toContain('canResend: reason === "unverified",');
+    for (const ui of UI_LIBRARIES) {
+      const panel = UI_LAYERS[ui].auth["src/components/auth/verification.tsx"] ?? "";
+      const [before = "", offered = ""] = panel.split("{canResend ? (");
+      expect(before, ui).not.toContain("<Button");
+      expect(offered.slice(0, offered.indexOf(") : null}\n          <p className")), ui).toContain("onClick={resend}");
+      expect(panel.match(/\{resend\}/g), ui).toHaveLength(1);
+    }
+  });
+
+  it("the form's hook opens the panel after a sign-up and after a sign-in refused as unverified", () => {
+    const hook = authFile("use-auth-form.ts");
+    expect(hook).toMatch(/if \(!failure && mode === "sign-up"\) \{\s*waitFor\(\{ email, reason: "signed-up" \}\);/);
+    expect(hook).toMatch(/failure\.code === "EMAIL_NOT_VERIFIED"\) \{\s*waitFor\(\{ email, reason: "unverified" \}\);/);
+  });
+
+  it("opening the panel keeps the email; going back closes it and focuses the email field", () => {
+    const hook = authFile("use-pending-verification.ts");
+    const body = (name: string) => new RegExp(`const ${name} = [\\s\\S]*?\\n  \\};`).exec(hook)?.[0] ?? "";
+    expect(body("waitFor")).toContain("setPendingVerification(pending);");
+    expect(body("waitFor")).toContain("setLastEmail(pending.email);");
+    expect(body("waitFor")).toContain("setReturning(false);");
+    expect(body("startOver")).toContain("setPendingVerification(null);");
+    expect(body("startOver")).toContain("setReturning(true);");
+    expect(hook).toMatch(/if \(returning\) emailField\.current\?\.focus\(\);\s*\}, \[returning\]\);/);
+  });
+
+  it("the panel's hook focuses the heading and resends to the pending email, showing what went wrong", () => {
+    const panel = authFile("use-verification-panel.ts");
+    expect(panel).toMatch(/useEffect\(\(\) => \{\s*heading\.current\?\.focus\(\);\s*\}, \[\]\);/);
+    expect(panel).toContain("resend: () => resend(email),");
+    expect(panel).toContain('message: status === "sent" ? REQUESTED : error,');
+    expect(panel).toContain('failed: status === "error",');
+    const resend = authFile("use-resend-verification.ts");
+    expect(resend).toContain("authClient.sendVerificationEmail({ email, callbackURL: VERIFIED_URL })");
+    expect(resend).toMatch(
+      /if \(!failure\) \{\s*setStatus\("sent"\);\s*\} else \{\s*setStatus\("error"\);\s*setError\(/,
+    );
+    expect(resend).toMatch(/\} catch \{\s*setStatus\("error"\);\s*setError\(/);
+  });
+
+  it("the sign-in page reads the verification link's result from the URL", () => {
+    const page = TEMPLATE_FILES["auth-better-auth"]["src/app/(auth)/sign-in/page.tsx"] ?? "";
+    expect(page).toContain("verification={verificationResult(await searchParams)}");
   });
 
   it.each(UI_LIBRARIES)("%s: sign-out shows a loading state, stays focusable, and toasts its errors", (ui) => {

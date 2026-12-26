@@ -74,6 +74,6 @@ export function emailEnvProblems(env: EmailEnv): string[] {
 export function emailNotice(env: EmailEnv, production: boolean): string | undefined {
   if (resendKey(env)) return undefined;
   return production
-    ? "RESEND_API_KEY isn't set: verification links are printed to this server log instead of emailed. Anyone who can read the log can use them to sign in as that user. Set RESEND_API_KEY and EMAIL_FROM (README, Email)."
+    ? "RESEND_API_KEY isn't set: verification links are printed to this server log instead of emailed. Anyone who can read the log can use them to verify an address that isn't theirs. Set RESEND_API_KEY and EMAIL_FROM (README, Email)."
     : "Emails (verification links) are printed to this log: RESEND_API_KEY isn't set.";
 }
