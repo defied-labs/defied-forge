@@ -21,7 +21,6 @@ import {
   BACKENDS,
   buildCreateCommand,
   CLI_PACKAGE,
-  createArgs,
   DATABASES,
   FLAG_BY_FIELD,
   LAYOUTS,
@@ -30,6 +29,7 @@ import {
   type ProjectConfig,
   projectConfigSchema,
   RUN_STEPS,
+  RUNNER,
   type RunOptions,
   STEPS,
   UI_LIBRARIES,
@@ -767,14 +767,41 @@ describe("web builder commands (buildCreateCommand) against the real CLI", () =>
     // 75 real processes: run them a few at a time so the test stays fast under turbo's parallel load.
     const results = await mapConcurrent(configs, 6, async (config, index) => {
       const options = RUN_VARIANTS[index % RUN_VARIANTS.length] as RunOptions;
-      const args = createArgs(config, options);
-      return { config, options, args, run: await defiedAsync(...args, "--dry-run") };
+      // The string users copy, not the array behind it. Split on spaces, as cmd and POSIX shells do: no character in
+      // it needs quoting there (checked). PowerShell also splits the commas: the next test.
+      const command = buildCreateCommand(config, options);
+      expect(command).toMatch(/^[\w@/ ,.-]+$/);
+      const [prefix, args] = [`${RUNNER[config.packageManager].join(" ")} ${CLI_PACKAGE} `, command.split(" ")];
+      expect(command.startsWith(prefix), command).toBe(true);
+      return {
+        config,
+        options,
+        command,
+        run: await defiedAsync(...args.slice(prefix.split(" ").length - 1), "--dry-run"),
+      };
     });
-    for (const { config, options, args, run } of results) {
-      expect(run.code, `${args.join(" ")}\n${run.stderr}`).toBe(0);
+    for (const { config, options, command, run } of results) {
+      expect(run.code, `${command}\n${run.stderr}`).toBe(0);
       expect(JSON.parse(run.stdout)).toEqual({ config, run: options });
     }
   }, 180_000);
+});
+
+// 26/12: pnpm installed through npm is a .ps1 in PowerShell. `docker,vitest` is an array there, and the shim's $args
+// hands it over as one "docker vitest": the builder's default command failed.
+describe.runIf(process.platform === "win32")("web builder commands in PowerShell, through a shim like pnpm.ps1", () => {
+  it.each(["powershell", "pwsh"])("%s: every addon arrives", (shell) => {
+    const found = spawnSync(shell, ["-NoProfile", "-Command", "exit 0"]).status === 0;
+    if (!found) return expect(shell).toBe("pwsh"); // PowerShell 7 is optional; Windows PowerShell never is.
+    const shim = join(cwd, "pnpm.ps1");
+    writeFileSync(shim, `& "${process.execPath}" "${BIN}" $args[2..($args.Length - 1)]\nexit $LASTEXITCODE\n`);
+    const config = { ...(allValidConfigs()[0] as ProjectConfig), addons: [...ADDONS], packageManager: "pnpm" as const };
+    const command = buildCreateCommand(config).replace(/^pnpm /, "& ./pnpm.ps1 ");
+    const args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", `${command} --dry-run; exit $LASTEXITCODE`];
+    const run = spawnSync(shell, args, { cwd, encoding: "utf8", env: cliEnv() });
+    expect(run.status, run.stderr).toBe(0);
+    expect(JSON.parse(run.stdout).config).toEqual(config);
+  });
 });
 
 const RUN_VARIANTS: readonly RunOptions[] = [

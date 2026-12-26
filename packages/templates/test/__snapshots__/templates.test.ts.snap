@@ -220,7 +220,7 @@ export default function Home() {
 "
 `;
 
-exports[`golden: the default stack > every generated file's contents (except Prism's vendored components, covered by the snapshot test) 1`] = `
+exports[`golden: the default stack > every generated file's contents (except Prism's vendored components, covered by ui.lock.json) 1`] = `
 {
   ".dockerignore": "**/node_modules
 **/.next
@@ -3717,7 +3717,7 @@ exports[`golden: the default stack > produces exactly this file list 1`] = `
 ]
 `;
 
-exports[`golden: the default stack with shadcn/ui > every generated file's contents (except shadcn's components, covered by the snapshot test) 1`] = `
+exports[`golden: the default stack with shadcn/ui > every generated file's contents (except shadcn's components, covered by ui.lock.json) 1`] = `
 {
   ".dockerignore": "**/node_modules
 **/.next

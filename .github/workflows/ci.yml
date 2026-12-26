@@ -9,6 +9,7 @@ on:
 permissions:
   contents: read
 
+# main's ruleset requires these three jobs by name: rename one there too, or no PR can merge.
 jobs:
   ci:
     name: Lint, Type Check & Build

@@ -24,6 +24,34 @@ describe.runIf(existsSync(join(ROOT, ".git")))("repository hygiene", () => {
   });
 });
 
+// Test-authenticator, 21/12: turbo replayed a green result after an edit to a workflow, which no package's own files
+// cover. The CLI's tests also read the git index (above), scripts/ and the root's files: nothing turbo can hash.
+describe("turbo's test cache", () => {
+  const turbo = spawnSync(
+    process.execPath,
+    [join(ROOT, "node_modules", "turbo", "bin", "turbo"), "run", "test", "--dry=json"],
+    { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  );
+  const task = (id: string) => {
+    const { tasks } = JSON.parse(turbo.stdout) as {
+      tasks: { taskId: string; inputs: Record<string, string>; resolvedTaskDefinition: { cache: boolean } }[];
+    };
+    return tasks.find(({ taskId }) => taskId === id);
+  };
+
+  it("never replays the CLI's tests", () => {
+    expect(turbo.status, turbo.stderr).toBe(0);
+    expect(task("@defied/forge-cli#test")?.resolvedTaskDefinition.cache).toBe(false);
+  });
+
+  it("runs the templates' tests again when a workflow or a template changes", () => {
+    const inputs = Object.keys(task("@defied-forge/templates#test")?.inputs ?? {});
+    for (const file of ["ci.yml", "matrix.yml", "release.yml", "sync-snapshots.yml"])
+      expect(inputs).toContain(`../../.github/workflows/${file}`);
+    expect(inputs).toContain("templates/base/tsconfig.json");
+  });
+});
+
 describe(".gitignore", () => {
   it("ends with a newline, so an appended pattern can't fuse with the last one", () => {
     expect(gitignore.endsWith("\n")).toBe(true);

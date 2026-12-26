@@ -17,6 +17,7 @@ import {
   projectConfigSchema,
   projectNameSchema,
   UI_LIBRARIES,
+  type UiLibrary,
 } from "@defied-forge/stack-config";
 import { describe, expect, it } from "vitest";
 import {
@@ -28,10 +29,13 @@ import {
   VERSIONS,
 } from "../src";
 import { collectTemplateFiles, renderFilesModule } from "../src/embed";
+import { filesHash } from "../src/files-hash";
 import { TEMPLATE_FILES } from "../src/generated/files";
-import { MIGRATION_DIALECTS, type MigrationDialect, migrationInputHash, migrationOutputHash } from "../src/migrations";
+import { MIGRATION_DIALECTS, type MigrationDialect, migrationInputHash } from "../src/migrations";
 import MIGRATIONS_LOCK from "../src/migrations.lock.json";
 import { UI_GENERATED_PATHS } from "../src/ui";
+import UI_LOCK from "../src/ui.lock.json";
+import { uiHash } from "../src/ui-lock";
 
 /** `forge create shop --yes`. */
 const DEFAULT_STACK: ProjectConfig = { name: "shop", ...DEFAULTS, addons: [...DEFAULTS.addons] };
@@ -46,6 +50,39 @@ describe("embedded templates", () => {
       "utf8",
     ).replace(/\r\n/g, "\n");
     expect(committed).toBe(renderFilesModule(collectTemplateFiles(root)));
+  });
+});
+
+// Until 26/12 only two network tests, always skipped, compared these files with anything: a hand edit shipped unnoticed.
+describe("UI components written by the pinned CLIs", () => {
+  const folder = (library: UiLibrary) => TEMPLATE_FILES[`ui-${library}`] as Record<string, string>;
+
+  it.each(["prism", "shadcn"] as const)(
+    "ui-%s is exactly what its sync wrote (run `sync:%s`, never edit it)",
+    (library) => {
+      expect(uiHash(library, folder(library))).toBe(UI_LOCK[library]);
+    },
+  );
+
+  it.each([
+    ["prism", "src/components/ui/Button.tsx"],
+    ["prism", "prism.json"],
+    ["shadcn", "src/components/ui/button.tsx"],
+    ["shadcn", "src/app/globals.css"],
+  ] as const)("ui-%s: an edited, removed or added file changes the hash (%s)", (library, path) => {
+    const files = folder(library);
+    const { [path]: text, ...without } = files;
+    expect(text).toBeDefined();
+    for (const changed of [{ ...files, [path]: `${text}\n` }, without, { ...files, "src/components/ui/Extra.tsx": "" }])
+      expect(uiHash(library, changed)).not.toBe(UI_LOCK[library]);
+  });
+
+  it("leaves Prism's hand-written files out: the barrel, layout and home page", () => {
+    const files = folder("prism");
+    for (const path of ["src/components/ui/index.ts", "src/app/layout.tsx", "src/app/page.tsx"]) {
+      expect(files[path], path).toBeDefined();
+      expect(uiHash("prism", { ...files, [path]: "changed" }), path).toBe(UI_LOCK.prism);
+    }
   });
 });
 
@@ -74,7 +111,7 @@ describe("golden: the default stack", () => {
     expect([...tree.keys()]).toMatchSnapshot();
   });
 
-  it("every generated file's contents (except Prism's vendored components, covered by the snapshot test)", () => {
+  it("every generated file's contents (except Prism's vendored components, covered by ui.lock.json)", () => {
     const own = [...tree].filter(([path]) => !/^src\/components\/ui\/[A-Z]\w+\.tsx$/.test(path));
     expect(Object.fromEntries(own)).toMatchSnapshot();
   });
@@ -170,7 +207,7 @@ describe("golden: the default stack with shadcn/ui", () => {
     expect([...tree.keys()]).toMatchSnapshot();
   });
 
-  it("every generated file's contents (except shadcn's components, covered by the snapshot test)", () => {
+  it("every generated file's contents (except shadcn's components, covered by ui.lock.json)", () => {
     const own = [...tree].filter(([path]) => !/^src\/components\/ui\/[a-z-]+\.tsx$/.test(path));
     expect(Object.fromEntries(own)).toMatchSnapshot();
   });
@@ -589,15 +626,13 @@ describe("production: migrations on deploy, rate limits in the database", () => 
     for (const dialect of Object.keys(MIGRATION_DIALECTS) as MigrationDialect[]) {
       const shipped = TEMPLATE_FILES[`migrations-${dialect}`] as Record<string, string>;
       expect(Object.keys(shipped), dialect).toContain("drizzle/0000_init.sql");
-      expect(migrationOutputHash(shipped), dialect).toBe(MIGRATIONS_LOCK[dialect].sql);
+      expect(filesHash(shipped), dialect).toBe(MIGRATIONS_LOCK[dialect].sql);
       const tampered = {
         ...shipped,
         "drizzle/0000_init.sql": `${shipped["drizzle/0000_init.sql"]}\nGRANT ALL ON ALL TABLES IN SCHEMA public TO PUBLIC;`,
       };
-      expect(migrationOutputHash(tampered), dialect).not.toBe(MIGRATIONS_LOCK[dialect].sql);
-      expect(migrationOutputHash({ ...shipped, "drizzle/0001_x.sql": "" }), dialect).not.toBe(
-        MIGRATIONS_LOCK[dialect].sql,
-      );
+      expect(filesHash(tampered), dialect).not.toBe(MIGRATIONS_LOCK[dialect].sql);
+      expect(filesHash({ ...shipped, "drizzle/0001_x.sql": "" }), dialect).not.toBe(MIGRATIONS_LOCK[dialect].sql);
     }
   });
 

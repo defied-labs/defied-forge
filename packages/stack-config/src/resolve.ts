@@ -44,9 +44,10 @@ export const FLAG_BY_FIELD: Readonly<Record<ConfigField | "name", string>> = {
 
 export type Result<T> = Readonly<{ ok: true; value: T }> | Readonly<{ ok: false; errors: readonly string[] }>;
 
+/** Commas or spaces: PowerShell hands `a,b` to pnpm's .ps1 shim as an array, which arrives here as "a b". */
 const addonsFlag = z
   .string()
-  .transform((raw) => (raw.trim() === "none" ? [] : raw.split(",").map((item) => item.trim())))
+  .transform((raw) => (raw.trim() === "none" ? [] : raw.trim().split(/\s*,\s*|\s+/)))
   .pipe(z.array(z.enum(ADDONS)));
 
 const fieldParsers = {

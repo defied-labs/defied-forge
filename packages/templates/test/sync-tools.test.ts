@@ -1,9 +1,19 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
 import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  ALLOWED,
   assertSyncAllowed,
   installTool,
   lockBefore,
@@ -38,7 +48,26 @@ const SECRETS = {
 
 const HOME = join(tmpdir(), "forge-sync-home-test");
 
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+/** The caller's variables a sync process may see. A longer list is a decision to take here too. */
+const ALLOWED_NAMES = [
+  ...["PATH", "PATHEXT", "TEMP", "TMP", "TMPDIR", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC"],
+  ...["LANG", "LC_ALL", "TERM"],
+];
+
 describe("syncEnv", () => {
+  it("lets through exactly the names listed here", () => {
+    const everything = Object.fromEntries(
+      [...ALLOWED_NAMES, "SSH_AUTH_SOCK", "HTTPS_PROXY"].map((name) => [name, "x"]),
+    );
+    const passed = Object.entries(syncEnv(HOME, everything)).filter(([, value]) => value === "x");
+    expect(passed.map(([name]) => name).sort()).toEqual([...ALLOWED_NAMES].sort());
+    expect([...ALLOWED].sort()).toEqual([...ALLOWED_NAMES].sort());
+  });
+
   // Red team, 22/12: the shadcn CLI runs its own `npm install` for the components' dependencies, outside any
   // lockfile. The same 7-day floor as the sync-tools lockfiles and pnpm's minimumReleaseAge reaches it through env.
   it("makes every npm the CLIs run refuse versions younger than 7 days, whatever the caller set", () => {
@@ -121,16 +150,83 @@ describe("assertSyncAllowed", () => {
     expect(() => assertSyncAllowed({ GITHUB_ACTIONS: "true" })).not.toThrow();
     expect(() => assertSyncAllowed({ FORGE_SYNC_LOCAL: "1" })).not.toThrow();
   });
+});
 
-  it("installTool checks it before touching npm", () => {
-    const previous = { GITHUB_ACTIONS: process.env.GITHUB_ACTIONS, FORGE_SYNC_LOCAL: process.env.FORGE_SYNC_LOCAL };
-    delete process.env.GITHUB_ACTIONS;
-    delete process.env.FORGE_SYNC_LOCAL;
+// Test-authenticator, 21/12: the npm that installs third-party packages could run with every token of the caller, or
+// with install scripts on, and the tests stayed green: only syncEnv was tested, not what installTool passes on.
+describe("installTool", () => {
+  let dir = "";
+  afterEach(() => {
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** An `npm` first on PATH that records its arguments, folder and environment, then exits with `code`. */
+  function fakeNpm(code = 0) {
+    dir = mkdtempSync(join(tmpdir(), "forge-fake-npm-"));
+    const record = join(dir, "record.json");
+    const script = join(dir, "npm.cjs");
+    writeFileSync(
+      script,
+      `require("node:fs").writeFileSync(${JSON.stringify(record)}, JSON.stringify({
+  argv: process.argv.slice(2), cwd: process.cwd(), env: process.env, files: require("node:fs").readdirSync("."),
+}));
+console.error("registry unreachable");
+process.exit(${code});
+`,
+    );
+    if (process.platform === "win32") writeFileSync(join(dir, "npm.cmd"), `@"${process.execPath}" "${script}" %*\r\n`);
+    else writeFileSync(join(dir, "npm"), `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, { mode: 0o755 });
+    vi.stubEnv("PATH", `${dir}${delimiter}${process.env.PATH}`);
+    vi.stubEnv("FORGE_SYNC_LOCAL", "1");
+    return () => readJson<{ argv: string[]; cwd: string; env: Record<string, string>; files: string[] }>(record);
+  }
+
+  it("runs npm ci from the lockfile, without install scripts, and passes on none of the caller's variables", () => {
+    const recorded = fakeNpm();
+    // Names nobody listed: only an allowlist drops them all.
+    const callers = {
+      ...SECRETS,
+      AWS_SESSION_TOKEN: "leak-aws",
+      NODE_OPTIONS: "--title=leak-node",
+      npm_config_registry: "https://leak.example",
+      SOME_FUTURE_TOKEN: "leak-future",
+    };
+    for (const [name, value] of Object.entries(callers)) vi.stubEnv(name, value);
+    const tool = installTool("prism");
     try {
-      expect(() => installTool("prism")).toThrow(/FORGE_SYNC_LOCAL=1/);
+      const { argv, cwd, env, files } = recorded();
+      expect(argv).toEqual(["ci", "--ignore-scripts", "--no-audit", "--no-fund"]);
+      expect(realpathSync(cwd)).toBe(realpathSync(tool));
+      expect(files).toEqual(expect.arrayContaining(["package.json", "package-lock.json"]));
+      for (const name of Object.keys(callers)) expect(env[name], name).toBeUndefined();
+      for (const value of Object.values(callers)) expect(Object.values(env)).not.toContain(value);
+      // Any other name came from the caller, whoever added it. The shell that starts npm sets a few of its own, and on
+      // Windows Node gives every process these five: names of the user and machine, no secret.
+      const shell = ["PROMPT", "PWD", "OLDPWD", "SHLVL", "_"];
+      const windows = ["HOMEDRIVE", "HOMEPATH", "LOGONSERVER", "USERDOMAIN", "USERNAME"];
+      const own = [...ALLOWED_NAMES, ...Object.keys(syncEnv(HOME, {})), ...shell];
+      if (process.platform === "win32") own.push(...windows);
+      const names = new Set(own.map((name) => name.toUpperCase()));
+      expect(Object.keys(env).filter((name) => !names.has(name.toUpperCase()))).toEqual([]);
+      expect(env.npm_config_ignore_scripts).toBe("true");
+      expect(env.HOME?.startsWith(tool)).toBe(true);
     } finally {
-      for (const [name, value] of Object.entries(previous)) if (value !== undefined) process.env[name] = value;
+      rmSync(tool, { recursive: true, force: true });
     }
+  });
+
+  it("never starts npm on a maintainer's machine unless asked for by name", () => {
+    fakeNpm();
+    vi.stubEnv("GITHUB_ACTIONS", undefined);
+    vi.stubEnv("FORGE_SYNC_LOCAL", undefined);
+    expect(() => installTool("prism")).toThrow(/FORGE_SYNC_LOCAL=1/);
+    expect(existsSync(join(dir, "record.json"))).toBe(false);
+  });
+
+  it("a failed install throws with npm's output and removes its folder", () => {
+    const recorded = fakeNpm(7);
+    expect(() => installTool("prism")).toThrow(/npm ci for prism failed \(7\)[\s\S]*registry unreachable/);
+    expect(existsSync(recorded().cwd)).toBe(false);
   });
 });
 
@@ -150,20 +246,15 @@ describe("runTool", () => {
       join(pkg, "bin", "cli.js"),
       "console.log(JSON.stringify({ argv: process.argv.slice(2), env: process.env }));\n",
     );
-    const previous = { ...process.env };
-    Object.assign(process.env, SECRETS);
-    try {
-      const { argv, env } = JSON.parse(runTool(dir, "fake-cli", ["init", "--yes"], dir)) as {
-        argv: string[];
-        env: Record<string, string>;
-      };
-      expect(argv).toEqual(["init", "--yes"]);
-      for (const name of Object.keys(SECRETS)) expect(env[name], name).toBeUndefined();
-      expect(env.npm_config_ignore_scripts).toBe("true");
-      expect(env.HOME?.startsWith(dir)).toBe(true);
-    } finally {
-      for (const name of Object.keys(SECRETS)) if (!(name in previous)) delete process.env[name];
-    }
+    for (const [name, value] of Object.entries(SECRETS)) vi.stubEnv(name, value);
+    const { argv, env } = JSON.parse(runTool(dir, "fake-cli", ["init", "--yes"], dir)) as {
+      argv: string[];
+      env: Record<string, string>;
+    };
+    expect(argv).toEqual(["init", "--yes"]);
+    for (const name of Object.keys(SECRETS)) expect(env[name], name).toBeUndefined();
+    expect(env.npm_config_ignore_scripts).toBe("true");
+    expect(env.HOME?.startsWith(dir)).toBe(true);
   });
 
   it("throws with the tool's output when it fails", () => {

@@ -37,6 +37,18 @@ describe("parseFlags", () => {
     expect(parseFlags(undefined, { addons: "none" })).toEqual({ ok: true, value: { addons: [] } });
   });
 
+  // 26/12: PowerShell reads `docker,vitest` as an array and pnpm's .ps1 shim passes it on joined with spaces.
+  it.each(["docker,vitest", "docker vitest", "docker , vitest", " docker  vitest "])("reads --addons %j", (addons) => {
+    expect(parseFlags(undefined, { addons })).toEqual({ ok: true, value: { addons: ["docker", "vitest"] } });
+  });
+
+  it.each(["", " ", ",", "docker,", "docker,,vitest", "docker none", "docker;vitest"])(
+    "rejects --addons %j",
+    (addons) => {
+      expect(parseFlags(undefined, { addons }).ok).toBe(false);
+    },
+  );
+
   it("reports every bad flag at once, naming the flag the user typed", () => {
     const result = parseFlags("../evil", { db: "mongo", layout: "nx" });
     expect(result.ok).toBe(false);
