@@ -47,7 +47,12 @@ export function authPasswordResetTests(): void {
     const again = await reset("yet another password");
     expect(again.status).toBe(400);
     expect(await again.json()).toMatchObject({ code: "INVALID_TOKEN" });
-    const spare = await authPost(base, "reset-password", { newPassword: "x".repeat(12), token: spareToken }, from("198.18.7.2"));
+    const spare = await authPost(
+      base,
+      "reset-password",
+      { newPassword: "x".repeat(12), token: spareToken },
+      from("198.18.7.2"),
+    );
     expect(spare.status).toBe(400);
     expect(await spare.json()).toMatchObject({ code: "INVALID_TOKEN" });
 
