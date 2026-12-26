@@ -1,0 +1,131 @@
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { join } from "node:path";
+import { expect } from "vitest";
+import { startDatabase } from "./database.js";
+import { authPost, sessionCookie, waitForPage } from "./http.js";
+import { freePort, spawnNext, stopProcess } from "./processes.js";
+import {
+  apiEntry,
+  app,
+  config,
+  env,
+  exec,
+  FAKE_GITHUB,
+  PASSWORD,
+  postgresContainer,
+  runScript,
+  SKIP_DOCKER,
+  webDir,
+} from "./stack.js";
+
+/** The production web app (and API server) the running-app groups share. Set by startServers(). */
+export let base = "";
+// next start's output: verification emails land here (no RESEND_API_KEY: the console sender).
+export let serverLog = "";
+let server: ChildProcess | undefined;
+export let apiBase = "";
+let apiServer: ChildProcess | undefined;
+
+/** The verification link the console sender printed for `email`, waiting for after() to send it. */
+export async function verificationLink(email: string, log: () => string = () => serverLog): Promise<string> {
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const block = log().split(`Email to ${email} `)[1];
+    const link = block && /https?:\/\/\S+\/api\/auth\/verify-email\?token=\S+/.exec(block)?.[0];
+    if (link) return link;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error(`no verification email for ${email} in the server log:\n${log().slice(-3000)}`);
+}
+
+/** Signs up, opens the emailed link (it signs no one in), then signs in with `headers`. Returns the session cookie. */
+export async function signUpVerified(email: string, headers: Record<string, string>, name = "Forge Test") {
+  const signUp = await authPost(base, "sign-up/email", { name, email, password: PASSWORD }, headers);
+  expect(signUp.status, await signUp.clone().text()).toBe(200);
+  const opened = await fetch(await verificationLink(email), { redirect: "manual", headers });
+  expect(opened.status, await opened.clone().text()).toBe(302);
+  const signIn = await authPost(base, "sign-in/email", { email, password: PASSWORD }, headers);
+  expect(signIn.status, await signIn.clone().text()).toBe(200);
+  return sessionCookie(signIn);
+}
+
+/** Database, migrations, production build, then the API server and the web app. */
+export async function startServers(): Promise<void> {
+  await startDatabase();
+  if (config.database !== "none") {
+    const push = runScript("db:migrate");
+    if (push.code !== 0) throw new Error(`db:migrate failed:\n${push.output}`);
+  }
+  // The CI check builds in its own clone, so this folder needs its own production build.
+  const build = runScript("build");
+  if (build.code !== 0) throw new Error(`build failed:\n${build.output}`);
+  // The API server first: the web app calls it (API_URL) while rendering its home page.
+  const apiUrl = apiEntry === undefined ? undefined : await startApi();
+  const port = await freePort();
+  base = `http://127.0.0.1:${port}`;
+  // node + next's bin directly (no shell), so kill() stops the server on every OS. Secrets come from the root .env.
+  server = spawnNext(["start", "--port", String(port)], {
+    cwd: join(app, webDir),
+    // Fake GitHub credentials (Google left unset): proves the OAuth wiring without a real app or the network.
+    env: env({ BETTER_AUTH_URL: base, ...FAKE_GITHUB, ...(apiUrl ? { API_URL: apiUrl } : {}) }),
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  server.stdout?.on("data", (chunk: Buffer) => {
+    serverLog += chunk.toString();
+  });
+  server.stderr?.on("data", (chunk: Buffer) => {
+    serverLog += chunk.toString();
+  });
+  try {
+    await waitForPage(`${base}/`, 60_000);
+  } catch (error) {
+    throw new Error(`${(error as Error).message}\nnext start output:\n${serverLog}`);
+  }
+}
+
+/** Starts the built API server (apps/api) on a free port (API_PORT); it loads the root .env itself, like in development. */
+async function startApi(): Promise<string> {
+  const port = await freePort();
+  apiBase = `http://127.0.0.1:${port}`;
+  // As the Dockerfile and a deployment run it: outside production it listens on 127.0.0.1 only (tested below).
+  // PORT is the web app's (the root .env serves both): another free port, which the API must not take.
+  const webPort = await freePort();
+  apiServer = spawn(process.execPath, [apiEntry ?? ""], {
+    cwd: join(app, "apps/api"),
+    env: env({ API_PORT: String(port), PORT: String(webPort === port ? port + 1 : webPort), NODE_ENV: "production" }),
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let log = "";
+  apiServer.stdout?.on("data", (chunk: Buffer) => {
+    log += chunk.toString();
+  });
+  apiServer.stderr?.on("data", (chunk: Buffer) => {
+    log += chunk.toString();
+  });
+  try {
+    await waitForPage(`${apiBase}/health`, 60_000);
+  } catch (error) {
+    throw new Error(`${(error as Error).message}\napi output:\n${log}`);
+  }
+  return apiBase;
+}
+
+async function stopServer(): Promise<void> {
+  const running = server;
+  server = undefined;
+  await stopProcess(running);
+}
+
+/** Stops both servers; does nothing when they aren't running. */
+export async function stopServers(): Promise<void> {
+  await stopServer();
+  await stopProcess(apiServer);
+  apiServer = undefined;
+}
+
+/** After the running-app groups: the servers and their database. */
+export async function stopRunningApp(): Promise<void> {
+  await stopServers();
+  // Free 5432 for the compose stack below.
+  if (!SKIP_DOCKER) exec("docker", ["compose", "down", "--volumes"]);
+  spawnSync("docker", ["rm", "--force", "--volumes", postgresContainer], { stdio: "ignore" });
+}

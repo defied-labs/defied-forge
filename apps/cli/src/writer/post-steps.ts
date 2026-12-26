@@ -1,6 +1,7 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import type { Readable } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
 import type { PackageManager } from "@defied-forge/stack-config";
 import { childEnv, resolveCommand, spawnPlan, stopTree } from "../spawn.js";
@@ -63,64 +64,66 @@ function untrustedFolders(target: string): string[] {
   return [process.cwd(), target];
 }
 
-/**
- * Runs `command` resolved from PATH only (see spawn.ts: never the current folder).
- * Never rejects and never throws: every failure (missing command, a cwd Windows
- * can't spawn in such as an over-long path, broken pipes) becomes a result the
- * caller turns into a message, and so does running past `timeoutMs`. Settles once.
- */
-function run(
+/** How a command ended, before its output is added; `stderr` only when it says why the command never ran. */
+type Ended = Readonly<{ code: number | null; missing: boolean; stderr?: string }>;
+
+function endedBy(error: unknown): Ended {
+  const { code, message } = error as NodeJS.ErrnoException;
+  return { code: null, stderr: message ?? String(error), missing: code === "ENOENT" };
+}
+
+/** Starts `command` resolved from PATH only (see spawn.ts: never the current folder), or says why it can't. */
+function start(
   command: string,
   args: readonly string[],
   cwd: string,
   untrusted: readonly string[],
-  { timeoutMs, inherit = false, env = childEnv() }: RunOptions,
-) {
-  return new Promise<Spawned>((resolve) => {
+  { inherit = false, env = childEnv() }: RunOptions,
+): { child: ChildProcess } | { ended: Ended } {
+  try {
+    const resolved = resolveCommand(command, process.env, process.platform, untrusted);
+    if (resolved === undefined)
+      return { ended: { code: null, stderr: `${command} was not found on PATH`, missing: true } };
+    const plan = spawnPlan(resolved, args);
+    const child = spawn(plan.file, plan.args, {
+      cwd,
+      env,
+      stdio: inherit ? ["ignore", "inherit", "inherit"] : ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+      windowsVerbatimArguments: plan.windowsVerbatimArguments,
+    });
+    return { child };
+  } catch (error) {
+    return { ended: endedBy(error) };
+  }
+}
+
+/** Collects the last MAX_OUTPUT characters of a stream; the returned function reads them. */
+function keepEnd(stream: Readable | null): () => string {
+  let kept = "";
+  stream?.on("data", (chunk: Buffer) => {
+    kept = (kept + chunk.toString()).slice(-MAX_OUTPUT);
+  });
+  return () => kept;
+}
+
+/** Waits for `child` to end, or stops it and everything it started once `timeoutMs` has passed. Settles once. */
+function outcome(child: ChildProcess, timeoutMs: number, untrusted: readonly string[]): Promise<Spawned> {
+  const stdout = keepEnd(child.stdout);
+  const stderr = keepEnd(child.stderr);
+  return new Promise((resolve) => {
     let settled = false;
-    let stdout = "";
-    let stderr = "";
-    let timer: NodeJS.Timeout | undefined;
     let timedOut = false;
-    const settle = (result: Omit<Spawned, "stdout" | "stderr" | "timedOut"> & { stderr?: string }) => {
+    let timer: NodeJS.Timeout | undefined;
+    const settle = (ended: Ended) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve({ stdout, stderr, timedOut, ...result });
+      resolve({ stdout: stdout(), stderr: stderr(), timedOut, ...ended });
     };
-    const fail = (error: unknown) => {
-      const { code, message } = error as NodeJS.ErrnoException;
-      settle({ code: null, stderr: message ?? String(error), missing: code === "ENOENT" });
-    };
-    let child: ReturnType<typeof spawn>;
-    try {
-      const resolved = resolveCommand(command, process.env, process.platform, untrusted);
-      if (resolved === undefined) {
-        settle({ code: null, stderr: `${command} was not found on PATH`, missing: true });
-        return;
-      }
-      const plan = spawnPlan(resolved, args);
-      child = spawn(plan.file, plan.args, {
-        cwd,
-        env,
-        stdio: inherit ? ["ignore", "inherit", "inherit"] : ["ignore", "pipe", "pipe"],
-        windowsHide: true,
-        windowsVerbatimArguments: plan.windowsVerbatimArguments,
-      });
-    } catch (error) {
-      fail(error);
-      return;
-    }
-    child.stdout?.on("data", (chunk: Buffer) => {
-      stdout = (stdout + chunk.toString()).slice(-MAX_OUTPUT);
-    });
-    child.stderr?.on("data", (chunk: Buffer) => {
-      stderr = (stderr + chunk.toString()).slice(-MAX_OUTPUT);
-    });
     // Windows reports a cwd it can't spawn in (path too long) as ENOTCONN on the pipes, not on the child.
-    child.stdout?.on("error", fail);
-    child.stderr?.on("error", fail);
-    child.on("error", fail);
+    for (const source of [child.stdout, child.stderr, child])
+      source?.on("error", (error: Error) => settle(endedBy(error)));
     // Processes that outlive the command may still hold its pipes: don't let them keep the CLI alive.
     const finish = (code: number | null) => {
       child.stdout?.destroy();
@@ -143,6 +146,23 @@ function run(
       finish(null);
     }, timeoutMs);
   });
+}
+
+/**
+ * Runs `command` to its end. Never rejects and never throws: every failure (missing command, a cwd Windows
+ * can't spawn in such as an over-long path, broken pipes) becomes a result the caller turns into a message,
+ * and so does running past `timeoutMs`.
+ */
+async function run(
+  command: string,
+  args: readonly string[],
+  cwd: string,
+  untrusted: readonly string[],
+  options: RunOptions,
+): Promise<Spawned> {
+  const started = start(command, args, cwd, untrusted, options);
+  if ("ended" in started) return { stdout: "", stderr: "", timedOut: false, ...started.ended };
+  return outcome(started.child, options.timeoutMs, untrusted);
 }
 
 /**
