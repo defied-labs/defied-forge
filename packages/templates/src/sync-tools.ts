@@ -31,7 +31,7 @@ export function toolManifest(tool: SyncTool) {
  * (GITHUB_TOKEN, NPM_TOKEN, the OIDC request variables, cloud credentials) is dropped, and the home folders are
  * replaced (syncEnv): the real home holds ~/.npmrc tokens, gh's hosts.yml and cloud credentials.
  */
-const ALLOWED = new Set([
+export const ALLOWED: ReadonlySet<string> = new Set([
   "PATH",
   "PATHEXT",
   "TEMP",

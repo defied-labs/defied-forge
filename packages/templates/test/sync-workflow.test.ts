@@ -49,10 +49,6 @@ describe("ci.yml", () => {
 });
 
 describe("sync-snapshots.yml", () => {
-  it("no longer runs the network snapshot tests on PRs", () => {
-    expect(ci).not.toMatch(/FORGE_NETWORK_TESTS/);
-  });
-
   it("runs on a schedule and by hand only", () => {
     const on = /^on:\n((?: {2}.*\n)+)/m.exec(sync)?.[1] ?? "";
     expect(on).toMatch(/^ {2}schedule:/m);
@@ -162,7 +158,7 @@ describe("pr's 'Apply only template snapshot paths' step", () => {
     expect(script).toContain("git apply --index");
   });
 
-  it("accepts what the syncs write: components (new, changed, removed), the fixed files and the licences", () => {
+  it("accepts what the syncs write: components (new, changed, removed), the fixed files, the licences and the lock", () => {
     const result = runStep((write, repo) => {
       write(`${T}/templates/ui-shadcn/src/components/ui/button.tsx`, "export const Button = 2;\n");
       write(`${T}/templates/ui-shadcn/src/components/ui/dialog.tsx`, "export const Dialog = 1;\n");
@@ -173,6 +169,7 @@ describe("pr's 'Apply only template snapshot paths' step", () => {
       write(`${T}/templates/ui-prism/prism.json`, '{"v":2}\n');
       write(`${T}/licenses/shadcn-ui.json`, '{"v":2}\n');
       write(`${T}/licenses/defied-prism.json`, '{"v":2}\n');
+      write(`${T}/src/ui.lock.json`, '{"v":2}\n');
     });
     expect(result.code, result.output).toBe(0);
   });
@@ -192,6 +189,7 @@ describe("pr's 'Apply only template snapshot paths' step", () => {
     ["a non-component file in ui/", `${T}/templates/ui-shadcn/src/components/ui/run.sh`],
     ["another template file", `${T}/templates/ui-prism/src/app/layout.tsx`],
     ["the package's source", `${T}/src/index.ts`],
+    ["the migrations' lock", `${T}/src/migrations.lock.json`],
     ["another licence", `${T}/licenses/other.json`],
     ["a workflow", ".github/workflows/x.yml"],
   ])("refuses %s", (_case, path) => {

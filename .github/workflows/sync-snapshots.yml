@@ -86,7 +86,7 @@ jobs:
           # Exactly what sync-shadcn.mts and sync-prism.mts write. Not files.ts (code the CLI runs: rebuilt below), not
           # the hand-written index.ts barrels, and no dot-<name> segment: it becomes .<name> (.npmrc, .github...) in
           # every generated project.
-          allowed='^packages/templates/(templates/(ui-shadcn|ui-prism)/src/components/ui/[A-Za-z0-9][A-Za-z0-9-]*\.tsx|templates/ui-shadcn/(components\.json|src/lib/utils\.ts|src/app/globals\.css)|templates/ui-prism/prism\.json|licenses/(shadcn-ui|defied-prism)\.json)$'
+          allowed='^packages/templates/(templates/(ui-shadcn|ui-prism)/src/components/ui/[A-Za-z0-9][A-Za-z0-9-]*\.tsx|templates/ui-shadcn/(components\.json|src/lib/utils\.ts|src/app/globals\.css)|templates/ui-prism/prism\.json|licenses/(shadcn-ui|defied-prism)\.json|src/ui\.lock\.json)$'
           paths=$(git diff --cached --name-only --no-renames)
           refused=$(printf '%s\n' "$paths" | grep -Ev "$allowed" || true)
           dotted=$(printf '%s\n' "$paths" | grep -E '(^|/)dot-' || true)

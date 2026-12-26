@@ -20,6 +20,16 @@
     "test": {
       "dependsOn": ["^check-types"],
       "outputs": []
+    },
+    "@defied/forge-cli#test": {
+      "dependsOn": ["^check-types"],
+      "outputs": [],
+      "cache": false
+    },
+    "@defied-forge/templates#test": {
+      "dependsOn": ["^check-types"],
+      "outputs": [],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/.github/**"]
     }
   }
 }

@@ -59,7 +59,7 @@ function writeScratchProject(dir: string): void {
 }
 
 /**
- * Build-time only (scripts/sync-shadcn.mts and the opt-in snapshot test): runs the pinned shadcn CLI (installed from
+ * Build-time only (scripts/sync-shadcn.mts): runs the pinned shadcn CLI (installed from
  * sync-tools/shadcn's lockfile) in a scratch Next project and returns where its output landed. Needs the network: the
  * CLI also installs the components' dependencies (install scripts off, src/sync-tools.ts). Caller removes `dir`.
  */

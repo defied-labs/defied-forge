@@ -11,12 +11,8 @@ import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { collectTemplateFiles } from "../src/embed.ts";
-import {
-  MIGRATION_DIALECTS,
-  type MigrationDialect,
-  migrationInputHash,
-  migrationOutputHash,
-} from "../src/migrations.ts";
+import { filesHash } from "../src/files-hash.ts";
+import { MIGRATION_DIALECTS, type MigrationDialect, migrationInputHash } from "../src/migrations.ts";
 import { installTool, runTool } from "../src/sync-tools.ts";
 import { VERSIONS } from "../src/versions.ts";
 
@@ -41,7 +37,7 @@ function generate(dialect: MigrationDialect): { input: string; sql: string } {
     return {
       input: migrationInputHash(dialect, schema, VERSIONS),
       // The files as embed ships them (src/generated/files.ts), which the templates test hashes again.
-      sql: migrationOutputHash(collectTemplateFiles(templates)[`migrations-${dialect}`] ?? {}),
+      sql: filesHash(collectTemplateFiles(templates)[`migrations-${dialect}`] ?? {}),
     };
   } finally {
     rmSync(dir, { recursive: true, force: true });

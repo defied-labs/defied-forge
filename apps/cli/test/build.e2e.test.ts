@@ -145,6 +145,27 @@ function resolveStack(): { config: ProjectConfig; run: RunOptions } {
   return JSON.parse(result.stdout) as { config: ProjectConfig; run: RunOptions };
 }
 
+// The lint, Vitest, git, database and auth tests run only when the stack has them: a default that lost one would turn
+// them into skips, and CI's generate-build green.
+describe.runIf(ARGS.length === 0)("the default stack", () => {
+  it("is every feature the tests below check: Postgres, auth, Biome, all addons, git", () => {
+    expect({ config, run }).toEqual({
+      config: {
+        name: "app",
+        layout: "single",
+        backend: "next",
+        ui: "prism",
+        database: "postgres-drizzle",
+        auth: "better-auth",
+        addons: ["docker", "github-actions", "vitest", "agent-rules"],
+        lint: "biome",
+        packageManager: "pnpm",
+      },
+      run: { git: true, install: false },
+    });
+  });
+});
+
 /** Package managers that are .cmd shims on Windows are spawned through a shell there (constant arguments only). */
 function exec(command: string, args: readonly string[], extra: Record<string, string> = {}, cwd = app) {
   const shell = process.platform === "win32" && (command === "pnpm" || command === "npm");

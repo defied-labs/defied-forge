@@ -5,7 +5,7 @@ import { type EmbeddedLicense, installTool, runTool, toolLicense } from "./sync-
 import { PRISM_CLI_VERSION, PRISM_COMPONENTS, VERSIONS } from "./versions.ts";
 
 /**
- * Build-time only (scripts/sync-prism.mts and the opt-in snapshot test): runs the
+ * Build-time only (scripts/sync-prism.mts): runs the
  * pinned prism-cli (installed from sync-tools/prism's lockfile) in a scratch project
  * and returns where its output landed. Needs the network. Caller removes `dir`.
  */

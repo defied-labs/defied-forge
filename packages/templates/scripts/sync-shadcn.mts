@@ -3,14 +3,15 @@
  *   pnpm --filter @defied-forge/templates sync:shadcn
  *
  * Runs at template-build time, never inside `forge create`: generation stays offline and deterministic. Commit the
- * result. test/shadcn-snapshot.test.ts (network, opt-in) fails if the snapshot no longer matches what the pinned
- * CLI produces, or if the CLI adds a dependency versions.ts doesn't pin.
+ * result and src/ui.lock.json (its hash: the templates test fails on a component edited by hand). Refuses when the CLI
+ * adds a dependency versions.ts doesn't pin. sync-snapshots.yml runs this weekly and opens a PR on drift.
  */
 import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SHADCN_FILES, shadcnSnapshot } from "../src/shadcn-sync.ts";
 import { LICENSES_DIR, licenseJson } from "../src/sync-tools.ts";
+import { writeUiLock } from "../src/ui-lock.ts";
 import { VERSIONS } from "../src/versions.ts";
 
 const target = fileURLToPath(new URL("../templates/ui-shadcn", import.meta.url));
@@ -29,6 +30,7 @@ try {
     cpSync(join(snapshot.dir, file), join(target, file));
   }
   writeFileSync(join(LICENSES_DIR, "shadcn-ui.json"), licenseJson(snapshot.license));
+  writeUiLock("shadcn");
   console.log(`Synced ${snapshot.components.length} components from shadcn@${snapshot.version}`);
 } finally {
   rmSync(snapshot.dir, { recursive: true, force: true });

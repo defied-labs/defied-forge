@@ -53,8 +53,8 @@ describe("Wizard", () => {
   });
 
   it("a second Enter while the name check is still running doesn't skip the next question", async () => {
-    // A slow disk (or a held Enter): both submits arrive before the folder check answers.
-    // Every check started (one per accepted submit) answers at once, as a slow disk eventually would.
+    // A slow disk (or a held Enter): the submits arrive before the folder check answers. Each accepted submit starts a
+    // check and, once it answers, moves the wizard forward: one check means one step, with nothing to wait for.
     const waiting: Array<(problem: undefined) => void> = [];
     const slow = (_name: string) => new Promise<undefined>((resolve) => waiting.push(resolve));
     const wizard = mount({}, RUN_DECIDED, slow);
@@ -63,11 +63,9 @@ describe("Wizard", () => {
     wizard.stdin.write(ENTER);
     wizard.stdin.write(ENTER);
     await wizard.press(ENTER); // a third one after the re-render, against the disabled input
-    for (const resolve of waiting) resolve(undefined);
+    expect(waiting).toHaveLength(1);
+    waiting[0]?.(undefined);
     await wizard.waitFor("· Layout");
-    await wizard.press(); // one more render: a second submit would have moved on by now
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(wizard.lastFrame()).toContain("· Layout");
     expect(wizard.lastFrame()).not.toContain("✔ Layout");
   });
 
