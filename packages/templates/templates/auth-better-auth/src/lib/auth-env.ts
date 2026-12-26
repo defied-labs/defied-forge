@@ -1,5 +1,5 @@
 import { findInvalidTrustedProxies, normalizeIP } from "@better-auth/core/utils/ip";
-import { emailEnvProblems } from "./email/send-email";
+import { emailEnvProblems, sendsEmail } from "./email/send-email";
 
 /** A comma-separated variable as a list: undefined when it holds nothing but blanks and commas. */
 export const list = (value: string | undefined) => {
@@ -57,6 +57,18 @@ const LOCALHOST = new Set(["localhost", "127.0.0.1", "[::1]"]);
 function isLocalURL(value: string | undefined): boolean {
   const url = value && URL.canParse(value) ? new URL(value) : undefined;
   return url?.protocol === "http:" && LOCALHOST.has(url.hostname);
+}
+
+/**
+ * Whether a password reset link may go out: by email, or to the log of a server on your own machine. In the log of a
+ * deployed app, anyone who reads the logs could ask for a reset of any account and take it over.
+ */
+export function mayWriteResetLink(
+  env: NodeJS.ProcessEnv = process.env,
+  // Written out: Next fixes it at build time, so NODE_ENV=staging on a production build doesn't turn printing on.
+  production: boolean = process.env.NODE_ENV === "production",
+): boolean {
+  return sendsEmail(env) || !production || isLocalURL(env.BETTER_AUTH_URL);
 }
 
 /** Whether a URL points at this machine, over http or https (a local TLS proxy). */

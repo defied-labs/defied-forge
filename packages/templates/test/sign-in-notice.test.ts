@@ -1,11 +1,8 @@
 import { describe, expect, it } from "vitest";
 // The generated app's own module (copied verbatim into every auth project), tested as it ships.
-import {
-  VERIFICATION_NOTICE,
-  verificationResult,
-} from "../templates/auth-better-auth/src/lib/email/verification-result";
+import { SIGN_IN_NOTICE, signInNotice } from "../templates/auth-better-auth/src/lib/sign-in-notice";
 
-describe("where a verification link lands (generated src/lib/email/verification-result.ts)", () => {
+describe("what the sign-in page says about how you got there (generated src/lib/sign-in-notice.ts)", () => {
   it.each([
     ["an ordinary visit", {}, undefined],
     ["verified", { verified: "1" }, "verified"],
@@ -18,14 +15,17 @@ describe("where a verification link lands (generated src/lib/email/verification-
     ["an error without verified=1 (not from a verification link)", { error: "TOKEN_EXPIRED" }, undefined],
     ["another value of verified", { verified: "0" }, undefined],
     ["a repeated verified", { verified: ["1", "1"] }, undefined],
+    ["a changed password", { reset: "1" }, "password-changed"],
+    ["another value of reset", { reset: "yes" }, undefined],
   ])("%s: %j", (_name, query, expected) => {
-    expect(verificationResult(query)).toBe(expected);
+    expect(signInNotice(query)).toBe(expected);
   });
 
-  it("has a different message for each result, and only the failures offer a new link", () => {
-    expect(new Set(Object.values(VERIFICATION_NOTICE)).size).toBe(3);
-    expect(VERIFICATION_NOTICE.verified).not.toMatch(/new (one|link)/);
-    expect(VERIFICATION_NOTICE.expired).toMatch(/expired.*new one/);
-    expect(VERIFICATION_NOTICE.invalid).toMatch(/isn't valid.*new one/);
+  it("has a different message for each, and only a failed link offers a new one", () => {
+    expect(new Set(Object.values(SIGN_IN_NOTICE)).size).toBe(4);
+    expect(SIGN_IN_NOTICE.verified).not.toMatch(/new (one|link)/);
+    expect(SIGN_IN_NOTICE.expired).toMatch(/expired.*new one/);
+    expect(SIGN_IN_NOTICE.invalid).toMatch(/isn't valid.*new one/);
+    expect(SIGN_IN_NOTICE["password-changed"]).toMatch(/password is changed.*signed out/);
   });
 });

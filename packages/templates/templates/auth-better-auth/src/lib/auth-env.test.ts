@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { assertAuthEnv, authEnvProblems } from "./auth-env";
+import { assertAuthEnv, authEnvProblems, mayWriteResetLink } from "./auth-env";
 
 // The checks that stop a production server from starting with unsafe auth settings (src/instrumentation.ts runs them).
 // Keep these passing when you change auth-env.ts: each one is a way to deploy an app anyone can break into.
@@ -53,6 +53,27 @@ describe("authEnvProblems", () => {
   ])("refuses %s", (_case, change, message) => {
     const problems = authEnvProblems({ ...DEPLOYED, ...change });
     expect(problems.join("\n")).toContain(message);
+  });
+});
+
+// A reset link in a deployed app's log hands any account to whoever reads the logs.
+describe("mayWriteResetLink", () => {
+  it.each([
+    ["deployed without an email provider", DEPLOYED, true, false],
+    ["deployed with one", { ...DEPLOYED, RESEND_API_KEY: "re_x" }, true, true],
+    ["a blank key", { ...DEPLOYED, RESEND_API_KEY: "  " }, true, false],
+    ["a production run on this machine", { ...DEPLOYED, BETTER_AUTH_URL: "http://localhost:3000" }, true, true],
+    [
+      "a hostname that only starts with localhost",
+      { ...DEPLOYED, BETTER_AUTH_URL: "http://localhost.evil.example" },
+      true,
+      false,
+    ],
+    ["no URL", { ...DEPLOYED, BETTER_AUTH_URL: "" }, true, false],
+    ["next dev", { ...DEPLOYED, NODE_ENV: "development" as const }, false, true],
+    ["a production build started with another NODE_ENV", { ...DEPLOYED, NODE_ENV: "test" as const }, true, false],
+  ])("%s", (_case, env, production, expected) => {
+    expect(mayWriteResetLink(env, production)).toBe(expected);
   });
 });
 

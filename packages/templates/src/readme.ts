@@ -65,7 +65,7 @@ API through \`API_URL\` (see \`apps/web/src/lib/api.ts\`); add shared code as mo
 export const README_AUTH = `
 ## Authentication
 
-Better Auth with email and password: \`/sign-up\`, \`/sign-in\`, and the session on the home page. An email and
+Better Auth with email and password: \`/sign-up\`, \`/sign-in\`, \`/forgot-password\`, and the session on the home page. An email and
 password account signs in only after its email is verified (below).
 Server code reads the session with \`getAuth().api.getSession({ headers })\` from \`src/lib/auth.ts\`;
 client components use \`authClient\` from \`src/lib/auth-client.ts\`.
@@ -96,19 +96,25 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
 Sign-up sends a link to verify the email address. Opening it verifies the address and lands on
 \`/sign-in?verified=1\` (\`&error=...\` when the link is expired or invalid), where the user signs in: a link that signed
 in by itself would let someone send you theirs and have you working in their account. Until then sign-in answers
-"Email not verified" (403). After a sign-up, \`src/components/auth/verification.tsx\` replaces the form and says to check
+"Email not verified" (403). After a sign-up, \`src/components/auth/inbox-panel.tsx\` replaces the form and says to check
 the inbox; after a refused sign-in it also sends a new link, at most 3 times per 10 minutes per client IP. Not after a
 sign-up on purpose: someone else may have registered that address first, with a password of their own, and a new link
 would have its owner verify that account. Sign-up answers the same for an email that already has an
 account, so it doesn't tell who is registered (that address gets no email).
 
-Whoever asks, the app mails one address at most 3 times and everyone together at most 30 times per 10 minutes, at
-most 5 at once (\`src/lib/email/email-limits.ts\`, counters in the \`rate_limit\` table): rotating IPs can't turn it
+\`/forgot-password\` mails a link to choose a new password: it works once, for an hour, and at most 3 can be asked for
+per 10 minutes per client IP. The answer is the same for an address without an account. A new password signs the user
+out everywhere, ends any other reset link they were sent, and marks the address verified, since the link proves the mailbox is theirs. That is also how someone takes
+back an account another person registered with their address.
+
+Whoever asks, the app mails one address at most 3 verification and 3 reset links, and everyone together at most 30
+emails, per 10 minutes, at most 5 at once (\`src/lib/email/email-limits.ts\`, counters in the \`rate_limit\` table): rotating IPs can't turn it
 into a mail cannon. Past a limit the email is skipped silently, so raise \`EMAIL_LIMITS.total\` if you expect bursts of
 real sign-ups.
 
 - Without \`RESEND_API_KEY\` (the local \`.env\`), emails are printed to the server log: sign up, then open the link
-  from the terminal running \`dev\`.
+  from the terminal running \`dev\`. A deployed app (\`BETTER_AUTH_URL\` not on localhost) doesn't print password reset
+  links and sends nothing instead: anyone who reads the logs could take over any account with them.
 - With \`RESEND_API_KEY\` (https://resend.com/api-keys) and \`EMAIL_FROM\` (an address on a domain you verified in
   Resend), they are sent through Resend. Another provider: add a sender in \`src/lib/email/send-email.ts\`.
 - Sending runs after the response, and a failed send is logged, never shown: a sign-up can't be timed or made to fail
@@ -148,7 +154,7 @@ real sign-ups.
   browser through \`authClient\`, or add a limit of your own. This project calls \`getAuth().api\` only to read the
   session.
 - \`RESEND_API_KEY\` and \`EMAIL_FROM\`: without the key the app still starts, prints a warning, and writes verification
-  links to its log, where anyone who reads the logs can use them to verify an address that isn't theirs. With the key, a missing or malformed
+  links to its log, where anyone who reads the logs can use them to verify an address that isn't theirs, and password resets don't work. With the key, a missing or malformed
   \`EMAIL_FROM\` stops it from starting.
 - Never serve \`next dev\` on a public URL: rate limiting and every check above are off under it. It refuses to start
   when \`BETTER_AUTH_URL\` isn't on localhost.

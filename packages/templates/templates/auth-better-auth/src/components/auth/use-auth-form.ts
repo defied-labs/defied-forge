@@ -3,9 +3,9 @@
 import { useRouter } from "next/navigation";
 import { type FormEvent, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
-import type { VerificationResult } from "@/lib/email/verification-result";
 import type { OAuthProvider } from "@/lib/oauth";
-import { usePendingVerification } from "./use-pending-verification";
+import type { SignInNotice } from "@/lib/sign-in-notice";
+import { usePendingEmail } from "./use-pending-email";
 
 export const PROVIDER_LABELS: Record<OAuthProvider, string> = { github: "GitHub", google: "Google" };
 
@@ -37,8 +37,8 @@ export type AuthFormProps = Readonly<{
   mode: AuthMode;
   /** OAuth providers configured on the server (src/lib/oauth.ts); empty means email and password only. */
   providers: readonly OAuthProvider[];
-  /** How the verification link that led here went (src/lib/email/verification-result.ts). */
-  verification?: VerificationResult;
+  /** What to say about how you got here (src/lib/sign-in-notice.ts). */
+  notice?: SignInNotice;
 }>;
 
 /** Everything the sign-in/up form does; auth-form.tsx only draws it with your UI library. */
@@ -47,7 +47,7 @@ export function useAuthForm(mode: AuthMode) {
   const [error, setError] = useState<string | null>(null);
   // What is running: an email sign-in/up or an OAuth redirect. The forms mark that button busy, disable the others.
   const [busy, setBusy] = useState<"email" | OAuthProvider | null>(null);
-  const { pendingVerification, lastEmail, emailField, waitFor, startOver } = usePendingVerification();
+  const { pendingEmail, lastEmail, emailField, waitFor, startOver } = usePendingEmail();
   // One request at a time for the whole form. The busy button stays focusable (not disabled), so
   // Enter or a second click, even during an OAuth redirect, must be ignored here.
   const running = useRef(false);
@@ -113,5 +113,5 @@ export function useAuthForm(mode: AuthMode) {
     setBusy(null);
   };
 
-  return { copy: COPY[mode], error, busy, pendingVerification, lastEmail, emailField, startOver, onSocial, onSubmit };
+  return { copy: COPY[mode], error, busy, pendingEmail, lastEmail, emailField, startOver, onSocial, onSubmit };
 }

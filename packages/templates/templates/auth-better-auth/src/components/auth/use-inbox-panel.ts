@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import type { PendingVerification } from "./use-pending-verification";
+import type { PendingEmail } from "./use-pending-email";
 import { useResendVerification } from "./use-resend-verification";
 
 /** The email goes between `before` and `after`. */
@@ -21,6 +20,14 @@ const COPY = {
     hint: "Nothing in your inbox? Check your spam folder.",
     back: "Back to sign in",
   },
+  "password-reset": {
+    title: "Check your inbox",
+    // As for sign-up: the server answers the same for an address without an account.
+    before: "If",
+    after: " has an account, we sent it a link to choose a new password. It works once, for an hour.",
+    hint: "Nothing after a few minutes? Check your spam folder. We limit how many emails we send to one address.",
+    back: "Use another email",
+  },
 } as const;
 
 // The server never says whether it sent one (src/lib/auth.ts): it skips an address past its limit.
@@ -33,20 +40,13 @@ const DEV_HINT =
     ? "Development: without RESEND_API_KEY no email is sent. The link is in the terminal running the dev server."
     : null;
 
-/** Everything the "check your inbox" panel does; verification.tsx only draws it with your UI library. */
-export function useVerificationPanel({ email, reason }: PendingVerification) {
+/** Everything the "check your inbox" panel does; inbox-panel.tsx only draws it with your UI library. */
+export function useInboxPanel({ email, reason }: PendingEmail) {
   const { status, error, resend } = useResendVerification();
   const copy = { ...COPY[reason], devHint: DEV_HINT };
-  const heading = useRef<HTMLHeadingElement>(null);
-
-  // The panel replaced the form and its focused button: move focus here, so screen readers read it out.
-  useEffect(() => {
-    heading.current?.focus();
-  }, []);
 
   return {
     copy,
-    heading,
     // Never right after a sign-up: the address may have an unverified account someone else made, with their own
     // password. A new link would have its owner verify that account for them. A refused sign-in proves the password.
     canResend: reason === "unverified",

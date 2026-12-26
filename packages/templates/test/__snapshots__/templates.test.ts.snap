@@ -250,7 +250,7 @@ AUTH_IP_HEADER=
 # Comma-separated IPs/CIDR ranges (at least /8 IPv4, /29 IPv6) of every proxy that appends to x-forwarded-for, CDN included. In production this or AUTH_IP_HEADER is required (README, Deploying).
 TRUSTED_PROXIES=
 
-# Sends verification emails through Resend (https://resend.com/api-keys). Not set: they are printed to the server log, also in production (with a warning). Never commit the real value.
+# Sends verification and password reset emails through Resend (https://resend.com/api-keys). Not set: they are printed to the server log, verification links also in production (with a warning), reset links only on localhost. Never commit the real value.
 RESEND_API_KEY=
 
 # Sender of those emails, on a domain verified in Resend: hello@yourdomain.com or App <hello@yourdomain.com>. Required with RESEND_API_KEY.
@@ -359,7 +359,7 @@ Before you call a change done, run \`pnpm lint\`, \`pnpm check-types\`, \`pnpm t
 - \`src/components\`: React components; \`src/components/ui\`: the Defied Prism components.
 - \`src/lib\`: code shared by pages and route handlers.
 - \`src/db/schema.ts\`: the tables (Drizzle ORM, PostgreSQL); \`drizzle/\`: the migrations (\`drizzle.config.ts\` configures them).
-- \`src/lib/auth.ts\`: Better Auth on the server; \`src/lib/auth-client.ts\`: in client components; \`src/components/auth\`: the forms and their hooks; \`src/app/(auth)\`: the sign-in and sign-up pages.
+- \`src/lib/auth.ts\`: Better Auth on the server; \`src/lib/auth-client.ts\`: in client components; \`src/components/auth\`: the forms and their hooks; \`src/app/(auth)\`: the sign-in, sign-up and password reset pages.
 - \`.env.example\`: every environment variable the project reads, with example values. Add new ones there too; the real values go in \`.env\` at the repository root.
 
 ## Rules
@@ -376,7 +376,7 @@ Before you call a change done, run \`pnpm lint\`, \`pnpm check-types\`, \`pnpm t
 - Don't run \`drizzle-kit studio\`: any website open in the browser can send it SQL.
 - Read the session on the server in two steps, \`const requestHeaders = await headers();\` and then \`getAuth().api.getSession({ headers: requestHeaders })\`: awaiting \`headers()\` first keeps \`next build\` from creating Better Auth while it prerenders (it refuses to start without its secret). Check the session in every route handler and server action that needs a user, and never trust a user id the client sends.
 - In production the app refuses to start with unsafe auth settings (\`src/lib/auth-env.ts\`, run by \`src/instrumentation.ts\`). Fix the environment; don't loosen the checks.
-- Keep \`requireEmailVerification: true\` and \`autoSignInAfterVerification: false\` in \`src/lib/auth.ts\`: without them, a GitHub or Google sign-in could take over an unverified account, and a verification link could sign someone into an attacker's account.
+- Keep \`requireEmailVerification: true\` and \`autoSignInAfterVerification: false\` in \`src/lib/auth.ts\`: without them, a GitHub or Google sign-in could take over an unverified account, and a verification link could sign someone into an attacker's account. Keep \`revokeSessionsOnPasswordReset: true\` too: a new password must sign out whoever had the old one.
 - The rate and size limits (\`src/lib/auth-rate-limit.ts\`, \`src/lib/auth-hooks.ts\`, \`src/lib/body-limit.ts\`, \`src/lib/email/email-limits.ts\`) are deliberate. Keep them, and give new public endpoints limits of their own.
 - \`compose.yaml\` is for local runs: its ports listen on 127.0.0.1 only. Secrets never go in \`Dockerfile\` or the image; they are passed at runtime.
 - \`.github/workflows/ci.yml\` runs the checks above on every push and pull request. Keep it in step with the scripts, and pin any new action to a full commit SHA like the existing ones.
@@ -461,7 +461,7 @@ If you run it, close other tabs first and point it at a database you can lose.
 
 ## Authentication
 
-Better Auth with email and password: \`/sign-up\`, \`/sign-in\`, and the session on the home page. An email and
+Better Auth with email and password: \`/sign-up\`, \`/sign-in\`, \`/forgot-password\`, and the session on the home page. An email and
 password account signs in only after its email is verified (below).
 Server code reads the session with \`getAuth().api.getSession({ headers })\` from \`src/lib/auth.ts\`;
 client components use \`authClient\` from \`src/lib/auth-client.ts\`.
@@ -492,19 +492,25 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
 Sign-up sends a link to verify the email address. Opening it verifies the address and lands on
 \`/sign-in?verified=1\` (\`&error=...\` when the link is expired or invalid), where the user signs in: a link that signed
 in by itself would let someone send you theirs and have you working in their account. Until then sign-in answers
-"Email not verified" (403). After a sign-up, \`src/components/auth/verification.tsx\` replaces the form and says to check
+"Email not verified" (403). After a sign-up, \`src/components/auth/inbox-panel.tsx\` replaces the form and says to check
 the inbox; after a refused sign-in it also sends a new link, at most 3 times per 10 minutes per client IP. Not after a
 sign-up on purpose: someone else may have registered that address first, with a password of their own, and a new link
 would have its owner verify that account. Sign-up answers the same for an email that already has an
 account, so it doesn't tell who is registered (that address gets no email).
 
-Whoever asks, the app mails one address at most 3 times and everyone together at most 30 times per 10 minutes, at
-most 5 at once (\`src/lib/email/email-limits.ts\`, counters in the \`rate_limit\` table): rotating IPs can't turn it
+\`/forgot-password\` mails a link to choose a new password: it works once, for an hour, and at most 3 can be asked for
+per 10 minutes per client IP. The answer is the same for an address without an account. A new password signs the user
+out everywhere, ends any other reset link they were sent, and marks the address verified, since the link proves the mailbox is theirs. That is also how someone takes
+back an account another person registered with their address.
+
+Whoever asks, the app mails one address at most 3 verification and 3 reset links, and everyone together at most 30
+emails, per 10 minutes, at most 5 at once (\`src/lib/email/email-limits.ts\`, counters in the \`rate_limit\` table): rotating IPs can't turn it
 into a mail cannon. Past a limit the email is skipped silently, so raise \`EMAIL_LIMITS.total\` if you expect bursts of
 real sign-ups.
 
 - Without \`RESEND_API_KEY\` (the local \`.env\`), emails are printed to the server log: sign up, then open the link
-  from the terminal running \`dev\`.
+  from the terminal running \`dev\`. A deployed app (\`BETTER_AUTH_URL\` not on localhost) doesn't print password reset
+  links and sends nothing instead: anyone who reads the logs could take over any account with them.
 - With \`RESEND_API_KEY\` (https://resend.com/api-keys) and \`EMAIL_FROM\` (an address on a domain you verified in
   Resend), they are sent through Resend. Another provider: add a sender in \`src/lib/email/send-email.ts\`.
 - Sending runs after the response, and a failed send is logged, never shown: a sign-up can't be timed or made to fail
@@ -544,7 +550,7 @@ real sign-ups.
   browser through \`authClient\`, or add a limit of your own. This project calls \`getAuth().api\` only to read the
   session.
 - \`RESEND_API_KEY\` and \`EMAIL_FROM\`: without the key the app still starts, prints a warning, and writes verification
-  links to its log, where anyone who reads the logs can use them to verify an address that isn't theirs. With the key, a missing or malformed
+  links to its log, where anyone who reads the logs can use them to verify an address that isn't theirs, and password resets don't work. With the key, a missing or malformed
   \`EMAIL_FROM\` stops it from starting.
 - Never serve \`next dev\` on a public URL: rate limiting and every check above are off under it. It refuses to start
   when \`BETTER_AUTH_URL\` isn't on localhost.
@@ -1322,11 +1328,36 @@ export default config;
   "public/robots.txt": "User-agent: *
 Allow: /
 ",
+  "src/app/(auth)/forgot-password/page.tsx": "import type { Metadata } from "next";
+import { connection } from "next/server";
+import { ForgotPasswordForm } from "@/components/auth/forgot-password-form";
+
+export const metadata: Metadata = { title: "Forgot your password?" };
+
+export default async function ForgotPasswordPage() {
+  // Per request: a form submitted before its JavaScript loads is a POST to this page, which a static page refuses.
+  await connection();
+  return <ForgotPasswordForm />;
+}
+",
+  "src/app/(auth)/reset-password/page.tsx": "import type { Metadata } from "next";
+import { ResetPasswordForm } from "@/components/auth/reset-password-form";
+
+export const metadata: Metadata = { title: "Choose a new password" };
+
+type Props = Readonly<{ searchParams: Promise<Record<string, string | string[] | undefined>> }>;
+
+/** Where a reset link lands, with ?token=...; Better Auth sends ?error=INVALID_TOKEN instead when it can't be used. */
+export default async function ResetPasswordPage({ searchParams }: Props) {
+  const { token } = await searchParams;
+  return <ResetPasswordForm token={typeof token === "string" ? token : undefined} />;
+}
+",
   "src/app/(auth)/sign-in/page.tsx": "import type { Metadata } from "next";
 import { connection } from "next/server";
 import { AuthForm } from "@/components/auth/auth-form";
-import { verificationResult } from "@/lib/email/verification-result";
 import { enabledProviders } from "@/lib/oauth";
+import { signInNotice } from "@/lib/sign-in-notice";
 
 export const metadata: Metadata = { title: "Sign in" };
 
@@ -1339,8 +1370,8 @@ export default async function SignInPage({ searchParams }: Props) {
     <AuthForm
       mode="sign-in"
       providers={enabledProviders()}
-      // A verification link lands here (VERIFIED_URL in use-auth-form.ts).
-      verification={verificationResult(await searchParams)}
+      // Verification links and a changed password land here.
+      notice={signInNotice(await searchParams)}
     />
   );
 }
@@ -1464,8 +1495,10 @@ export default function Home() {
   "src/components/auth/auth-form.tsx": ""use client";
 
 import Link from "next/link";
+import { AuthNotice } from "@/components/auth/auth-notice";
+import { AUTH_LINK } from "@/components/auth/auth-panel";
+import { InboxPanel } from "@/components/auth/inbox-panel";
 import { type AuthFormProps, PROVIDER_LABELS, useAuthForm } from "@/components/auth/use-auth-form";
-import { VerificationNotice, VerificationPanel } from "@/components/auth/verification";
 import {
   Button,
   Card,
@@ -1480,12 +1513,11 @@ import {
   Input,
 } from "@/components/ui";
 
-export function AuthForm({ mode, providers, verification }: AuthFormProps) {
-  const { copy, error, busy, pendingVerification, lastEmail, emailField, startOver, onSocial, onSubmit } =
-    useAuthForm(mode);
+export function AuthForm({ mode, providers, notice }: AuthFormProps) {
+  const { copy, error, busy, pendingEmail, lastEmail, emailField, startOver, onSocial, onSubmit } = useAuthForm(mode);
 
-  if (pendingVerification) {
-    return <VerificationPanel pending={pendingVerification} onBack={startOver} />;
+  if (pendingEmail) {
+    return <InboxPanel pending={pendingEmail} onBack={startOver} />;
   }
 
   return (
@@ -1496,9 +1528,9 @@ export function AuthForm({ mode, providers, verification }: AuthFormProps) {
           <CardDescription>{copy.description}</CardDescription>
         </CardHeader>
         {/* Out of date once a sign-in or sign-up was tried from here. */}
-        {verification && lastEmail === null ? (
+        {notice && lastEmail === null ? (
           <CardContent className="pb-0">
-            <VerificationNotice result={verification} />
+            <AuthNotice notice={notice} />
           </CardContent>
         ) : null}
         {providers.length > 0 ? (
@@ -1555,14 +1587,66 @@ export function AuthForm({ mode, providers, verification }: AuthFormProps) {
             <Button type="submit" loading={busy === "email"} disabled={busy !== null && busy !== "email"}>
               {copy.submit}
             </Button>
+            {mode === "sign-in" ? (
+              <Link href="/forgot-password" className={\`text-prism-sm \${AUTH_LINK}\`}>
+                Forgot your password?
+              </Link>
+            ) : null}
             <p className="text-prism-sm text-prism-muted-fg">
               {copy.switchText}{" "}
-              <Link href={copy.switchHref} className="text-prism-link underline">
+              <Link href={copy.switchHref} className={AUTH_LINK}>
                 {copy.switchLabel}
               </Link>
             </p>
           </CardFooter>
         </form>
+      </Card>
+    </main>
+  );
+}
+",
+  "src/components/auth/auth-notice.tsx": "import { SIGN_IN_NOTICE, type SignInNotice } from "@/lib/sign-in-notice";
+
+/** On the sign-in page: the email is verified, the password is changed, or why a link failed. */
+export function AuthNotice({ notice }: Readonly<{ notice: SignInNotice }>) {
+  const colors =
+    notice === "verified" || notice === "password-changed"
+      ? "border-prism-success-border bg-prism-success-bg text-prism-success-fg"
+      : "border-prism-warning-border bg-prism-warning-bg text-prism-warning-fg";
+  return (
+    <p role="status" className={\`rounded-prism-md border px-prism-3 py-prism-2 text-prism-sm \${colors}\`}>
+      {SIGN_IN_NOTICE[notice]}
+    </p>
+  );
+}
+",
+  "src/components/auth/auth-panel.tsx": ""use client";
+
+import type { ReactNode } from "react";
+import { usePanelHeading } from "@/components/auth/use-panel-heading";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui";
+
+/** Text links and link-like buttons in the auth pages. */
+export const AUTH_LINK =
+  "rounded-prism-sm text-prism-link underline focus-visible:[outline:var(--prism-focus-ring-width)_solid_var(--prism-color-ring)] focus-visible:[outline-offset:var(--prism-focus-ring-offset)]";
+
+type Props = Readonly<{ title: string; children: ReactNode; footer: ReactNode }>;
+
+/** The card that replaces an auth form: a title that takes focus, text, and what to do next. */
+export function AuthPanel({ title, children, footer }: Props) {
+  const heading = usePanelHeading();
+
+  return (
+    // Not centred like the form: a message appearing in it would push its buttons away from the pointer.
+    <main className="mx-auto flex min-h-dvh max-w-md flex-col px-prism-4 pt-[15dvh] pb-prism-12">
+      <Card variant="outlined">
+        <CardHeader>
+          <CardTitle level={1} ref={heading} tabIndex={-1} className="outline-none">
+            {title}
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-prism-3">{children}</CardContent>
+        <CardFooter className="flex flex-col items-start gap-prism-4">{footer}</CardFooter>
       </Card>
     </main>
   );
@@ -1601,6 +1685,195 @@ export async function AuthStatus() {
   );
 }
 ",
+  "src/components/auth/forgot-password-form.tsx": ""use client";
+
+import Link from "next/link";
+import { AUTH_LINK } from "@/components/auth/auth-panel";
+import { InboxPanel } from "@/components/auth/inbox-panel";
+import { useForgotPassword } from "@/components/auth/use-forgot-password";
+import {
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+  Field,
+  FieldError,
+  FieldLabel,
+  Input,
+} from "@/components/ui";
+
+/** Asks for a link to choose a new password. */
+export function ForgotPasswordForm() {
+  const { error, busy, pendingEmail, lastEmail, emailField, startOver, onSubmit } = useForgotPassword();
+
+  if (pendingEmail) {
+    return <InboxPanel pending={pendingEmail} onBack={startOver} />;
+  }
+
+  return (
+    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-prism-4 py-prism-12">
+      <Card variant="outlined">
+        <CardHeader>
+          <CardTitle level={1}>Forgot your password?</CardTitle>
+          <CardDescription>Enter your email and we&apos;ll send you a link to choose a new one.</CardDescription>
+        </CardHeader>
+        {/* method="post": submitted before hydration, the browser would otherwise put the field in the URL. */}
+        <form method="post" onSubmit={onSubmit}>
+          <CardContent className="flex flex-col gap-prism-4">
+            <Field invalid={error !== null}>
+              <FieldLabel>Email</FieldLabel>
+              <Input
+                name="email"
+                ref={emailField}
+                type="email"
+                defaultValue={lastEmail ?? ""}
+                autoComplete="email"
+                required
+              />
+              {error ? <FieldError>{error}</FieldError> : null}
+            </Field>
+          </CardContent>
+          <CardFooter className="flex flex-col items-start gap-prism-4">
+            <Button type="submit" loading={busy}>
+              Send the link
+            </Button>
+            <Link href="/sign-in" className={\`text-prism-sm \${AUTH_LINK}\`}>
+              Back to sign in
+            </Link>
+          </CardFooter>
+        </form>
+      </Card>
+    </main>
+  );
+}
+",
+  "src/components/auth/inbox-panel.tsx": ""use client";
+
+import Link from "next/link";
+import { AUTH_LINK, AuthPanel } from "@/components/auth/auth-panel";
+import { useInboxPanel } from "@/components/auth/use-inbox-panel";
+import type { PendingEmail } from "@/components/auth/use-pending-email";
+import { Button } from "@/components/ui";
+
+type Props = Readonly<{ pending: PendingEmail; onBack: () => void }>;
+
+/** In place of a form once a link was emailed: what to do, and after a refused sign-in a button for a new link. */
+export function InboxPanel({ pending, onBack }: Props) {
+  const { copy, canResend, sending, message, failed, resend } = useInboxPanel(pending);
+
+  return (
+    <AuthPanel
+      title={copy.title}
+      footer={
+        <>
+          {canResend ? (
+            <div>
+              <Button variant="outline" loading={sending} onClick={resend}>
+                Send a new link
+              </Button>
+              {/* Always rendered: screen readers announce text that changes in it, not a region that appears with it. */}
+              <p
+                aria-live="polite"
+                className={\`text-prism-sm not-empty:mt-prism-3 \${failed ? "text-prism-danger-fg" : "text-prism-fg"}\`}
+              >
+                {message}
+              </p>
+            </div>
+          ) : null}
+          <p className="flex flex-wrap gap-x-prism-4 gap-y-prism-2 text-prism-sm">
+            {pending.reason !== "unverified" ? (
+              <Link href="/sign-in" className={AUTH_LINK}>
+                Sign in
+              </Link>
+            ) : null}
+            <button type="button" onClick={onBack} className={\`cursor-pointer \${AUTH_LINK}\`}>
+              {copy.back}
+            </button>
+          </p>
+        </>
+      }
+    >
+      <p>
+        {copy.before} <strong className="wrap-anywhere">{pending.email}</strong>
+        {copy.after}
+      </p>
+      <p className="text-prism-muted-fg">{copy.hint}</p>
+      {copy.devHint ? <p className="text-prism-muted-fg">{copy.devHint}</p> : null}
+    </AuthPanel>
+  );
+}
+",
+  "src/components/auth/reset-password-form.tsx": ""use client";
+
+import Link from "next/link";
+import { AUTH_LINK, AuthPanel } from "@/components/auth/auth-panel";
+import { type ResetPasswordFormProps, useResetPassword } from "@/components/auth/use-reset-password";
+import {
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+  Field,
+  FieldError,
+  FieldLabel,
+  Input,
+} from "@/components/ui";
+
+/** Sets the new password, from the link in the email. */
+export function ResetPasswordForm({ token }: ResetPasswordFormProps) {
+  const { error, busy, linkFailed, onSubmit } = useResetPassword(token);
+
+  if (linkFailed) {
+    return (
+      <AuthPanel
+        title="This link can't be used"
+        footer={
+          <Link href="/forgot-password" className={\`text-prism-sm \${AUTH_LINK}\`}>
+            Get a new link
+          </Link>
+        }
+      >
+        <p>It has expired or was already used: each link works once, for an hour.</p>
+      </AuthPanel>
+    );
+  }
+
+  return (
+    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-prism-4 py-prism-12">
+      <Card variant="outlined">
+        <CardHeader>
+          <CardTitle level={1}>Choose a new password</CardTitle>
+          <CardDescription>This signs you out on every device.</CardDescription>
+        </CardHeader>
+        {/* method="post": submitted before hydration, the browser would otherwise put the field in the URL. */}
+        <form method="post" onSubmit={onSubmit}>
+          <CardContent className="flex flex-col gap-prism-4">
+            <Field invalid={error !== null}>
+              <FieldLabel>New password</FieldLabel>
+              <Input name="password" type="password" autoComplete="new-password" minLength={8} required />
+              {error ? <FieldError>{error}</FieldError> : null}
+            </Field>
+          </CardContent>
+          <CardFooter className="flex flex-col items-start gap-prism-4">
+            <Button type="submit" loading={busy}>
+              Change password
+            </Button>
+            <Link href="/sign-in" className={\`text-prism-sm \${AUTH_LINK}\`}>
+              Back to sign in
+            </Link>
+          </CardFooter>
+        </form>
+      </Card>
+    </main>
+  );
+}
+",
   "src/components/auth/sign-out-button.tsx": ""use client";
 
 import { useSignOut } from "@/components/auth/use-sign-out";
@@ -1622,9 +1895,9 @@ export function SignOutButton() {
 import { useRouter } from "next/navigation";
 import { type FormEvent, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
-import type { VerificationResult } from "@/lib/email/verification-result";
 import type { OAuthProvider } from "@/lib/oauth";
-import { usePendingVerification } from "./use-pending-verification";
+import type { SignInNotice } from "@/lib/sign-in-notice";
+import { usePendingEmail } from "./use-pending-email";
 
 export const PROVIDER_LABELS: Record<OAuthProvider, string> = { github: "GitHub", google: "Google" };
 
@@ -1656,8 +1929,8 @@ export type AuthFormProps = Readonly<{
   mode: AuthMode;
   /** OAuth providers configured on the server (src/lib/oauth.ts); empty means email and password only. */
   providers: readonly OAuthProvider[];
-  /** How the verification link that led here went (src/lib/email/verification-result.ts). */
-  verification?: VerificationResult;
+  /** What to say about how you got here (src/lib/sign-in-notice.ts). */
+  notice?: SignInNotice;
 }>;
 
 /** Everything the sign-in/up form does; auth-form.tsx only draws it with your UI library. */
@@ -1666,7 +1939,7 @@ export function useAuthForm(mode: AuthMode) {
   const [error, setError] = useState<string | null>(null);
   // What is running: an email sign-in/up or an OAuth redirect. The forms mark that button busy, disable the others.
   const [busy, setBusy] = useState<"email" | OAuthProvider | null>(null);
-  const { pendingVerification, lastEmail, emailField, waitFor, startOver } = usePendingVerification();
+  const { pendingEmail, lastEmail, emailField, waitFor, startOver } = usePendingEmail();
   // One request at a time for the whole form. The busy button stays focusable (not disabled), so
   // Enter or a second click, even during an OAuth redirect, must be ignored here.
   const running = useRef(false);
@@ -1732,22 +2005,141 @@ export function useAuthForm(mode: AuthMode) {
     setBusy(null);
   };
 
-  return { copy: COPY[mode], error, busy, pendingVerification, lastEmail, emailField, startOver, onSocial, onSubmit };
+  return { copy: COPY[mode], error, busy, pendingEmail, lastEmail, emailField, startOver, onSocial, onSubmit };
 }
 ",
-  "src/components/auth/use-pending-verification.ts": ""use client";
+  "src/components/auth/use-forgot-password.ts": ""use client";
+
+import { type FormEvent, useRef, useState } from "react";
+import { authClient } from "@/lib/auth-client";
+import { usePendingEmail } from "./use-pending-email";
+
+/** Where a reset link lands: this page with ?token=..., or ?error=INVALID_TOKEN when it is expired or used. */
+const RESET_URL = "/reset-password";
+
+/** Everything the "forgot your password" form does; forgot-password-form.tsx only draws it with your UI library. */
+export function useForgotPassword() {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const { pendingEmail, lastEmail, emailField, waitFor, startOver } = usePendingEmail();
+  // The busy button stays focusable (not disabled): Enter or a second click must be ignored here.
+  const running = useRef(false);
+
+  const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (running.current) return;
+    running.current = true;
+    const email = String(new FormData(event.currentTarget).get("email") ?? "");
+    setBusy(true);
+    setError(null);
+    try {
+      const { error: failure } = await authClient.requestPasswordReset({ email, redirectTo: RESET_URL });
+      // The same answer whether or not the address has an account.
+      if (!failure) {
+        waitFor({ email, reason: "password-reset" });
+      } else {
+        setError(
+          failure.status === 429
+            ? "Too many links requested. Wait a few minutes, then try again."
+            : (failure.message ?? "Couldn't send the link. Try again."),
+        );
+      }
+    } catch {
+      setError("Couldn't reach the server. Check your connection and try again."); // The request never completed.
+    }
+    running.current = false;
+    setBusy(false);
+  };
+
+  return { error, busy, pendingEmail, lastEmail, emailField, startOver, onSubmit };
+}
+",
+  "src/components/auth/use-inbox-panel.ts": ""use client";
+
+import type { PendingEmail } from "./use-pending-email";
+import { useResendVerification } from "./use-resend-verification";
+
+/** The email goes between \`before\` and \`after\`. */
+const COPY = {
+  "signed-up": {
+    title: "Check your inbox",
+    // Sign-up answers the same when the address already has an account, and mails nothing: said to everyone.
+    before: "If",
+    after: " doesn't have an account yet, we sent it a link. Open it to verify your address, then sign in.",
+    hint: "Nothing after a few minutes? Check your spam folder, or sign in: if the address isn't verified yet, you can ask for a new link there.",
+    back: "Use another email",
+  },
+  unverified: {
+    title: "Verify your email",
+    before: "You can sign in once you've verified",
+    after: ". Open the link we sent there, or ask for a new one.",
+    hint: "Nothing in your inbox? Check your spam folder.",
+    back: "Back to sign in",
+  },
+  "password-reset": {
+    title: "Check your inbox",
+    // As for sign-up: the server answers the same for an address without an account.
+    before: "If",
+    after: " has an account, we sent it a link to choose a new password. It works once, for an hour.",
+    hint: "Nothing after a few minutes? Check your spam folder. We limit how many emails we send to one address.",
+    back: "Use another email",
+  },
+} as const;
+
+// The server never says whether it sent one (src/lib/auth.ts): it skips an address past its limit.
+const REQUESTED =
+  "Request received. A new link should arrive in a few minutes. We limit how many we send: if you've asked several times, use the latest one.";
+
+/** Shown under \`next dev\` only (NODE_ENV is fixed at build time). */
+const DEV_HINT =
+  process.env.NODE_ENV === "development"
+    ? "Development: without RESEND_API_KEY no email is sent. The link is in the terminal running the dev server."
+    : null;
+
+/** Everything the "check your inbox" panel does; inbox-panel.tsx only draws it with your UI library. */
+export function useInboxPanel({ email, reason }: PendingEmail) {
+  const { status, error, resend } = useResendVerification();
+  const copy = { ...COPY[reason], devHint: DEV_HINT };
+
+  return {
+    copy,
+    // Never right after a sign-up: the address may have an unverified account someone else made, with their own
+    // password. A new link would have its owner verify that account for them. A refused sign-in proves the password.
+    canResend: reason === "unverified",
+    sending: status === "sending",
+    message: status === "sent" ? REQUESTED : error,
+    failed: status === "error",
+    resend: () => resend(email),
+  };
+}
+",
+  "src/components/auth/use-panel-heading.ts": ""use client";
+
+import { useEffect, useRef } from "react";
+
+/** A panel that replaces a form takes its focused button away: focus the heading, so screen readers read it out. */
+export function usePanelHeading() {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    heading.current?.focus();
+  }, []);
+  return heading;
+}
+",
+  "src/components/auth/use-pending-email.ts": ""use client";
 
 import { useEffect, useRef, useState } from "react";
 
 /**
- * An email/password account signs in only once its email is verified (src/lib/auth.ts). "signed-up": the link was
- * just sent. "unverified": a sign-in was refused for that. Either way the form gives way to the verification panel.
+ * A link the user has to open before going on. "signed-up": it verifies their email. "unverified": so does this one, a
+ * sign-in was refused without it (src/lib/auth.ts). "password-reset": it leads to /reset-password. The form gives way
+ * to the inbox panel.
  */
-export type PendingVerification = Readonly<{ email: string; reason: "signed-up" | "unverified" }>;
+export type PendingEmail = Readonly<{ email: string; reason: "signed-up" | "unverified" | "password-reset" }>;
 
-/** The email waiting to be verified, and the way back to the form. */
-export function usePendingVerification() {
-  const [pendingVerification, setPendingVerification] = useState<PendingVerification | null>(null);
+/** The email a link was sent to, and the way back to the form. */
+export function usePendingEmail() {
+  const [pendingEmail, setPendingEmail] = useState<PendingEmail | null>(null);
   const emailField = useRef<HTMLInputElement>(null);
   // Kept for the form when it comes back; until then, no email has been waited for.
   const [lastEmail, setLastEmail] = useState<string | null>(null);
@@ -1758,17 +2150,17 @@ export function usePendingVerification() {
     if (returning) emailField.current?.focus();
   }, [returning]);
 
-  const waitFor = (pending: PendingVerification) => {
-    setPendingVerification(pending);
+  const waitFor = (pending: PendingEmail) => {
+    setPendingEmail(pending);
     setLastEmail(pending.email);
     setReturning(false);
   };
   const startOver = () => {
-    setPendingVerification(null);
+    setPendingEmail(null);
     setReturning(true);
   };
 
-  return { pendingVerification, lastEmail, emailField, waitFor, startOver };
+  return { pendingEmail, lastEmail, emailField, waitFor, startOver };
 }
 ",
   "src/components/auth/use-resend-verification.ts": ""use client";
@@ -1822,6 +2214,51 @@ export function useResendVerification() {
   return { status, error, resend };
 }
 ",
+  "src/components/auth/use-reset-password.ts": ""use client";
+
+import { useRouter } from "next/navigation";
+import { type FormEvent, useRef, useState } from "react";
+import { authClient } from "@/lib/auth-client";
+
+/** From the page's query: undefined when the link was expired, already used, or not a reset link at all. */
+export type ResetPasswordFormProps = Readonly<{ token: string | undefined }>;
+
+/** Everything the "choose a new password" form does; reset-password-form.tsx only draws it with your UI library. */
+export function useResetPassword(token: string | undefined) {
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [linkFailed, setLinkFailed] = useState(!token);
+  // The busy button stays focusable (not disabled): Enter or a second click must be ignored here.
+  const running = useRef(false);
+
+  const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (running.current) return;
+    running.current = true;
+    const newPassword = String(new FormData(event.currentTarget).get("password") ?? "");
+    setBusy(true);
+    setError(null);
+    try {
+      const { error: failure } = await authClient.resetPassword({ newPassword, token });
+      if (!failure) {
+        // Leaving: stay busy. replace(): the used link doesn't stay in the history.
+        router.replace("/sign-in?reset=1");
+        return;
+      }
+      // Expired or used since the page opened (in another tab), or its account is gone.
+      if (failure.code === "INVALID_TOKEN" || failure.code === "USER_NOT_FOUND") setLinkFailed(true);
+      else setError(failure.message ?? "Couldn't change the password. Try again.");
+    } catch {
+      setError("Couldn't reach the server. Check your connection and try again."); // The request never completed.
+    }
+    running.current = false;
+    setBusy(false);
+  };
+
+  return { error, busy, linkFailed, onSubmit };
+}
+",
   "src/components/auth/use-sign-out.ts": ""use client";
 
 import { useRouter } from "next/navigation";
@@ -1853,143 +2290,6 @@ export function useSignOut(onError: (message: string) => void) {
     }
   };
   return { pending, signOut };
-}
-",
-  "src/components/auth/use-verification-panel.ts": ""use client";
-
-import { useEffect, useRef } from "react";
-import type { PendingVerification } from "./use-pending-verification";
-import { useResendVerification } from "./use-resend-verification";
-
-/** The email goes between \`before\` and \`after\`. */
-const COPY = {
-  "signed-up": {
-    title: "Check your inbox",
-    // Sign-up answers the same when the address already has an account, and mails nothing: said to everyone.
-    before: "If",
-    after: " doesn't have an account yet, we sent it a link. Open it to verify your address, then sign in.",
-    hint: "Nothing after a few minutes? Check your spam folder, or sign in: if the address isn't verified yet, you can ask for a new link there.",
-    back: "Use another email",
-  },
-  unverified: {
-    title: "Verify your email",
-    before: "You can sign in once you've verified",
-    after: ". Open the link we sent there, or ask for a new one.",
-    hint: "Nothing in your inbox? Check your spam folder.",
-    back: "Back to sign in",
-  },
-} as const;
-
-// The server never says whether it sent one (src/lib/auth.ts): it skips an address past its limit.
-const REQUESTED =
-  "Request received. A new link should arrive in a few minutes. We limit how many we send: if you've asked several times, use the latest one.";
-
-/** Shown under \`next dev\` only (NODE_ENV is fixed at build time). */
-const DEV_HINT =
-  process.env.NODE_ENV === "development"
-    ? "Development: without RESEND_API_KEY no email is sent. The link is in the terminal running the dev server."
-    : null;
-
-/** Everything the "check your inbox" panel does; verification.tsx only draws it with your UI library. */
-export function useVerificationPanel({ email, reason }: PendingVerification) {
-  const { status, error, resend } = useResendVerification();
-  const copy = { ...COPY[reason], devHint: DEV_HINT };
-  const heading = useRef<HTMLHeadingElement>(null);
-
-  // The panel replaced the form and its focused button: move focus here, so screen readers read it out.
-  useEffect(() => {
-    heading.current?.focus();
-  }, []);
-
-  return {
-    copy,
-    heading,
-    // Never right after a sign-up: the address may have an unverified account someone else made, with their own
-    // password. A new link would have its owner verify that account for them. A refused sign-in proves the password.
-    canResend: reason === "unverified",
-    sending: status === "sending",
-    message: status === "sent" ? REQUESTED : error,
-    failed: status === "error",
-    resend: () => resend(email),
-  };
-}
-",
-  "src/components/auth/verification.tsx": ""use client";
-
-import Link from "next/link";
-import type { PendingVerification } from "@/components/auth/use-pending-verification";
-import { useVerificationPanel } from "@/components/auth/use-verification-panel";
-import { Button, Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui";
-import { VERIFICATION_NOTICE, type VerificationResult } from "@/lib/email/verification-result";
-
-const LINK =
-  "rounded-prism-sm text-prism-link underline focus-visible:[outline:var(--prism-focus-ring-width)_solid_var(--prism-color-ring)] focus-visible:[outline-offset:var(--prism-focus-ring-offset)]";
-
-type PanelProps = Readonly<{ pending: PendingVerification; onBack: () => void }>;
-
-/** In place of the form while an email waits to be verified: what to do, and after a refused sign-in a button for a new link. */
-export function VerificationPanel({ pending, onBack }: PanelProps) {
-  const { copy, heading, canResend, sending, message, failed, resend } = useVerificationPanel(pending);
-
-  return (
-    // Not centred like the form: the resend message would push its button away from the pointer.
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col px-prism-4 pt-[15dvh] pb-prism-12">
-      <Card variant="outlined">
-        <CardHeader>
-          <CardTitle level={1} ref={heading} tabIndex={-1} className="outline-none">
-            {copy.title}
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-prism-3">
-          <p>
-            {copy.before} <strong className="wrap-anywhere">{pending.email}</strong>
-            {copy.after}
-          </p>
-          <p className="text-prism-muted-fg">{copy.hint}</p>
-          {copy.devHint ? <p className="text-prism-muted-fg">{copy.devHint}</p> : null}
-        </CardContent>
-        <CardFooter className="flex flex-col items-start gap-prism-4">
-          {canResend ? (
-            <div>
-              <Button variant="outline" loading={sending} onClick={resend}>
-                Send a new link
-              </Button>
-              {/* Always rendered: screen readers announce text that changes in it, not a region that appears with it. */}
-              <p
-                aria-live="polite"
-                className={\`text-prism-sm not-empty:mt-prism-3 \${failed ? "text-prism-danger-fg" : "text-prism-fg"}\`}
-              >
-                {message}
-              </p>
-            </div>
-          ) : null}
-          <p className="flex flex-wrap gap-x-prism-4 gap-y-prism-2 text-prism-sm">
-            {pending.reason === "signed-up" ? (
-              <Link href="/sign-in" className={LINK}>
-                Sign in
-              </Link>
-            ) : null}
-            <button type="button" onClick={onBack} className={\`cursor-pointer \${LINK}\`}>
-              {copy.back}
-            </button>
-          </p>
-        </CardFooter>
-      </Card>
-    </main>
-  );
-}
-
-/** On the sign-in page, after opening a verification link: verified, or why not. */
-export function VerificationNotice({ result }: Readonly<{ result: VerificationResult }>) {
-  const colors =
-    result === "verified"
-      ? "border-prism-success-border bg-prism-success-bg text-prism-success-fg"
-      : "border-prism-warning-border bg-prism-warning-bg text-prism-warning-fg";
-  return (
-    <p role="status" className={\`rounded-prism-md border px-prism-3 py-prism-2 text-prism-sm \${colors}\`}>
-      {VERIFICATION_NOTICE[result]}
-    </p>
-  );
 }
 ",
   "src/components/toast-demo.tsx": ""use client";
@@ -2194,7 +2494,7 @@ export async function register() {
 export const authClient = createAuthClient();
 ",
   "src/lib/auth-env.test.ts": "import { afterEach, describe, expect, it, vi } from "vitest";
-import { assertAuthEnv, authEnvProblems } from "./auth-env";
+import { assertAuthEnv, authEnvProblems, mayWriteResetLink } from "./auth-env";
 
 // The checks that stop a production server from starting with unsafe auth settings (src/instrumentation.ts runs them).
 // Keep these passing when you change auth-env.ts: each one is a way to deploy an app anyone can break into.
@@ -2251,6 +2551,27 @@ describe("authEnvProblems", () => {
   });
 });
 
+// A reset link in a deployed app's log hands any account to whoever reads the logs.
+describe("mayWriteResetLink", () => {
+  it.each([
+    ["deployed without an email provider", DEPLOYED, true, false],
+    ["deployed with one", { ...DEPLOYED, RESEND_API_KEY: "re_x" }, true, true],
+    ["a blank key", { ...DEPLOYED, RESEND_API_KEY: "  " }, true, false],
+    ["a production run on this machine", { ...DEPLOYED, BETTER_AUTH_URL: "http://localhost:3000" }, true, true],
+    [
+      "a hostname that only starts with localhost",
+      { ...DEPLOYED, BETTER_AUTH_URL: "http://localhost.evil.example" },
+      true,
+      false,
+    ],
+    ["no URL", { ...DEPLOYED, BETTER_AUTH_URL: "" }, true, false],
+    ["next dev", { ...DEPLOYED, NODE_ENV: "development" as const }, false, true],
+    ["a production build started with another NODE_ENV", { ...DEPLOYED, NODE_ENV: "test" as const }, true, false],
+  ])("%s", (_case, env, production, expected) => {
+    expect(mayWriteResetLink(env, production)).toBe(expected);
+  });
+});
+
 describe("assertAuthEnv", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -2264,7 +2585,7 @@ describe("assertAuthEnv", () => {
 });
 ",
   "src/lib/auth-env.ts": "import { findInvalidTrustedProxies, normalizeIP } from "@better-auth/core/utils/ip";
-import { emailEnvProblems } from "./email/send-email";
+import { emailEnvProblems, sendsEmail } from "./email/send-email";
 
 /** A comma-separated variable as a list: undefined when it holds nothing but blanks and commas. */
 export const list = (value: string | undefined) => {
@@ -2322,6 +2643,18 @@ const LOCALHOST = new Set(["localhost", "127.0.0.1", "[::1]"]);
 function isLocalURL(value: string | undefined): boolean {
   const url = value && URL.canParse(value) ? new URL(value) : undefined;
   return url?.protocol === "http:" && LOCALHOST.has(url.hostname);
+}
+
+/**
+ * Whether a password reset link may go out: by email, or to the log of a server on your own machine. In the log of a
+ * deployed app, anyone who reads the logs could ask for a reset of any account and take it over.
+ */
+export function mayWriteResetLink(
+  env: NodeJS.ProcessEnv = process.env,
+  // Written out: Next fixes it at build time, so NODE_ENV=staging on a production build doesn't turn printing on.
+  production: boolean = process.env.NODE_ENV === "production",
+): boolean {
+  return sendsEmail(env) || !production || isLocalURL(env.BETTER_AUTH_URL);
 }
 
 /** Whether a URL points at this machine, over http or https (a local TLS proxy). */
@@ -2714,11 +3047,12 @@ import { nextCookies } from "better-auth/next-js";
 import { after } from "next/server";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import { assertAuthEnv, devBaseURL, list } from "./auth-env";
+import { assertAuthEnv, devBaseURL, list, mayWriteResetLink } from "./auth-env";
 import { cappedProfile, cappedSession, oauthStartProblem, profileProblem, withoutIdToken } from "./auth-hooks";
 import { onlyAuthEndpoints } from "./auth-rate-limit";
-import { type CapAdapter, emailCaps, sendQueue } from "./email/email-limits";
-import { sendEmail } from "./email/send-email";
+import { type CapAdapter, type EmailKind, emailCaps, sendQueue } from "./email/email-limits";
+import { passwordResetEmail } from "./email/password-reset-email";
+import { type Email, sendEmail } from "./email/send-email";
 import { verificationEmail } from "./email/verification-email";
 import { socialProviders } from "./oauth";
 
@@ -2741,21 +3075,51 @@ const requestLimits = createAuthMiddleware(async (ctx) => {
   if (problem) throw new APIError("UNPROCESSABLE_ENTITY", { message: problem });
 });
 
-// Verification emails: a few at a time, the rest wait (or are dropped past 100): src/lib/email/email-limits.ts.
+// Emails: a few at a time, the rest wait (or are dropped past 100): src/lib/email/email-limits.ts.
 const emailQueue = sendQueue({ concurrency: 5, maxPending: 100 });
 
-/** Mails the link unless the per-address or total limit is reached. Runs after the response; logs, never throws. */
-async function mailVerification(email: string, url: string) {
+/** Sends it unless the per-address or total limit is reached. Runs after the response; logs, never throws. */
+async function mail(kind: EmailKind, email: Email) {
   try {
     // The counters live in Better Auth's rate_limit table (its adapter: Postgres or SQLite alike).
     const { adapter } = await getAuth().$context;
-    if (!(await emailCaps(adapter as unknown as CapAdapter).allow(email))) {
-      console.warn("Verification email not sent: the limit for this address or for all addresses was reached.");
+    if (!(await emailCaps(adapter as unknown as CapAdapter).allow(kind, email.to))) {
+      console.warn("Email not sent: the limit for this address or for all addresses was reached.");
       return;
     }
-    await emailQueue(() => sendEmail(verificationEmail(email, url)));
+    await emailQueue(() => sendEmail(email));
   } catch (error) {
-    console.error(\`Verification email not sent: \${error instanceof Error ? error.message : String(error)}\`);
+    console.error(\`Email not sent: \${error instanceof Error ? error.message : String(error)}\`);
+  }
+}
+
+/** Mails a reset link, unless it would be printed to a deployed app's log (src/lib/auth-env.ts). */
+async function mailPasswordReset(email: string, url: string) {
+  if (mayWriteResetLink()) return mail("password-reset", passwordResetEmail(email, url));
+  console.error("Password reset email not sent: set RESEND_API_KEY and EMAIL_FROM (README, Email).");
+}
+
+/**
+ * Whoever used a reset link reads that mailbox: the address is verified. This is also how an owner takes back an account
+ * someone else registered with their address: the reset replaced that password and ended its sessions.
+ */
+async function markVerified(userId: string) {
+  try {
+    await (await getAuth().$context).internalAdapter.updateUser(userId, { emailVerified: true });
+  } catch (error) {
+    // The password is already changed: the next sign-in offers a verification link instead.
+    console.error(\`Email not marked verified: \${error instanceof Error ? error.message : String(error)}\`);
+  }
+}
+
+/** Better Auth spends only the reset link that was used: the user's other ones, up to an hour old, stop working too. */
+async function dropResetLinks(userId: string) {
+  try {
+    const { adapter } = await getAuth().$context;
+    // A reset link's row holds the user's id as its value (its identifier is hashed).
+    await adapter.deleteMany({ model: "verification", where: [{ field: "value", value: userId }] });
+  } catch (error) {
+    console.error(\`Older reset links not deleted: \${error instanceof Error ? error.message : String(error)}\`);
   }
 }
 
@@ -2779,12 +3143,26 @@ function createAuth() {
     database: drizzleAdapter(db, { provider: "pg", schema }),
     // An email/password account signs in only once its email is verified. Better Auth then answers a sign-up for an
     // existing email exactly like a new one, so sign-up doesn't tell who has an account.
-    emailAndPassword: { enabled: true, requireEmailVerification: true },
+    emailAndPassword: {
+      enabled: true,
+      requireEmailVerification: true,
+      // Sent after the response, like the verification link below: the answer is the same for an unknown address.
+      sendResetPassword: async ({ user, url }) => {
+        after(() => mailPasswordReset(user.email, url));
+      },
+      // Whoever knew the old password is signed out everywhere.
+      revokeSessionsOnPasswordReset: true,
+      onPasswordReset: async ({ user }) => {
+        await Promise.all([markVerified(user.id), dropResetLinks(user.id)]);
+      },
+    },
+    // Reset tokens hashed: a database dump doesn't hand out working links.
+    verification: { storeIdentifier: { default: "plain", overrides: { "reset-password": "hashed" } } },
     emailVerification: {
       // Sent after the response (after()): the sign-up and resend answers never wait on, and can't be timed against,
       // the limits or the mail provider, and a skipped email answers like a sent one.
       sendVerificationEmail: async ({ user, url }) => {
-        after(() => mailVerification(user.email, url));
+        after(() => mail("verification", verificationEmail(user.email, url)));
       },
       // The link only verifies: it lands on /sign-in?verified=1 and the user signs in. A link that signed in would let
       // someone send you theirs and have you working in their account without noticing.
@@ -2821,9 +3199,13 @@ function createAuth() {
     rateLimit: {
       enabled: process.env.NODE_ENV === "production",
       storage: "database",
-      // The first matching rule applies. Resending a verification link mails whoever owns that address, so at most
-      // 3 per 10 minutes per client (Better Auth's own default: 3 per minute).
-      customRules: { "/send-verification-email": { window: 600, max: 3 }, "/**": countAuthEndpoints },
+      // The first matching rule applies. Verification and reset links mail whoever owns the address, so at most 3 of
+      // each per 10 minutes per client (Better Auth's own default: 3 per minute).
+      customRules: {
+        "/send-verification-email": { window: 600, max: 3 },
+        "/request-password-reset": { window: 600, max: 3 },
+        "/**": countAuthEndpoints,
+      },
     },
     advanced: {
       // Origin/CSRF checks and the callbackURL allow-list on in every production build: Better Auth's own default
@@ -3050,25 +3432,34 @@ describe("emailCaps", () => {
     let now = 1_000_000;
     const caps = emailCaps(memoryAdapter(), () => now);
     const sent = [];
-    for (let i = 0; i < 5; i++) sent.push(await caps.allow("ada@example.com"));
+    for (let i = 0; i < 5; i++) sent.push(await caps.allow("verification", "ada@example.com"));
     expect(sent).toEqual([true, true, true, false, false]);
-    expect(await caps.allow("bob@example.com")).toBe(true);
+    expect(await caps.allow("verification", "bob@example.com")).toBe(true);
     now += 10 * 60_000;
-    expect(await caps.allow("ada@example.com")).toBe(true);
+    expect(await caps.allow("verification", "ada@example.com")).toBe(true);
   });
 
   it("counts the address case-insensitively and stores no address, only a hash", async () => {
     const adapter = memoryAdapter();
     const caps = emailCaps(adapter, () => 0);
-    for (const email of ["Ada@Example.com", "ada@example.com", "ADA@EXAMPLE.COM"]) await caps.allow(email);
-    expect(await caps.allow("ada@example.com")).toBe(false);
+    for (const email of ["Ada@Example.com", "ada@example.com", "ADA@EXAMPLE.COM"])
+      await caps.allow("verification", email);
+    expect(await caps.allow("verification", "ada@example.com")).toBe(false);
     expect([...adapter.rows.keys()].join(" ")).not.toMatch(/ada|example/i);
+  });
+
+  it("counts reset and verification links apart: using up one leaves the other", async () => {
+    const caps = emailCaps(memoryAdapter(), () => 0);
+    for (let i = 0; i < 4; i++) await caps.allow("verification", "ada@example.com");
+    const resets = [];
+    for (let i = 0; i < 4; i++) resets.push(await caps.allow("password-reset", "ada@example.com"));
+    expect(resets).toEqual([true, true, true, false]);
   });
 
   it("stops every email once the app sent 30 in 10 minutes, whatever the addresses", async () => {
     const caps = emailCaps(memoryAdapter(), () => 0);
     const sent = [];
-    for (let i = 0; i < 32; i++) sent.push(await caps.allow(\`user\${i}@example.com\`));
+    for (let i = 0; i < 32; i++) sent.push(await caps.allow("verification", \`user\${i}@example.com\`));
     expect(sent.filter(Boolean)).toHaveLength(30);
     expect(sent.slice(30)).toEqual([false, false]);
   });
@@ -3121,13 +3512,19 @@ describe("sendQueue", () => {
 
 /**
  * Limits on what the app mails, whoever asks. Better Auth limits requests per client IP, and IPs are cheap to rotate:
- * without these, the resend endpoint could mail one person without end, and sign-up could mail any number of
+ * without these, the resend and reset endpoints could mail one person without end, and sign-up could mail any number of
  * strangers through your Resend account (its bill, your domain's reputation). Both run after the response
  * (src/lib/auth.ts): a skipped email answers exactly like a sent one.
  */
 
-/** Per address: what the resend button allows. For everyone together: generous for real sign-ups, small for abuse. */
+/** Per address and kind: what the resend button allows. For everyone together: generous for real sign-ups, small for abuse. */
 export const EMAIL_LIMITS = { perAddress: 3, total: 30, windowMs: 10 * 60_000 } as const;
+
+/**
+ * Counted apart: anyone can have verification links sent to an unverified address, which must not use up the reset link
+ * its owner asks for.
+ */
+export type EmailKind = "verification" | "password-reset";
 
 type Where = { field: string; value: unknown; operator?: "gt" | "lt" | "lte" }[];
 type Row = { key: string; count: number; lastRequest: number | bigint };
@@ -3146,8 +3543,8 @@ export type CapAdapter = Readonly<{
 
 const MODEL = "rateLimit";
 /** Better Auth deletes rate_limit rows idle longer than its longest window (10 minutes): the same window here. */
-const addressKey = (email: string) =>
-  \`email-cap:address:\${createHash("sha256").update(email.trim().toLowerCase()).digest("hex")}\`;
+const addressKey = (kind: EmailKind, email: string) =>
+  \`email-cap:\${kind}:\${createHash("sha256").update(email.trim().toLowerCase()).digest("hex")}\`;
 const TOTAL_KEY = "email-cap:total";
 
 /**
@@ -3199,9 +3596,9 @@ export function emailCaps(adapter: CapAdapter, clock: () => number = Date.now) {
   };
 
   return {
-    /** Whether an email to \`email\` may go out now; counts it if so. */
-    allow: async (email: string) =>
-      (await consume(addressKey(email), EMAIL_LIMITS.perAddress)) && consume(TOTAL_KEY, EMAIL_LIMITS.total),
+    /** Whether an email of this kind to \`email\` may go out now; counts it if so. */
+    allow: async (kind: EmailKind, email: string) =>
+      (await consume(addressKey(kind, email), EMAIL_LIMITS.perAddress)) && consume(TOTAL_KEY, EMAIL_LIMITS.total),
   };
 }
 
@@ -3242,7 +3639,49 @@ export function sendQueue(
   };
 }
 ",
+  "src/lib/email/link-email.ts": "import type { Email } from "./send-email";
+
+const escapeHtml = (value: string) =>
+  value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+
+type LinkEmail = Readonly<{ to: string; subject: string; intro: string; url: string; outro: string }>;
+
+/**
+ * An email that is one link. Only the link comes from the request (Better Auth builds it from BETTER_AUTH_URL); the
+ * user's name isn't used, so nothing a stranger types at sign-up ends up in someone's inbox.
+ */
+export function linkEmail({ to, subject, intro, url, outro }: LinkEmail): Email {
+  const link = escapeHtml(url);
+  return {
+    to,
+    subject,
+    text: \`\${intro}\\n\\n\${url}\\n\\n\${outro}\`,
+    html: \`<p>\${escapeHtml(intro)}</p><p><a href="\${link}">\${link}</a></p><p>\${escapeHtml(outro)}</p>\`,
+  };
+}
+",
+  "src/lib/email/password-reset-email.ts": "import { linkEmail } from "./link-email";
+import type { Email } from "./send-email";
+
+/** The "choose a new password" message, sent from /forgot-password. */
+export function passwordResetEmail(to: string, url: string): Email {
+  return linkEmail({
+    to,
+    subject: "Choose a new password",
+    intro: "Open this link to choose a new password:",
+    url,
+    outro:
+      "The link works once and expires in 1 hour. If you didn't ask for it, ignore this email: your password stays the same.",
+  });
+}
+",
   "src/lib/email/send-email.test.ts": "import { describe, expect, it, vi } from "vitest";
+import { passwordResetEmail } from "./password-reset-email";
 import {
   consoleSender,
   type Email,
@@ -3336,6 +3775,17 @@ describe("verificationEmail", () => {
   });
 });
 
+describe("passwordResetEmail", () => {
+  it("links to the URL, escaped in the HTML, and says what to do if you didn't ask", () => {
+    const url = 'https://app.example.com/api/auth/reset-password/abc?callbackURL=%2F"><script>';
+    const email = passwordResetEmail("ada@example.com", url);
+    expect(email.text).toContain(url);
+    expect(email.text).toContain("If you didn't ask for it");
+    expect(email.html).toContain("callbackURL=%2F&quot;&gt;&lt;script&gt;");
+    expect(email.html).not.toContain("<script>");
+  });
+});
+
 describe("emailEnvProblems", () => {
   it("accepts no Resend key (the log is used) and a key with a sender", () => {
     expect(emailEnvProblems({})).toEqual([]);
@@ -3357,7 +3807,7 @@ describe("emailEnvProblems", () => {
 });
 
 describe("emailNotice", () => {
-  it("warns in production when emails only go to the log, since the links in it sign people in", () => {
+  it("warns in production when emails only go to the log, since whoever reads it can use the links", () => {
     expect(emailNotice({}, true)).toMatch(/RESEND_API_KEY/);
     expect(emailNotice({ RESEND_API_KEY: "re_x", EMAIL_FROM: "hello@app.example.com" }, true)).toBeUndefined();
   });
@@ -3440,58 +3890,29 @@ export function emailEnvProblems(env: EmailEnv): string[] {
       ];
 }
 
+/** Whether emails leave this server; without a provider they are printed to its log. */
+export const sendsEmail = (env: EmailEnv = process.env): boolean => resendKey(env) !== "";
+
 /** What src/instrumentation.ts prints at startup about email, if anything. */
 export function emailNotice(env: EmailEnv, production: boolean): string | undefined {
   if (resendKey(env)) return undefined;
   return production
-    ? "RESEND_API_KEY isn't set: verification links are printed to this server log instead of emailed. Anyone who can read the log can use them to verify an address that isn't theirs. Set RESEND_API_KEY and EMAIL_FROM (README, Email)."
-    : "Emails (verification links) are printed to this log: RESEND_API_KEY isn't set.";
+    ? "RESEND_API_KEY isn't set: verification links are printed to this server log instead of emailed. Anyone who can read the log can use them to verify an address that isn't theirs. Password reset links are printed only when BETTER_AUTH_URL is on localhost, otherwise not sent at all. Set RESEND_API_KEY and EMAIL_FROM (README, Email)."
+    : "Emails (verification and password reset links) are printed to this log: RESEND_API_KEY isn't set.";
 }
 ",
-  "src/lib/email/verification-email.ts": "import type { Email } from "./send-email";
+  "src/lib/email/verification-email.ts": "import { linkEmail } from "./link-email";
+import type { Email } from "./send-email";
 
-const escapeHtml = (value: string) =>
-  value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-
-/**
- * The "verify your email" message. Only the link comes from the request (Better Auth builds it from BETTER_AUTH_URL);
- * the user's name isn't used, so nothing a stranger types at sign-up ends up in someone's inbox.
- */
+/** The "verify your email" message, sent at sign-up and from the "send a new link" button. */
 export function verificationEmail(to: string, url: string): Email {
-  const link = escapeHtml(url);
-  return {
+  return linkEmail({
     to,
     subject: "Verify your email address",
-    text: \`Open this link to verify your email address and sign in:\\n\\n\${url}\\n\\nThe link expires in 1 hour. If you didn't create an account, ignore this email.\`,
-    html: \`<p>Open this link to verify your email address and sign in:</p><p><a href="\${link}">\${link}</a></p><p>The link expires in 1 hour. If you didn't create an account, ignore this email.</p>\`,
-  };
-}
-",
-  "src/lib/email/verification-result.ts": "/** How a verification link went: it lands on /sign-in?verified=1, with &error=<code> when it failed. */
-export type VerificationResult = "verified" | "expired" | "invalid";
-
-/** What the sign-in page says. A new link needs the account's password: signing in offers it (use-verification-panel.ts). */
-export const VERIFICATION_NOTICE: Readonly<Record<VerificationResult, string>> = {
-  verified: "Your email is verified. Sign in to continue.",
-  expired: "That link has expired. Sign in to get a new one.",
-  invalid: "That link isn't valid. Sign in to get a new one.",
-};
-
-/**
- * Reads the page's query. Anyone can write that URL, so its text is never shown: only Better Auth's code for an
- * expired link is told apart, and every other error is "invalid".
- */
-export function verificationResult(
-  query: Readonly<Record<string, string | string[] | undefined>>,
-): VerificationResult | undefined {
-  if (query.verified !== "1") return undefined;
-  if (query.error === undefined) return "verified";
-  return query.error === "TOKEN_EXPIRED" ? "expired" : "invalid";
+    intro: "Open this link to verify your email address, then sign in:",
+    url,
+    outro: "The link expires in 1 hour. If you didn't create an account, ignore this email.",
+  });
 }
 ",
   "src/lib/oauth.ts": "/**
@@ -3530,6 +3951,31 @@ export const socialProviders = configured;
 /** The providers to offer on the sign-in and sign-up pages. */
 export function enabledProviders(): OAuthProvider[] {
   return Object.keys(configured()) as OAuthProvider[];
+}
+",
+  "src/lib/sign-in-notice.ts": "/**
+ * What the sign-in page says when another page or an emailed link sent you there: a verification link lands on
+ * /sign-in?verified=1, with &error=<code> when it failed, a changed password on /sign-in?reset=1.
+ */
+export type SignInNotice = "verified" | "expired" | "invalid" | "password-changed";
+
+/** A new verification link needs the account's password: signing in offers it (use-inbox-panel.ts). */
+export const SIGN_IN_NOTICE: Readonly<Record<SignInNotice, string>> = {
+  verified: "Your email is verified. Sign in to continue.",
+  expired: "That link has expired. Sign in to get a new one.",
+  invalid: "That link isn't valid. Sign in to get a new one.",
+  "password-changed": "Your password is changed and every device is signed out. Sign in with the new one.",
+};
+
+/**
+ * Reads the page's query. Anyone can write that URL, so its text is never shown: only Better Auth's code for an
+ * expired link is told apart, and every other error is "invalid".
+ */
+export function signInNotice(query: Readonly<Record<string, string | string[] | undefined>>): SignInNotice | undefined {
+  if (query.reset === "1") return "password-changed";
+  if (query.verified !== "1") return undefined;
+  if (query.error === undefined) return "verified";
+  return query.error === "TOKEN_EXPIRED" ? "expired" : "invalid";
 }
 ",
   "src/lib/site.ts": "import packageJson from "../../package.json";
@@ -3588,7 +4034,7 @@ AUTH_IP_HEADER=
 # Comma-separated IPs/CIDR ranges (at least /8 IPv4, /29 IPv6) of every proxy that appends to x-forwarded-for, CDN included. In production this or AUTH_IP_HEADER is required (README, Deploying).
 TRUSTED_PROXIES=
 
-# Sends verification emails through Resend (https://resend.com/api-keys). Not set: they are printed to the server log, also in production (with a warning). Never commit the real value.
+# Sends verification and password reset emails through Resend (https://resend.com/api-keys). Not set: they are printed to the server log, verification links also in production (with a warning), reset links only on localhost. Never commit the real value.
 RESEND_API_KEY=
 
 # Sender of those emails, on a domain verified in Resend: hello@yourdomain.com or App <hello@yourdomain.com>. Required with RESEND_API_KEY.
@@ -3899,6 +4345,8 @@ exports[`golden: the default stack > produces exactly this file list 1`] = `
   "postcss.config.mjs",
   "prism.json",
   "public/robots.txt",
+  "src/app/(auth)/forgot-password/page.tsx",
+  "src/app/(auth)/reset-password/page.tsx",
   "src/app/(auth)/sign-in/page.tsx",
   "src/app/(auth)/sign-up/page.tsx",
   "src/app/api/auth/[...all]/route.ts",
@@ -3907,14 +4355,21 @@ exports[`golden: the default stack > produces exactly this file list 1`] = `
   "src/app/layout.tsx",
   "src/app/page.tsx",
   "src/components/auth/auth-form.tsx",
+  "src/components/auth/auth-notice.tsx",
+  "src/components/auth/auth-panel.tsx",
   "src/components/auth/auth-status.tsx",
+  "src/components/auth/forgot-password-form.tsx",
+  "src/components/auth/inbox-panel.tsx",
+  "src/components/auth/reset-password-form.tsx",
   "src/components/auth/sign-out-button.tsx",
   "src/components/auth/use-auth-form.ts",
-  "src/components/auth/use-pending-verification.ts",
+  "src/components/auth/use-forgot-password.ts",
+  "src/components/auth/use-inbox-panel.ts",
+  "src/components/auth/use-panel-heading.ts",
+  "src/components/auth/use-pending-email.ts",
   "src/components/auth/use-resend-verification.ts",
+  "src/components/auth/use-reset-password.ts",
   "src/components/auth/use-sign-out.ts",
-  "src/components/auth/use-verification-panel.ts",
-  "src/components/auth/verification.tsx",
   "src/components/toast-demo.tsx",
   "src/components/ui/Button.tsx",
   "src/components/ui/Card.tsx",
@@ -3938,11 +4393,13 @@ exports[`golden: the default stack > produces exactly this file list 1`] = `
   "src/lib/dev-loopback.ts",
   "src/lib/email/email-limits.test.ts",
   "src/lib/email/email-limits.ts",
+  "src/lib/email/link-email.ts",
+  "src/lib/email/password-reset-email.ts",
   "src/lib/email/send-email.test.ts",
   "src/lib/email/send-email.ts",
   "src/lib/email/verification-email.ts",
-  "src/lib/email/verification-result.ts",
   "src/lib/oauth.ts",
+  "src/lib/sign-in-notice.ts",
   "src/lib/site.ts",
   "tsconfig.json",
   "vitest.config.ts",
@@ -3979,7 +4436,7 @@ AUTH_IP_HEADER=
 # Comma-separated IPs/CIDR ranges (at least /8 IPv4, /29 IPv6) of every proxy that appends to x-forwarded-for, CDN included. In production this or AUTH_IP_HEADER is required (README, Deploying).
 TRUSTED_PROXIES=
 
-# Sends verification emails through Resend (https://resend.com/api-keys). Not set: they are printed to the server log, also in production (with a warning). Never commit the real value.
+# Sends verification and password reset emails through Resend (https://resend.com/api-keys). Not set: they are printed to the server log, verification links also in production (with a warning), reset links only on localhost. Never commit the real value.
 RESEND_API_KEY=
 
 # Sender of those emails, on a domain verified in Resend: hello@yourdomain.com or App <hello@yourdomain.com>. Required with RESEND_API_KEY.
@@ -4088,7 +4545,7 @@ Before you call a change done, run \`pnpm lint\`, \`pnpm check-types\`, \`pnpm t
 - \`src/components\`: React components; \`src/components/ui\`: the shadcn/ui components.
 - \`src/lib\`: code shared by pages and route handlers.
 - \`src/db/schema.ts\`: the tables (Drizzle ORM, PostgreSQL); \`drizzle/\`: the migrations (\`drizzle.config.ts\` configures them).
-- \`src/lib/auth.ts\`: Better Auth on the server; \`src/lib/auth-client.ts\`: in client components; \`src/components/auth\`: the forms and their hooks; \`src/app/(auth)\`: the sign-in and sign-up pages.
+- \`src/lib/auth.ts\`: Better Auth on the server; \`src/lib/auth-client.ts\`: in client components; \`src/components/auth\`: the forms and their hooks; \`src/app/(auth)\`: the sign-in, sign-up and password reset pages.
 - \`.env.example\`: every environment variable the project reads, with example values. Add new ones there too; the real values go in \`.env\` at the repository root.
 
 ## Rules
@@ -4105,7 +4562,7 @@ Before you call a change done, run \`pnpm lint\`, \`pnpm check-types\`, \`pnpm t
 - Don't run \`drizzle-kit studio\`: any website open in the browser can send it SQL.
 - Read the session on the server in two steps, \`const requestHeaders = await headers();\` and then \`getAuth().api.getSession({ headers: requestHeaders })\`: awaiting \`headers()\` first keeps \`next build\` from creating Better Auth while it prerenders (it refuses to start without its secret). Check the session in every route handler and server action that needs a user, and never trust a user id the client sends.
 - In production the app refuses to start with unsafe auth settings (\`src/lib/auth-env.ts\`, run by \`src/instrumentation.ts\`). Fix the environment; don't loosen the checks.
-- Keep \`requireEmailVerification: true\` and \`autoSignInAfterVerification: false\` in \`src/lib/auth.ts\`: without them, a GitHub or Google sign-in could take over an unverified account, and a verification link could sign someone into an attacker's account.
+- Keep \`requireEmailVerification: true\` and \`autoSignInAfterVerification: false\` in \`src/lib/auth.ts\`: without them, a GitHub or Google sign-in could take over an unverified account, and a verification link could sign someone into an attacker's account. Keep \`revokeSessionsOnPasswordReset: true\` too: a new password must sign out whoever had the old one.
 - The rate and size limits (\`src/lib/auth-rate-limit.ts\`, \`src/lib/auth-hooks.ts\`, \`src/lib/body-limit.ts\`, \`src/lib/email/email-limits.ts\`) are deliberate. Keep them, and give new public endpoints limits of their own.
 - \`compose.yaml\` is for local runs: its ports listen on 127.0.0.1 only. Secrets never go in \`Dockerfile\` or the image; they are passed at runtime.
 - \`.github/workflows/ci.yml\` runs the checks above on every push and pull request. Keep it in step with the scripts, and pin any new action to a full commit SHA like the existing ones.
@@ -4189,7 +4646,7 @@ If you run it, close other tabs first and point it at a database you can lose.
 
 ## Authentication
 
-Better Auth with email and password: \`/sign-up\`, \`/sign-in\`, and the session on the home page. An email and
+Better Auth with email and password: \`/sign-up\`, \`/sign-in\`, \`/forgot-password\`, and the session on the home page. An email and
 password account signs in only after its email is verified (below).
 Server code reads the session with \`getAuth().api.getSession({ headers })\` from \`src/lib/auth.ts\`;
 client components use \`authClient\` from \`src/lib/auth-client.ts\`.
@@ -4220,19 +4677,25 @@ In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`).
 Sign-up sends a link to verify the email address. Opening it verifies the address and lands on
 \`/sign-in?verified=1\` (\`&error=...\` when the link is expired or invalid), where the user signs in: a link that signed
 in by itself would let someone send you theirs and have you working in their account. Until then sign-in answers
-"Email not verified" (403). After a sign-up, \`src/components/auth/verification.tsx\` replaces the form and says to check
+"Email not verified" (403). After a sign-up, \`src/components/auth/inbox-panel.tsx\` replaces the form and says to check
 the inbox; after a refused sign-in it also sends a new link, at most 3 times per 10 minutes per client IP. Not after a
 sign-up on purpose: someone else may have registered that address first, with a password of their own, and a new link
 would have its owner verify that account. Sign-up answers the same for an email that already has an
 account, so it doesn't tell who is registered (that address gets no email).
 
-Whoever asks, the app mails one address at most 3 times and everyone together at most 30 times per 10 minutes, at
-most 5 at once (\`src/lib/email/email-limits.ts\`, counters in the \`rate_limit\` table): rotating IPs can't turn it
+\`/forgot-password\` mails a link to choose a new password: it works once, for an hour, and at most 3 can be asked for
+per 10 minutes per client IP. The answer is the same for an address without an account. A new password signs the user
+out everywhere, ends any other reset link they were sent, and marks the address verified, since the link proves the mailbox is theirs. That is also how someone takes
+back an account another person registered with their address.
+
+Whoever asks, the app mails one address at most 3 verification and 3 reset links, and everyone together at most 30
+emails, per 10 minutes, at most 5 at once (\`src/lib/email/email-limits.ts\`, counters in the \`rate_limit\` table): rotating IPs can't turn it
 into a mail cannon. Past a limit the email is skipped silently, so raise \`EMAIL_LIMITS.total\` if you expect bursts of
 real sign-ups.
 
 - Without \`RESEND_API_KEY\` (the local \`.env\`), emails are printed to the server log: sign up, then open the link
-  from the terminal running \`dev\`.
+  from the terminal running \`dev\`. A deployed app (\`BETTER_AUTH_URL\` not on localhost) doesn't print password reset
+  links and sends nothing instead: anyone who reads the logs could take over any account with them.
 - With \`RESEND_API_KEY\` (https://resend.com/api-keys) and \`EMAIL_FROM\` (an address on a domain you verified in
   Resend), they are sent through Resend. Another provider: add a sender in \`src/lib/email/send-email.ts\`.
 - Sending runs after the response, and a failed send is logged, never shown: a sign-up can't be timed or made to fail
@@ -4272,7 +4735,7 @@ real sign-ups.
   browser through \`authClient\`, or add a limit of your own. This project calls \`getAuth().api\` only to read the
   session.
 - \`RESEND_API_KEY\` and \`EMAIL_FROM\`: without the key the app still starts, prints a warning, and writes verification
-  links to its log, where anyone who reads the logs can use them to verify an address that isn't theirs. With the key, a missing or malformed
+  links to its log, where anyone who reads the logs can use them to verify an address that isn't theirs, and password resets don't work. With the key, a missing or malformed
   \`EMAIL_FROM\` stops it from starting.
 - Never serve \`next dev\` on a public URL: rate limiting and every check above are off under it. It refuses to start
   when \`BETTER_AUTH_URL\` isn't on localhost.
@@ -5068,11 +5531,36 @@ export default config;
   "public/robots.txt": "User-agent: *
 Allow: /
 ",
+  "src/app/(auth)/forgot-password/page.tsx": "import type { Metadata } from "next";
+import { connection } from "next/server";
+import { ForgotPasswordForm } from "@/components/auth/forgot-password-form";
+
+export const metadata: Metadata = { title: "Forgot your password?" };
+
+export default async function ForgotPasswordPage() {
+  // Per request: a form submitted before its JavaScript loads is a POST to this page, which a static page refuses.
+  await connection();
+  return <ForgotPasswordForm />;
+}
+",
+  "src/app/(auth)/reset-password/page.tsx": "import type { Metadata } from "next";
+import { ResetPasswordForm } from "@/components/auth/reset-password-form";
+
+export const metadata: Metadata = { title: "Choose a new password" };
+
+type Props = Readonly<{ searchParams: Promise<Record<string, string | string[] | undefined>> }>;
+
+/** Where a reset link lands, with ?token=...; Better Auth sends ?error=INVALID_TOKEN instead when it can't be used. */
+export default async function ResetPasswordPage({ searchParams }: Props) {
+  const { token } = await searchParams;
+  return <ResetPasswordForm token={typeof token === "string" ? token : undefined} />;
+}
+",
   "src/app/(auth)/sign-in/page.tsx": "import type { Metadata } from "next";
 import { connection } from "next/server";
 import { AuthForm } from "@/components/auth/auth-form";
-import { verificationResult } from "@/lib/email/verification-result";
 import { enabledProviders } from "@/lib/oauth";
+import { signInNotice } from "@/lib/sign-in-notice";
 
 export const metadata: Metadata = { title: "Sign in" };
 
@@ -5085,8 +5573,8 @@ export default async function SignInPage({ searchParams }: Props) {
     <AuthForm
       mode="sign-in"
       providers={enabledProviders()}
-      // A verification link lands here (VERIFIED_URL in use-auth-form.ts).
-      verification={verificationResult(await searchParams)}
+      // Verification links and a changed password land here.
+      notice={signInNotice(await searchParams)}
     />
   );
 }
@@ -5350,23 +5838,24 @@ export default function Home() {
 import { LoaderCircleIcon } from "lucide-react";
 import Link from "next/link";
 import { useId } from "react";
+import { AuthNotice } from "@/components/auth/auth-notice";
+import { AUTH_LINK } from "@/components/auth/auth-panel";
+import { InboxPanel } from "@/components/auth/inbox-panel";
 import { type AuthFormProps, PROVIDER_LABELS, useAuthForm } from "@/components/auth/use-auth-form";
-import { VerificationNotice, VerificationPanel } from "@/components/auth/verification";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
-export function AuthForm({ mode, providers, verification }: AuthFormProps) {
-  const { copy, error, busy, pendingVerification, lastEmail, emailField, startOver, onSocial, onSubmit } =
-    useAuthForm(mode);
+export function AuthForm({ mode, providers, notice }: AuthFormProps) {
+  const { copy, error, busy, pendingEmail, lastEmail, emailField, startOver, onSocial, onSubmit } = useAuthForm(mode);
   const invalid = error !== null;
   // Unique per form: a page can hold two (a dialog and the page), and labels and the error must point at their own.
   const id = useId();
   const field = (name: string) => \`\${id}-\${name}\`;
 
-  if (pendingVerification) {
-    return <VerificationPanel pending={pendingVerification} onBack={startOver} />;
+  if (pendingEmail) {
+    return <InboxPanel pending={pendingEmail} onBack={startOver} />;
   }
 
   return (
@@ -5379,9 +5868,9 @@ export function AuthForm({ mode, providers, verification }: AuthFormProps) {
           <CardDescription>{copy.description}</CardDescription>
         </CardHeader>
         {/* Out of date once a sign-in or sign-up was tried from here. */}
-        {verification && lastEmail === null ? (
+        {notice && lastEmail === null ? (
           <CardContent>
-            <VerificationNotice result={verification} />
+            <AuthNotice notice={notice} />
           </CardContent>
         ) : null}
         {providers.length > 0 ? (
@@ -5457,14 +5946,68 @@ export function AuthForm({ mode, providers, verification }: AuthFormProps) {
               {busy === "email" ? <LoaderCircleIcon className="animate-spin" aria-hidden="true" /> : null}
               {copy.submit}
             </Button>
+            {mode === "sign-in" ? (
+              <Link href="/forgot-password" className={\`text-sm \${AUTH_LINK}\`}>
+                Forgot your password?
+              </Link>
+            ) : null}
             <p className="text-muted-foreground text-sm">
               {copy.switchText}{" "}
-              <Link href={copy.switchHref} className="text-primary underline underline-offset-4">
+              <Link href={copy.switchHref} className={AUTH_LINK}>
                 {copy.switchLabel}
               </Link>
             </p>
           </CardFooter>
         </form>
+      </Card>
+    </main>
+  );
+}
+",
+  "src/components/auth/auth-notice.tsx": "import { SIGN_IN_NOTICE, type SignInNotice } from "@/lib/sign-in-notice";
+
+/** On the sign-in page: the email is verified, the password is changed, or why a link failed. */
+export function AuthNotice({ notice }: Readonly<{ notice: SignInNotice }>) {
+  const colors =
+    notice === "verified" || notice === "password-changed"
+      ? "bg-muted text-foreground"
+      : "border-destructive/50 text-destructive";
+  return (
+    <p role="status" className={\`rounded-md border px-3 py-2 text-sm \${colors}\`}>
+      {SIGN_IN_NOTICE[notice]}
+    </p>
+  );
+}
+",
+  "src/components/auth/auth-panel.tsx": ""use client";
+
+import type { ReactNode } from "react";
+import { usePanelHeading } from "@/components/auth/use-panel-heading";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+
+/** Text links and link-like buttons in the auth pages. */
+export const AUTH_LINK =
+  "rounded-sm text-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary";
+
+type Props = Readonly<{ title: string; children: ReactNode; footer: ReactNode }>;
+
+/** The card that replaces an auth form: a title that takes focus, text, and what to do next. */
+export function AuthPanel({ title, children, footer }: Props) {
+  const heading = usePanelHeading();
+
+  return (
+    // Not centred like the form: a message appearing in it would push its buttons away from the pointer.
+    <main className="mx-auto flex min-h-dvh max-w-md flex-col px-4 pt-[15dvh] pb-12">
+      <Card>
+        <CardHeader className="gap-0">
+          <CardTitle>
+            <h1 ref={heading} tabIndex={-1} className="text-2xl outline-none">
+              {title}
+            </h1>
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3 text-sm">{children}</CardContent>
+        <CardFooter className="flex flex-col items-start gap-4">{footer}</CardFooter>
       </Card>
     </main>
   );
@@ -5503,6 +6046,231 @@ export async function AuthStatus() {
   );
 }
 ",
+  "src/components/auth/forgot-password-form.tsx": ""use client";
+
+import { LoaderCircleIcon } from "lucide-react";
+import Link from "next/link";
+import { useId } from "react";
+import { AUTH_LINK } from "@/components/auth/auth-panel";
+import { InboxPanel } from "@/components/auth/inbox-panel";
+import { useForgotPassword } from "@/components/auth/use-forgot-password";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+
+/** Asks for a link to choose a new password. */
+export function ForgotPasswordForm() {
+  const { error, busy, pendingEmail, lastEmail, emailField, startOver, onSubmit } = useForgotPassword();
+  const id = useId();
+
+  if (pendingEmail) {
+    return <InboxPanel pending={pendingEmail} onBack={startOver} />;
+  }
+
+  return (
+    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-4 py-12">
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            <h1 className="text-2xl">Forgot your password?</h1>
+          </CardTitle>
+          <CardDescription>Enter your email and we&apos;ll send you a link to choose a new one.</CardDescription>
+        </CardHeader>
+        {/* method="post": submitted before hydration, the browser would otherwise put the field in the URL. */}
+        <form method="post" onSubmit={onSubmit} className="flex flex-col gap-6">
+          <CardContent className="flex flex-col gap-4">
+            <div className="flex flex-col gap-2">
+              <Label htmlFor={\`\${id}-email\`}>Email</Label>
+              <Input
+                id={\`\${id}-email\`}
+                name="email"
+                ref={emailField}
+                type="email"
+                defaultValue={lastEmail ?? ""}
+                autoComplete="email"
+                required
+                aria-invalid={error !== null}
+                aria-describedby={error ? \`\${id}-error\` : undefined}
+              />
+              {error ? (
+                <p id={\`\${id}-error\`} role="alert" className="text-destructive text-sm">
+                  {error}
+                </p>
+              ) : null}
+            </div>
+          </CardContent>
+          <CardFooter className="flex flex-col items-start gap-4">
+            {/* Busy: still focusable (aria-disabled, not disabled), so keyboard focus stays here. */}
+            <Button
+              type="submit"
+              aria-busy={busy || undefined}
+              aria-disabled={busy || undefined}
+              className="aria-busy:cursor-wait aria-busy:hover:bg-primary"
+            >
+              {busy ? <LoaderCircleIcon className="animate-spin" aria-hidden="true" /> : null}
+              Send the link
+            </Button>
+            <Link href="/sign-in" className={\`text-sm \${AUTH_LINK}\`}>
+              Back to sign in
+            </Link>
+          </CardFooter>
+        </form>
+      </Card>
+    </main>
+  );
+}
+",
+  "src/components/auth/inbox-panel.tsx": ""use client";
+
+import { LoaderCircleIcon } from "lucide-react";
+import Link from "next/link";
+import { AUTH_LINK, AuthPanel } from "@/components/auth/auth-panel";
+import { useInboxPanel } from "@/components/auth/use-inbox-panel";
+import type { PendingEmail } from "@/components/auth/use-pending-email";
+import { Button } from "@/components/ui/button";
+
+type Props = Readonly<{ pending: PendingEmail; onBack: () => void }>;
+
+/** In place of a form once a link was emailed: what to do, and after a refused sign-in a button for a new link. */
+export function InboxPanel({ pending, onBack }: Props) {
+  const { copy, canResend, sending, message, failed, resend } = useInboxPanel(pending);
+
+  return (
+    <AuthPanel
+      title={copy.title}
+      footer={
+        <>
+          {canResend ? (
+            <div>
+              {/* Busy: still focusable (aria-disabled, not disabled), so keyboard focus stays here. */}
+              <Button
+                type="button"
+                variant="outline"
+                aria-busy={sending || undefined}
+                aria-disabled={sending || undefined}
+                className="aria-busy:cursor-wait aria-busy:hover:bg-background aria-busy:hover:text-foreground dark:aria-busy:hover:bg-input/30"
+                onClick={resend}
+              >
+                {sending ? <LoaderCircleIcon className="animate-spin" aria-hidden="true" /> : null}
+                Send a new link
+              </Button>
+              {/* Always rendered: screen readers announce text that changes in it, not a region that appears with it. */}
+              <p
+                aria-live="polite"
+                className={\`text-sm not-empty:mt-3 \${failed ? "text-destructive" : "text-foreground"}\`}
+              >
+                {message}
+              </p>
+            </div>
+          ) : null}
+          <p className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
+            {pending.reason !== "unverified" ? (
+              <Link href="/sign-in" className={AUTH_LINK}>
+                Sign in
+              </Link>
+            ) : null}
+            <button type="button" onClick={onBack} className={\`cursor-pointer \${AUTH_LINK}\`}>
+              {copy.back}
+            </button>
+          </p>
+        </>
+      }
+    >
+      <p>
+        {copy.before} <strong className="wrap-anywhere">{pending.email}</strong>
+        {copy.after}
+      </p>
+      <p className="text-muted-foreground">{copy.hint}</p>
+      {copy.devHint ? <p className="text-muted-foreground">{copy.devHint}</p> : null}
+    </AuthPanel>
+  );
+}
+",
+  "src/components/auth/reset-password-form.tsx": ""use client";
+
+import { LoaderCircleIcon } from "lucide-react";
+import Link from "next/link";
+import { useId } from "react";
+import { AUTH_LINK, AuthPanel } from "@/components/auth/auth-panel";
+import { type ResetPasswordFormProps, useResetPassword } from "@/components/auth/use-reset-password";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+
+/** Sets the new password, from the link in the email. */
+export function ResetPasswordForm({ token }: ResetPasswordFormProps) {
+  const { error, busy, linkFailed, onSubmit } = useResetPassword(token);
+  const id = useId();
+
+  if (linkFailed) {
+    return (
+      <AuthPanel
+        title="This link can't be used"
+        footer={
+          <Link href="/forgot-password" className={\`text-sm \${AUTH_LINK}\`}>
+            Get a new link
+          </Link>
+        }
+      >
+        <p>It has expired or was already used: each link works once, for an hour.</p>
+      </AuthPanel>
+    );
+  }
+
+  return (
+    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-4 py-12">
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            <h1 className="text-2xl">Choose a new password</h1>
+          </CardTitle>
+          <CardDescription>This signs you out on every device.</CardDescription>
+        </CardHeader>
+        {/* method="post": submitted before hydration, the browser would otherwise put the field in the URL. */}
+        <form method="post" onSubmit={onSubmit} className="flex flex-col gap-6">
+          <CardContent className="flex flex-col gap-4">
+            <div className="flex flex-col gap-2">
+              <Label htmlFor={\`\${id}-password\`}>New password</Label>
+              <Input
+                id={\`\${id}-password\`}
+                name="password"
+                type="password"
+                autoComplete="new-password"
+                minLength={8}
+                required
+                aria-invalid={error !== null}
+                aria-describedby={error ? \`\${id}-error\` : undefined}
+              />
+              {error ? (
+                <p id={\`\${id}-error\`} role="alert" className="text-destructive text-sm">
+                  {error}
+                </p>
+              ) : null}
+            </div>
+          </CardContent>
+          <CardFooter className="flex flex-col items-start gap-4">
+            {/* Busy: still focusable (aria-disabled, not disabled), so keyboard focus stays here. */}
+            <Button
+              type="submit"
+              aria-busy={busy || undefined}
+              aria-disabled={busy || undefined}
+              className="aria-busy:cursor-wait aria-busy:hover:bg-primary"
+            >
+              {busy ? <LoaderCircleIcon className="animate-spin" aria-hidden="true" /> : null}
+              Change password
+            </Button>
+            <Link href="/sign-in" className={\`text-sm \${AUTH_LINK}\`}>
+              Back to sign in
+            </Link>
+          </CardFooter>
+        </form>
+      </Card>
+    </main>
+  );
+}
+",
   "src/components/auth/sign-out-button.tsx": ""use client";
 
 import { LoaderCircleIcon } from "lucide-react";
@@ -5534,9 +6302,9 @@ export function SignOutButton() {
 import { useRouter } from "next/navigation";
 import { type FormEvent, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
-import type { VerificationResult } from "@/lib/email/verification-result";
 import type { OAuthProvider } from "@/lib/oauth";
-import { usePendingVerification } from "./use-pending-verification";
+import type { SignInNotice } from "@/lib/sign-in-notice";
+import { usePendingEmail } from "./use-pending-email";
 
 export const PROVIDER_LABELS: Record<OAuthProvider, string> = { github: "GitHub", google: "Google" };
 
@@ -5568,8 +6336,8 @@ export type AuthFormProps = Readonly<{
   mode: AuthMode;
   /** OAuth providers configured on the server (src/lib/oauth.ts); empty means email and password only. */
   providers: readonly OAuthProvider[];
-  /** How the verification link that led here went (src/lib/email/verification-result.ts). */
-  verification?: VerificationResult;
+  /** What to say about how you got here (src/lib/sign-in-notice.ts). */
+  notice?: SignInNotice;
 }>;
 
 /** Everything the sign-in/up form does; auth-form.tsx only draws it with your UI library. */
@@ -5578,7 +6346,7 @@ export function useAuthForm(mode: AuthMode) {
   const [error, setError] = useState<string | null>(null);
   // What is running: an email sign-in/up or an OAuth redirect. The forms mark that button busy, disable the others.
   const [busy, setBusy] = useState<"email" | OAuthProvider | null>(null);
-  const { pendingVerification, lastEmail, emailField, waitFor, startOver } = usePendingVerification();
+  const { pendingEmail, lastEmail, emailField, waitFor, startOver } = usePendingEmail();
   // One request at a time for the whole form. The busy button stays focusable (not disabled), so
   // Enter or a second click, even during an OAuth redirect, must be ignored here.
   const running = useRef(false);
@@ -5644,22 +6412,141 @@ export function useAuthForm(mode: AuthMode) {
     setBusy(null);
   };
 
-  return { copy: COPY[mode], error, busy, pendingVerification, lastEmail, emailField, startOver, onSocial, onSubmit };
+  return { copy: COPY[mode], error, busy, pendingEmail, lastEmail, emailField, startOver, onSocial, onSubmit };
 }
 ",
-  "src/components/auth/use-pending-verification.ts": ""use client";
+  "src/components/auth/use-forgot-password.ts": ""use client";
+
+import { type FormEvent, useRef, useState } from "react";
+import { authClient } from "@/lib/auth-client";
+import { usePendingEmail } from "./use-pending-email";
+
+/** Where a reset link lands: this page with ?token=..., or ?error=INVALID_TOKEN when it is expired or used. */
+const RESET_URL = "/reset-password";
+
+/** Everything the "forgot your password" form does; forgot-password-form.tsx only draws it with your UI library. */
+export function useForgotPassword() {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const { pendingEmail, lastEmail, emailField, waitFor, startOver } = usePendingEmail();
+  // The busy button stays focusable (not disabled): Enter or a second click must be ignored here.
+  const running = useRef(false);
+
+  const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (running.current) return;
+    running.current = true;
+    const email = String(new FormData(event.currentTarget).get("email") ?? "");
+    setBusy(true);
+    setError(null);
+    try {
+      const { error: failure } = await authClient.requestPasswordReset({ email, redirectTo: RESET_URL });
+      // The same answer whether or not the address has an account.
+      if (!failure) {
+        waitFor({ email, reason: "password-reset" });
+      } else {
+        setError(
+          failure.status === 429
+            ? "Too many links requested. Wait a few minutes, then try again."
+            : (failure.message ?? "Couldn't send the link. Try again."),
+        );
+      }
+    } catch {
+      setError("Couldn't reach the server. Check your connection and try again."); // The request never completed.
+    }
+    running.current = false;
+    setBusy(false);
+  };
+
+  return { error, busy, pendingEmail, lastEmail, emailField, startOver, onSubmit };
+}
+",
+  "src/components/auth/use-inbox-panel.ts": ""use client";
+
+import type { PendingEmail } from "./use-pending-email";
+import { useResendVerification } from "./use-resend-verification";
+
+/** The email goes between \`before\` and \`after\`. */
+const COPY = {
+  "signed-up": {
+    title: "Check your inbox",
+    // Sign-up answers the same when the address already has an account, and mails nothing: said to everyone.
+    before: "If",
+    after: " doesn't have an account yet, we sent it a link. Open it to verify your address, then sign in.",
+    hint: "Nothing after a few minutes? Check your spam folder, or sign in: if the address isn't verified yet, you can ask for a new link there.",
+    back: "Use another email",
+  },
+  unverified: {
+    title: "Verify your email",
+    before: "You can sign in once you've verified",
+    after: ". Open the link we sent there, or ask for a new one.",
+    hint: "Nothing in your inbox? Check your spam folder.",
+    back: "Back to sign in",
+  },
+  "password-reset": {
+    title: "Check your inbox",
+    // As for sign-up: the server answers the same for an address without an account.
+    before: "If",
+    after: " has an account, we sent it a link to choose a new password. It works once, for an hour.",
+    hint: "Nothing after a few minutes? Check your spam folder. We limit how many emails we send to one address.",
+    back: "Use another email",
+  },
+} as const;
+
+// The server never says whether it sent one (src/lib/auth.ts): it skips an address past its limit.
+const REQUESTED =
+  "Request received. A new link should arrive in a few minutes. We limit how many we send: if you've asked several times, use the latest one.";
+
+/** Shown under \`next dev\` only (NODE_ENV is fixed at build time). */
+const DEV_HINT =
+  process.env.NODE_ENV === "development"
+    ? "Development: without RESEND_API_KEY no email is sent. The link is in the terminal running the dev server."
+    : null;
+
+/** Everything the "check your inbox" panel does; inbox-panel.tsx only draws it with your UI library. */
+export function useInboxPanel({ email, reason }: PendingEmail) {
+  const { status, error, resend } = useResendVerification();
+  const copy = { ...COPY[reason], devHint: DEV_HINT };
+
+  return {
+    copy,
+    // Never right after a sign-up: the address may have an unverified account someone else made, with their own
+    // password. A new link would have its owner verify that account for them. A refused sign-in proves the password.
+    canResend: reason === "unverified",
+    sending: status === "sending",
+    message: status === "sent" ? REQUESTED : error,
+    failed: status === "error",
+    resend: () => resend(email),
+  };
+}
+",
+  "src/components/auth/use-panel-heading.ts": ""use client";
+
+import { useEffect, useRef } from "react";
+
+/** A panel that replaces a form takes its focused button away: focus the heading, so screen readers read it out. */
+export function usePanelHeading() {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    heading.current?.focus();
+  }, []);
+  return heading;
+}
+",
+  "src/components/auth/use-pending-email.ts": ""use client";
 
 import { useEffect, useRef, useState } from "react";
 
 /**
- * An email/password account signs in only once its email is verified (src/lib/auth.ts). "signed-up": the link was
- * just sent. "unverified": a sign-in was refused for that. Either way the form gives way to the verification panel.
+ * A link the user has to open before going on. "signed-up": it verifies their email. "unverified": so does this one, a
+ * sign-in was refused without it (src/lib/auth.ts). "password-reset": it leads to /reset-password. The form gives way
+ * to the inbox panel.
  */
-export type PendingVerification = Readonly<{ email: string; reason: "signed-up" | "unverified" }>;
+export type PendingEmail = Readonly<{ email: string; reason: "signed-up" | "unverified" | "password-reset" }>;
 
-/** The email waiting to be verified, and the way back to the form. */
-export function usePendingVerification() {
-  const [pendingVerification, setPendingVerification] = useState<PendingVerification | null>(null);
+/** The email a link was sent to, and the way back to the form. */
+export function usePendingEmail() {
+  const [pendingEmail, setPendingEmail] = useState<PendingEmail | null>(null);
   const emailField = useRef<HTMLInputElement>(null);
   // Kept for the form when it comes back; until then, no email has been waited for.
   const [lastEmail, setLastEmail] = useState<string | null>(null);
@@ -5670,17 +6557,17 @@ export function usePendingVerification() {
     if (returning) emailField.current?.focus();
   }, [returning]);
 
-  const waitFor = (pending: PendingVerification) => {
-    setPendingVerification(pending);
+  const waitFor = (pending: PendingEmail) => {
+    setPendingEmail(pending);
     setLastEmail(pending.email);
     setReturning(false);
   };
   const startOver = () => {
-    setPendingVerification(null);
+    setPendingEmail(null);
     setReturning(true);
   };
 
-  return { pendingVerification, lastEmail, emailField, waitFor, startOver };
+  return { pendingEmail, lastEmail, emailField, waitFor, startOver };
 }
 ",
   "src/components/auth/use-resend-verification.ts": ""use client";
@@ -5734,6 +6621,51 @@ export function useResendVerification() {
   return { status, error, resend };
 }
 ",
+  "src/components/auth/use-reset-password.ts": ""use client";
+
+import { useRouter } from "next/navigation";
+import { type FormEvent, useRef, useState } from "react";
+import { authClient } from "@/lib/auth-client";
+
+/** From the page's query: undefined when the link was expired, already used, or not a reset link at all. */
+export type ResetPasswordFormProps = Readonly<{ token: string | undefined }>;
+
+/** Everything the "choose a new password" form does; reset-password-form.tsx only draws it with your UI library. */
+export function useResetPassword(token: string | undefined) {
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [linkFailed, setLinkFailed] = useState(!token);
+  // The busy button stays focusable (not disabled): Enter or a second click must be ignored here.
+  const running = useRef(false);
+
+  const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (running.current) return;
+    running.current = true;
+    const newPassword = String(new FormData(event.currentTarget).get("password") ?? "");
+    setBusy(true);
+    setError(null);
+    try {
+      const { error: failure } = await authClient.resetPassword({ newPassword, token });
+      if (!failure) {
+        // Leaving: stay busy. replace(): the used link doesn't stay in the history.
+        router.replace("/sign-in?reset=1");
+        return;
+      }
+      // Expired or used since the page opened (in another tab), or its account is gone.
+      if (failure.code === "INVALID_TOKEN" || failure.code === "USER_NOT_FOUND") setLinkFailed(true);
+      else setError(failure.message ?? "Couldn't change the password. Try again.");
+    } catch {
+      setError("Couldn't reach the server. Check your connection and try again."); // The request never completed.
+    }
+    running.current = false;
+    setBusy(false);
+  };
+
+  return { error, busy, linkFailed, onSubmit };
+}
+",
   "src/components/auth/use-sign-out.ts": ""use client";
 
 import { useRouter } from "next/navigation";
@@ -5765,153 +6697,6 @@ export function useSignOut(onError: (message: string) => void) {
     }
   };
   return { pending, signOut };
-}
-",
-  "src/components/auth/use-verification-panel.ts": ""use client";
-
-import { useEffect, useRef } from "react";
-import type { PendingVerification } from "./use-pending-verification";
-import { useResendVerification } from "./use-resend-verification";
-
-/** The email goes between \`before\` and \`after\`. */
-const COPY = {
-  "signed-up": {
-    title: "Check your inbox",
-    // Sign-up answers the same when the address already has an account, and mails nothing: said to everyone.
-    before: "If",
-    after: " doesn't have an account yet, we sent it a link. Open it to verify your address, then sign in.",
-    hint: "Nothing after a few minutes? Check your spam folder, or sign in: if the address isn't verified yet, you can ask for a new link there.",
-    back: "Use another email",
-  },
-  unverified: {
-    title: "Verify your email",
-    before: "You can sign in once you've verified",
-    after: ". Open the link we sent there, or ask for a new one.",
-    hint: "Nothing in your inbox? Check your spam folder.",
-    back: "Back to sign in",
-  },
-} as const;
-
-// The server never says whether it sent one (src/lib/auth.ts): it skips an address past its limit.
-const REQUESTED =
-  "Request received. A new link should arrive in a few minutes. We limit how many we send: if you've asked several times, use the latest one.";
-
-/** Shown under \`next dev\` only (NODE_ENV is fixed at build time). */
-const DEV_HINT =
-  process.env.NODE_ENV === "development"
-    ? "Development: without RESEND_API_KEY no email is sent. The link is in the terminal running the dev server."
-    : null;
-
-/** Everything the "check your inbox" panel does; verification.tsx only draws it with your UI library. */
-export function useVerificationPanel({ email, reason }: PendingVerification) {
-  const { status, error, resend } = useResendVerification();
-  const copy = { ...COPY[reason], devHint: DEV_HINT };
-  const heading = useRef<HTMLHeadingElement>(null);
-
-  // The panel replaced the form and its focused button: move focus here, so screen readers read it out.
-  useEffect(() => {
-    heading.current?.focus();
-  }, []);
-
-  return {
-    copy,
-    heading,
-    // Never right after a sign-up: the address may have an unverified account someone else made, with their own
-    // password. A new link would have its owner verify that account for them. A refused sign-in proves the password.
-    canResend: reason === "unverified",
-    sending: status === "sending",
-    message: status === "sent" ? REQUESTED : error,
-    failed: status === "error",
-    resend: () => resend(email),
-  };
-}
-",
-  "src/components/auth/verification.tsx": ""use client";
-
-import { LoaderCircleIcon } from "lucide-react";
-import Link from "next/link";
-import type { PendingVerification } from "@/components/auth/use-pending-verification";
-import { useVerificationPanel } from "@/components/auth/use-verification-panel";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { VERIFICATION_NOTICE, type VerificationResult } from "@/lib/email/verification-result";
-
-const LINK =
-  "rounded-sm text-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary";
-
-type PanelProps = Readonly<{ pending: PendingVerification; onBack: () => void }>;
-
-/** In place of the form while an email waits to be verified: what to do, and after a refused sign-in a button for a new link. */
-export function VerificationPanel({ pending, onBack }: PanelProps) {
-  const { copy, heading, canResend, sending, message, failed, resend } = useVerificationPanel(pending);
-
-  return (
-    // Not centred like the form: the resend message would push its button away from the pointer.
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col px-4 pt-[15dvh] pb-12">
-      <Card>
-        <CardHeader className="gap-0">
-          <CardTitle>
-            <h1 ref={heading} tabIndex={-1} className="text-2xl outline-none">
-              {copy.title}
-            </h1>
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-3 text-sm">
-          <p>
-            {copy.before} <strong className="wrap-anywhere">{pending.email}</strong>
-            {copy.after}
-          </p>
-          <p className="text-muted-foreground">{copy.hint}</p>
-          {copy.devHint ? <p className="text-muted-foreground">{copy.devHint}</p> : null}
-        </CardContent>
-        <CardFooter className="flex flex-col items-start gap-4">
-          {canResend ? (
-            <div>
-              {/* Busy: still focusable (aria-disabled, not disabled), so keyboard focus stays here. */}
-              <Button
-                type="button"
-                variant="outline"
-                aria-busy={sending || undefined}
-                aria-disabled={sending || undefined}
-                className="aria-busy:cursor-wait aria-busy:hover:bg-background aria-busy:hover:text-foreground dark:aria-busy:hover:bg-input/30"
-                onClick={resend}
-              >
-                {sending ? <LoaderCircleIcon className="animate-spin" aria-hidden="true" /> : null}
-                Send a new link
-              </Button>
-              {/* Always rendered: screen readers announce text that changes in it, not a region that appears with it. */}
-              <p
-                aria-live="polite"
-                className={\`text-sm not-empty:mt-3 \${failed ? "text-destructive" : "text-foreground"}\`}
-              >
-                {message}
-              </p>
-            </div>
-          ) : null}
-          <p className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
-            {pending.reason === "signed-up" ? (
-              <Link href="/sign-in" className={LINK}>
-                Sign in
-              </Link>
-            ) : null}
-            <button type="button" onClick={onBack} className={\`cursor-pointer \${LINK}\`}>
-              {copy.back}
-            </button>
-          </p>
-        </CardFooter>
-      </Card>
-    </main>
-  );
-}
-
-/** On the sign-in page, after opening a verification link: verified, or why not. */
-export function VerificationNotice({ result }: Readonly<{ result: VerificationResult }>) {
-  const colors = result === "verified" ? "bg-muted text-foreground" : "border-destructive/50 text-destructive";
-  return (
-    <p role="status" className={\`rounded-md border px-3 py-2 text-sm \${colors}\`}>
-      {VERIFICATION_NOTICE[result]}
-    </p>
-  );
 }
 ",
   "src/components/toast-demo.tsx": ""use client";
@@ -6100,7 +6885,7 @@ export async function register() {
 export const authClient = createAuthClient();
 ",
   "src/lib/auth-env.test.ts": "import { afterEach, describe, expect, it, vi } from "vitest";
-import { assertAuthEnv, authEnvProblems } from "./auth-env";
+import { assertAuthEnv, authEnvProblems, mayWriteResetLink } from "./auth-env";
 
 // The checks that stop a production server from starting with unsafe auth settings (src/instrumentation.ts runs them).
 // Keep these passing when you change auth-env.ts: each one is a way to deploy an app anyone can break into.
@@ -6157,6 +6942,27 @@ describe("authEnvProblems", () => {
   });
 });
 
+// A reset link in a deployed app's log hands any account to whoever reads the logs.
+describe("mayWriteResetLink", () => {
+  it.each([
+    ["deployed without an email provider", DEPLOYED, true, false],
+    ["deployed with one", { ...DEPLOYED, RESEND_API_KEY: "re_x" }, true, true],
+    ["a blank key", { ...DEPLOYED, RESEND_API_KEY: "  " }, true, false],
+    ["a production run on this machine", { ...DEPLOYED, BETTER_AUTH_URL: "http://localhost:3000" }, true, true],
+    [
+      "a hostname that only starts with localhost",
+      { ...DEPLOYED, BETTER_AUTH_URL: "http://localhost.evil.example" },
+      true,
+      false,
+    ],
+    ["no URL", { ...DEPLOYED, BETTER_AUTH_URL: "" }, true, false],
+    ["next dev", { ...DEPLOYED, NODE_ENV: "development" as const }, false, true],
+    ["a production build started with another NODE_ENV", { ...DEPLOYED, NODE_ENV: "test" as const }, true, false],
+  ])("%s", (_case, env, production, expected) => {
+    expect(mayWriteResetLink(env, production)).toBe(expected);
+  });
+});
+
 describe("assertAuthEnv", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -6170,7 +6976,7 @@ describe("assertAuthEnv", () => {
 });
 ",
   "src/lib/auth-env.ts": "import { findInvalidTrustedProxies, normalizeIP } from "@better-auth/core/utils/ip";
-import { emailEnvProblems } from "./email/send-email";
+import { emailEnvProblems, sendsEmail } from "./email/send-email";
 
 /** A comma-separated variable as a list: undefined when it holds nothing but blanks and commas. */
 export const list = (value: string | undefined) => {
@@ -6228,6 +7034,18 @@ const LOCALHOST = new Set(["localhost", "127.0.0.1", "[::1]"]);
 function isLocalURL(value: string | undefined): boolean {
   const url = value && URL.canParse(value) ? new URL(value) : undefined;
   return url?.protocol === "http:" && LOCALHOST.has(url.hostname);
+}
+
+/**
+ * Whether a password reset link may go out: by email, or to the log of a server on your own machine. In the log of a
+ * deployed app, anyone who reads the logs could ask for a reset of any account and take it over.
+ */
+export function mayWriteResetLink(
+  env: NodeJS.ProcessEnv = process.env,
+  // Written out: Next fixes it at build time, so NODE_ENV=staging on a production build doesn't turn printing on.
+  production: boolean = process.env.NODE_ENV === "production",
+): boolean {
+  return sendsEmail(env) || !production || isLocalURL(env.BETTER_AUTH_URL);
 }
 
 /** Whether a URL points at this machine, over http or https (a local TLS proxy). */
@@ -6620,11 +7438,12 @@ import { nextCookies } from "better-auth/next-js";
 import { after } from "next/server";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import { assertAuthEnv, devBaseURL, list } from "./auth-env";
+import { assertAuthEnv, devBaseURL, list, mayWriteResetLink } from "./auth-env";
 import { cappedProfile, cappedSession, oauthStartProblem, profileProblem, withoutIdToken } from "./auth-hooks";
 import { onlyAuthEndpoints } from "./auth-rate-limit";
-import { type CapAdapter, emailCaps, sendQueue } from "./email/email-limits";
-import { sendEmail } from "./email/send-email";
+import { type CapAdapter, type EmailKind, emailCaps, sendQueue } from "./email/email-limits";
+import { passwordResetEmail } from "./email/password-reset-email";
+import { type Email, sendEmail } from "./email/send-email";
 import { verificationEmail } from "./email/verification-email";
 import { socialProviders } from "./oauth";
 
@@ -6647,21 +7466,51 @@ const requestLimits = createAuthMiddleware(async (ctx) => {
   if (problem) throw new APIError("UNPROCESSABLE_ENTITY", { message: problem });
 });
 
-// Verification emails: a few at a time, the rest wait (or are dropped past 100): src/lib/email/email-limits.ts.
+// Emails: a few at a time, the rest wait (or are dropped past 100): src/lib/email/email-limits.ts.
 const emailQueue = sendQueue({ concurrency: 5, maxPending: 100 });
 
-/** Mails the link unless the per-address or total limit is reached. Runs after the response; logs, never throws. */
-async function mailVerification(email: string, url: string) {
+/** Sends it unless the per-address or total limit is reached. Runs after the response; logs, never throws. */
+async function mail(kind: EmailKind, email: Email) {
   try {
     // The counters live in Better Auth's rate_limit table (its adapter: Postgres or SQLite alike).
     const { adapter } = await getAuth().$context;
-    if (!(await emailCaps(adapter as unknown as CapAdapter).allow(email))) {
-      console.warn("Verification email not sent: the limit for this address or for all addresses was reached.");
+    if (!(await emailCaps(adapter as unknown as CapAdapter).allow(kind, email.to))) {
+      console.warn("Email not sent: the limit for this address or for all addresses was reached.");
       return;
     }
-    await emailQueue(() => sendEmail(verificationEmail(email, url)));
+    await emailQueue(() => sendEmail(email));
   } catch (error) {
-    console.error(\`Verification email not sent: \${error instanceof Error ? error.message : String(error)}\`);
+    console.error(\`Email not sent: \${error instanceof Error ? error.message : String(error)}\`);
+  }
+}
+
+/** Mails a reset link, unless it would be printed to a deployed app's log (src/lib/auth-env.ts). */
+async function mailPasswordReset(email: string, url: string) {
+  if (mayWriteResetLink()) return mail("password-reset", passwordResetEmail(email, url));
+  console.error("Password reset email not sent: set RESEND_API_KEY and EMAIL_FROM (README, Email).");
+}
+
+/**
+ * Whoever used a reset link reads that mailbox: the address is verified. This is also how an owner takes back an account
+ * someone else registered with their address: the reset replaced that password and ended its sessions.
+ */
+async function markVerified(userId: string) {
+  try {
+    await (await getAuth().$context).internalAdapter.updateUser(userId, { emailVerified: true });
+  } catch (error) {
+    // The password is already changed: the next sign-in offers a verification link instead.
+    console.error(\`Email not marked verified: \${error instanceof Error ? error.message : String(error)}\`);
+  }
+}
+
+/** Better Auth spends only the reset link that was used: the user's other ones, up to an hour old, stop working too. */
+async function dropResetLinks(userId: string) {
+  try {
+    const { adapter } = await getAuth().$context;
+    // A reset link's row holds the user's id as its value (its identifier is hashed).
+    await adapter.deleteMany({ model: "verification", where: [{ field: "value", value: userId }] });
+  } catch (error) {
+    console.error(\`Older reset links not deleted: \${error instanceof Error ? error.message : String(error)}\`);
   }
 }
 
@@ -6685,12 +7534,26 @@ function createAuth() {
     database: drizzleAdapter(db, { provider: "pg", schema }),
     // An email/password account signs in only once its email is verified. Better Auth then answers a sign-up for an
     // existing email exactly like a new one, so sign-up doesn't tell who has an account.
-    emailAndPassword: { enabled: true, requireEmailVerification: true },
+    emailAndPassword: {
+      enabled: true,
+      requireEmailVerification: true,
+      // Sent after the response, like the verification link below: the answer is the same for an unknown address.
+      sendResetPassword: async ({ user, url }) => {
+        after(() => mailPasswordReset(user.email, url));
+      },
+      // Whoever knew the old password is signed out everywhere.
+      revokeSessionsOnPasswordReset: true,
+      onPasswordReset: async ({ user }) => {
+        await Promise.all([markVerified(user.id), dropResetLinks(user.id)]);
+      },
+    },
+    // Reset tokens hashed: a database dump doesn't hand out working links.
+    verification: { storeIdentifier: { default: "plain", overrides: { "reset-password": "hashed" } } },
     emailVerification: {
       // Sent after the response (after()): the sign-up and resend answers never wait on, and can't be timed against,
       // the limits or the mail provider, and a skipped email answers like a sent one.
       sendVerificationEmail: async ({ user, url }) => {
-        after(() => mailVerification(user.email, url));
+        after(() => mail("verification", verificationEmail(user.email, url)));
       },
       // The link only verifies: it lands on /sign-in?verified=1 and the user signs in. A link that signed in would let
       // someone send you theirs and have you working in their account without noticing.
@@ -6727,9 +7590,13 @@ function createAuth() {
     rateLimit: {
       enabled: process.env.NODE_ENV === "production",
       storage: "database",
-      // The first matching rule applies. Resending a verification link mails whoever owns that address, so at most
-      // 3 per 10 minutes per client (Better Auth's own default: 3 per minute).
-      customRules: { "/send-verification-email": { window: 600, max: 3 }, "/**": countAuthEndpoints },
+      // The first matching rule applies. Verification and reset links mail whoever owns the address, so at most 3 of
+      // each per 10 minutes per client (Better Auth's own default: 3 per minute).
+      customRules: {
+        "/send-verification-email": { window: 600, max: 3 },
+        "/request-password-reset": { window: 600, max: 3 },
+        "/**": countAuthEndpoints,
+      },
     },
     advanced: {
       // Origin/CSRF checks and the callbackURL allow-list on in every production build: Better Auth's own default
@@ -6956,25 +7823,34 @@ describe("emailCaps", () => {
     let now = 1_000_000;
     const caps = emailCaps(memoryAdapter(), () => now);
     const sent = [];
-    for (let i = 0; i < 5; i++) sent.push(await caps.allow("ada@example.com"));
+    for (let i = 0; i < 5; i++) sent.push(await caps.allow("verification", "ada@example.com"));
     expect(sent).toEqual([true, true, true, false, false]);
-    expect(await caps.allow("bob@example.com")).toBe(true);
+    expect(await caps.allow("verification", "bob@example.com")).toBe(true);
     now += 10 * 60_000;
-    expect(await caps.allow("ada@example.com")).toBe(true);
+    expect(await caps.allow("verification", "ada@example.com")).toBe(true);
   });
 
   it("counts the address case-insensitively and stores no address, only a hash", async () => {
     const adapter = memoryAdapter();
     const caps = emailCaps(adapter, () => 0);
-    for (const email of ["Ada@Example.com", "ada@example.com", "ADA@EXAMPLE.COM"]) await caps.allow(email);
-    expect(await caps.allow("ada@example.com")).toBe(false);
+    for (const email of ["Ada@Example.com", "ada@example.com", "ADA@EXAMPLE.COM"])
+      await caps.allow("verification", email);
+    expect(await caps.allow("verification", "ada@example.com")).toBe(false);
     expect([...adapter.rows.keys()].join(" ")).not.toMatch(/ada|example/i);
+  });
+
+  it("counts reset and verification links apart: using up one leaves the other", async () => {
+    const caps = emailCaps(memoryAdapter(), () => 0);
+    for (let i = 0; i < 4; i++) await caps.allow("verification", "ada@example.com");
+    const resets = [];
+    for (let i = 0; i < 4; i++) resets.push(await caps.allow("password-reset", "ada@example.com"));
+    expect(resets).toEqual([true, true, true, false]);
   });
 
   it("stops every email once the app sent 30 in 10 minutes, whatever the addresses", async () => {
     const caps = emailCaps(memoryAdapter(), () => 0);
     const sent = [];
-    for (let i = 0; i < 32; i++) sent.push(await caps.allow(\`user\${i}@example.com\`));
+    for (let i = 0; i < 32; i++) sent.push(await caps.allow("verification", \`user\${i}@example.com\`));
     expect(sent.filter(Boolean)).toHaveLength(30);
     expect(sent.slice(30)).toEqual([false, false]);
   });
@@ -7027,13 +7903,19 @@ describe("sendQueue", () => {
 
 /**
  * Limits on what the app mails, whoever asks. Better Auth limits requests per client IP, and IPs are cheap to rotate:
- * without these, the resend endpoint could mail one person without end, and sign-up could mail any number of
+ * without these, the resend and reset endpoints could mail one person without end, and sign-up could mail any number of
  * strangers through your Resend account (its bill, your domain's reputation). Both run after the response
  * (src/lib/auth.ts): a skipped email answers exactly like a sent one.
  */
 
-/** Per address: what the resend button allows. For everyone together: generous for real sign-ups, small for abuse. */
+/** Per address and kind: what the resend button allows. For everyone together: generous for real sign-ups, small for abuse. */
 export const EMAIL_LIMITS = { perAddress: 3, total: 30, windowMs: 10 * 60_000 } as const;
+
+/**
+ * Counted apart: anyone can have verification links sent to an unverified address, which must not use up the reset link
+ * its owner asks for.
+ */
+export type EmailKind = "verification" | "password-reset";
 
 type Where = { field: string; value: unknown; operator?: "gt" | "lt" | "lte" }[];
 type Row = { key: string; count: number; lastRequest: number | bigint };
@@ -7052,8 +7934,8 @@ export type CapAdapter = Readonly<{
 
 const MODEL = "rateLimit";
 /** Better Auth deletes rate_limit rows idle longer than its longest window (10 minutes): the same window here. */
-const addressKey = (email: string) =>
-  \`email-cap:address:\${createHash("sha256").update(email.trim().toLowerCase()).digest("hex")}\`;
+const addressKey = (kind: EmailKind, email: string) =>
+  \`email-cap:\${kind}:\${createHash("sha256").update(email.trim().toLowerCase()).digest("hex")}\`;
 const TOTAL_KEY = "email-cap:total";
 
 /**
@@ -7105,9 +7987,9 @@ export function emailCaps(adapter: CapAdapter, clock: () => number = Date.now) {
   };
 
   return {
-    /** Whether an email to \`email\` may go out now; counts it if so. */
-    allow: async (email: string) =>
-      (await consume(addressKey(email), EMAIL_LIMITS.perAddress)) && consume(TOTAL_KEY, EMAIL_LIMITS.total),
+    /** Whether an email of this kind to \`email\` may go out now; counts it if so. */
+    allow: async (kind: EmailKind, email: string) =>
+      (await consume(addressKey(kind, email), EMAIL_LIMITS.perAddress)) && consume(TOTAL_KEY, EMAIL_LIMITS.total),
   };
 }
 
@@ -7148,7 +8030,49 @@ export function sendQueue(
   };
 }
 ",
+  "src/lib/email/link-email.ts": "import type { Email } from "./send-email";
+
+const escapeHtml = (value: string) =>
+  value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+
+type LinkEmail = Readonly<{ to: string; subject: string; intro: string; url: string; outro: string }>;
+
+/**
+ * An email that is one link. Only the link comes from the request (Better Auth builds it from BETTER_AUTH_URL); the
+ * user's name isn't used, so nothing a stranger types at sign-up ends up in someone's inbox.
+ */
+export function linkEmail({ to, subject, intro, url, outro }: LinkEmail): Email {
+  const link = escapeHtml(url);
+  return {
+    to,
+    subject,
+    text: \`\${intro}\\n\\n\${url}\\n\\n\${outro}\`,
+    html: \`<p>\${escapeHtml(intro)}</p><p><a href="\${link}">\${link}</a></p><p>\${escapeHtml(outro)}</p>\`,
+  };
+}
+",
+  "src/lib/email/password-reset-email.ts": "import { linkEmail } from "./link-email";
+import type { Email } from "./send-email";
+
+/** The "choose a new password" message, sent from /forgot-password. */
+export function passwordResetEmail(to: string, url: string): Email {
+  return linkEmail({
+    to,
+    subject: "Choose a new password",
+    intro: "Open this link to choose a new password:",
+    url,
+    outro:
+      "The link works once and expires in 1 hour. If you didn't ask for it, ignore this email: your password stays the same.",
+  });
+}
+",
   "src/lib/email/send-email.test.ts": "import { describe, expect, it, vi } from "vitest";
+import { passwordResetEmail } from "./password-reset-email";
 import {
   consoleSender,
   type Email,
@@ -7242,6 +8166,17 @@ describe("verificationEmail", () => {
   });
 });
 
+describe("passwordResetEmail", () => {
+  it("links to the URL, escaped in the HTML, and says what to do if you didn't ask", () => {
+    const url = 'https://app.example.com/api/auth/reset-password/abc?callbackURL=%2F"><script>';
+    const email = passwordResetEmail("ada@example.com", url);
+    expect(email.text).toContain(url);
+    expect(email.text).toContain("If you didn't ask for it");
+    expect(email.html).toContain("callbackURL=%2F&quot;&gt;&lt;script&gt;");
+    expect(email.html).not.toContain("<script>");
+  });
+});
+
 describe("emailEnvProblems", () => {
   it("accepts no Resend key (the log is used) and a key with a sender", () => {
     expect(emailEnvProblems({})).toEqual([]);
@@ -7263,7 +8198,7 @@ describe("emailEnvProblems", () => {
 });
 
 describe("emailNotice", () => {
-  it("warns in production when emails only go to the log, since the links in it sign people in", () => {
+  it("warns in production when emails only go to the log, since whoever reads it can use the links", () => {
     expect(emailNotice({}, true)).toMatch(/RESEND_API_KEY/);
     expect(emailNotice({ RESEND_API_KEY: "re_x", EMAIL_FROM: "hello@app.example.com" }, true)).toBeUndefined();
   });
@@ -7346,58 +8281,29 @@ export function emailEnvProblems(env: EmailEnv): string[] {
       ];
 }
 
+/** Whether emails leave this server; without a provider they are printed to its log. */
+export const sendsEmail = (env: EmailEnv = process.env): boolean => resendKey(env) !== "";
+
 /** What src/instrumentation.ts prints at startup about email, if anything. */
 export function emailNotice(env: EmailEnv, production: boolean): string | undefined {
   if (resendKey(env)) return undefined;
   return production
-    ? "RESEND_API_KEY isn't set: verification links are printed to this server log instead of emailed. Anyone who can read the log can use them to verify an address that isn't theirs. Set RESEND_API_KEY and EMAIL_FROM (README, Email)."
-    : "Emails (verification links) are printed to this log: RESEND_API_KEY isn't set.";
+    ? "RESEND_API_KEY isn't set: verification links are printed to this server log instead of emailed. Anyone who can read the log can use them to verify an address that isn't theirs. Password reset links are printed only when BETTER_AUTH_URL is on localhost, otherwise not sent at all. Set RESEND_API_KEY and EMAIL_FROM (README, Email)."
+    : "Emails (verification and password reset links) are printed to this log: RESEND_API_KEY isn't set.";
 }
 ",
-  "src/lib/email/verification-email.ts": "import type { Email } from "./send-email";
+  "src/lib/email/verification-email.ts": "import { linkEmail } from "./link-email";
+import type { Email } from "./send-email";
 
-const escapeHtml = (value: string) =>
-  value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-
-/**
- * The "verify your email" message. Only the link comes from the request (Better Auth builds it from BETTER_AUTH_URL);
- * the user's name isn't used, so nothing a stranger types at sign-up ends up in someone's inbox.
- */
+/** The "verify your email" message, sent at sign-up and from the "send a new link" button. */
 export function verificationEmail(to: string, url: string): Email {
-  const link = escapeHtml(url);
-  return {
+  return linkEmail({
     to,
     subject: "Verify your email address",
-    text: \`Open this link to verify your email address and sign in:\\n\\n\${url}\\n\\nThe link expires in 1 hour. If you didn't create an account, ignore this email.\`,
-    html: \`<p>Open this link to verify your email address and sign in:</p><p><a href="\${link}">\${link}</a></p><p>The link expires in 1 hour. If you didn't create an account, ignore this email.</p>\`,
-  };
-}
-",
-  "src/lib/email/verification-result.ts": "/** How a verification link went: it lands on /sign-in?verified=1, with &error=<code> when it failed. */
-export type VerificationResult = "verified" | "expired" | "invalid";
-
-/** What the sign-in page says. A new link needs the account's password: signing in offers it (use-verification-panel.ts). */
-export const VERIFICATION_NOTICE: Readonly<Record<VerificationResult, string>> = {
-  verified: "Your email is verified. Sign in to continue.",
-  expired: "That link has expired. Sign in to get a new one.",
-  invalid: "That link isn't valid. Sign in to get a new one.",
-};
-
-/**
- * Reads the page's query. Anyone can write that URL, so its text is never shown: only Better Auth's code for an
- * expired link is told apart, and every other error is "invalid".
- */
-export function verificationResult(
-  query: Readonly<Record<string, string | string[] | undefined>>,
-): VerificationResult | undefined {
-  if (query.verified !== "1") return undefined;
-  if (query.error === undefined) return "verified";
-  return query.error === "TOKEN_EXPIRED" ? "expired" : "invalid";
+    intro: "Open this link to verify your email address, then sign in:",
+    url,
+    outro: "The link expires in 1 hour. If you didn't create an account, ignore this email.",
+  });
 }
 ",
   "src/lib/oauth.ts": "/**
@@ -7436,6 +8342,31 @@ export const socialProviders = configured;
 /** The providers to offer on the sign-in and sign-up pages. */
 export function enabledProviders(): OAuthProvider[] {
   return Object.keys(configured()) as OAuthProvider[];
+}
+",
+  "src/lib/sign-in-notice.ts": "/**
+ * What the sign-in page says when another page or an emailed link sent you there: a verification link lands on
+ * /sign-in?verified=1, with &error=<code> when it failed, a changed password on /sign-in?reset=1.
+ */
+export type SignInNotice = "verified" | "expired" | "invalid" | "password-changed";
+
+/** A new verification link needs the account's password: signing in offers it (use-inbox-panel.ts). */
+export const SIGN_IN_NOTICE: Readonly<Record<SignInNotice, string>> = {
+  verified: "Your email is verified. Sign in to continue.",
+  expired: "That link has expired. Sign in to get a new one.",
+  invalid: "That link isn't valid. Sign in to get a new one.",
+  "password-changed": "Your password is changed and every device is signed out. Sign in with the new one.",
+};
+
+/**
+ * Reads the page's query. Anyone can write that URL, so its text is never shown: only Better Auth's code for an
+ * expired link is told apart, and every other error is "invalid".
+ */
+export function signInNotice(query: Readonly<Record<string, string | string[] | undefined>>): SignInNotice | undefined {
+  if (query.reset === "1") return "password-changed";
+  if (query.verified !== "1") return undefined;
+  if (query.error === undefined) return "verified";
+  return query.error === "TOKEN_EXPIRED" ? "expired" : "invalid";
 }
 ",
   "src/lib/site.ts": "import packageJson from "../../package.json";
@@ -7502,6 +8433,8 @@ exports[`golden: the default stack with shadcn/ui > produces exactly this file l
   "package.json",
   "postcss.config.mjs",
   "public/robots.txt",
+  "src/app/(auth)/forgot-password/page.tsx",
+  "src/app/(auth)/reset-password/page.tsx",
   "src/app/(auth)/sign-in/page.tsx",
   "src/app/(auth)/sign-up/page.tsx",
   "src/app/api/auth/[...all]/route.ts",
@@ -7510,14 +8443,21 @@ exports[`golden: the default stack with shadcn/ui > produces exactly this file l
   "src/app/layout.tsx",
   "src/app/page.tsx",
   "src/components/auth/auth-form.tsx",
+  "src/components/auth/auth-notice.tsx",
+  "src/components/auth/auth-panel.tsx",
   "src/components/auth/auth-status.tsx",
+  "src/components/auth/forgot-password-form.tsx",
+  "src/components/auth/inbox-panel.tsx",
+  "src/components/auth/reset-password-form.tsx",
   "src/components/auth/sign-out-button.tsx",
   "src/components/auth/use-auth-form.ts",
-  "src/components/auth/use-pending-verification.ts",
+  "src/components/auth/use-forgot-password.ts",
+  "src/components/auth/use-inbox-panel.ts",
+  "src/components/auth/use-panel-heading.ts",
+  "src/components/auth/use-pending-email.ts",
   "src/components/auth/use-resend-verification.ts",
+  "src/components/auth/use-reset-password.ts",
   "src/components/auth/use-sign-out.ts",
-  "src/components/auth/use-verification-panel.ts",
-  "src/components/auth/verification.tsx",
   "src/components/toast-demo.tsx",
   "src/components/ui/button.tsx",
   "src/components/ui/card.tsx",
@@ -7538,11 +8478,13 @@ exports[`golden: the default stack with shadcn/ui > produces exactly this file l
   "src/lib/dev-loopback.ts",
   "src/lib/email/email-limits.test.ts",
   "src/lib/email/email-limits.ts",
+  "src/lib/email/link-email.ts",
+  "src/lib/email/password-reset-email.ts",
   "src/lib/email/send-email.test.ts",
   "src/lib/email/send-email.ts",
   "src/lib/email/verification-email.ts",
-  "src/lib/email/verification-result.ts",
   "src/lib/oauth.ts",
+  "src/lib/sign-in-notice.ts",
   "src/lib/site.ts",
   "src/lib/utils.ts",
   "tsconfig.json",

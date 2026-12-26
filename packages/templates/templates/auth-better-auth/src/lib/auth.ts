@@ -5,11 +5,12 @@ import { APIError, createAuthMiddleware } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
 import { after } from "next/server";
 // forge:slot auth-db-imports
-import { assertAuthEnv, devBaseURL, list } from "./auth-env";
+import { assertAuthEnv, devBaseURL, list, mayWriteResetLink } from "./auth-env";
 import { cappedProfile, cappedSession, oauthStartProblem, profileProblem, withoutIdToken } from "./auth-hooks";
 import { onlyAuthEndpoints } from "./auth-rate-limit";
-import { type CapAdapter, emailCaps, sendQueue } from "./email/email-limits";
-import { sendEmail } from "./email/send-email";
+import { type CapAdapter, type EmailKind, emailCaps, sendQueue } from "./email/email-limits";
+import { passwordResetEmail } from "./email/password-reset-email";
+import { type Email, sendEmail } from "./email/send-email";
 import { verificationEmail } from "./email/verification-email";
 import { socialProviders } from "./oauth";
 
@@ -32,21 +33,51 @@ const requestLimits = createAuthMiddleware(async (ctx) => {
   if (problem) throw new APIError("UNPROCESSABLE_ENTITY", { message: problem });
 });
 
-// Verification emails: a few at a time, the rest wait (or are dropped past 100): src/lib/email/email-limits.ts.
+// Emails: a few at a time, the rest wait (or are dropped past 100): src/lib/email/email-limits.ts.
 const emailQueue = sendQueue({ concurrency: 5, maxPending: 100 });
 
-/** Mails the link unless the per-address or total limit is reached. Runs after the response; logs, never throws. */
-async function mailVerification(email: string, url: string) {
+/** Sends it unless the per-address or total limit is reached. Runs after the response; logs, never throws. */
+async function mail(kind: EmailKind, email: Email) {
   try {
     // The counters live in Better Auth's rate_limit table (its adapter: Postgres or SQLite alike).
     const { adapter } = await getAuth().$context;
-    if (!(await emailCaps(adapter as unknown as CapAdapter).allow(email))) {
-      console.warn("Verification email not sent: the limit for this address or for all addresses was reached.");
+    if (!(await emailCaps(adapter as unknown as CapAdapter).allow(kind, email.to))) {
+      console.warn("Email not sent: the limit for this address or for all addresses was reached.");
       return;
     }
-    await emailQueue(() => sendEmail(verificationEmail(email, url)));
+    await emailQueue(() => sendEmail(email));
   } catch (error) {
-    console.error(`Verification email not sent: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`Email not sent: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/** Mails a reset link, unless it would be printed to a deployed app's log (src/lib/auth-env.ts). */
+async function mailPasswordReset(email: string, url: string) {
+  if (mayWriteResetLink()) return mail("password-reset", passwordResetEmail(email, url));
+  console.error("Password reset email not sent: set RESEND_API_KEY and EMAIL_FROM (README, Email).");
+}
+
+/**
+ * Whoever used a reset link reads that mailbox: the address is verified. This is also how an owner takes back an account
+ * someone else registered with their address: the reset replaced that password and ended its sessions.
+ */
+async function markVerified(userId: string) {
+  try {
+    await (await getAuth().$context).internalAdapter.updateUser(userId, { emailVerified: true });
+  } catch (error) {
+    // The password is already changed: the next sign-in offers a verification link instead.
+    console.error(`Email not marked verified: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/** Better Auth spends only the reset link that was used: the user's other ones, up to an hour old, stop working too. */
+async function dropResetLinks(userId: string) {
+  try {
+    const { adapter } = await getAuth().$context;
+    // A reset link's row holds the user's id as its value (its identifier is hashed).
+    await adapter.deleteMany({ model: "verification", where: [{ field: "value", value: userId }] });
+  } catch (error) {
+    console.error(`Older reset links not deleted: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
@@ -70,12 +101,26 @@ function createAuth() {
     // forge:slot auth-database
     // An email/password account signs in only once its email is verified. Better Auth then answers a sign-up for an
     // existing email exactly like a new one, so sign-up doesn't tell who has an account.
-    emailAndPassword: { enabled: true, requireEmailVerification: true },
+    emailAndPassword: {
+      enabled: true,
+      requireEmailVerification: true,
+      // Sent after the response, like the verification link below: the answer is the same for an unknown address.
+      sendResetPassword: async ({ user, url }) => {
+        after(() => mailPasswordReset(user.email, url));
+      },
+      // Whoever knew the old password is signed out everywhere.
+      revokeSessionsOnPasswordReset: true,
+      onPasswordReset: async ({ user }) => {
+        await Promise.all([markVerified(user.id), dropResetLinks(user.id)]);
+      },
+    },
+    // Reset tokens hashed: a database dump doesn't hand out working links.
+    verification: { storeIdentifier: { default: "plain", overrides: { "reset-password": "hashed" } } },
     emailVerification: {
       // Sent after the response (after()): the sign-up and resend answers never wait on, and can't be timed against,
       // the limits or the mail provider, and a skipped email answers like a sent one.
       sendVerificationEmail: async ({ user, url }) => {
-        after(() => mailVerification(user.email, url));
+        after(() => mail("verification", verificationEmail(user.email, url)));
       },
       // The link only verifies: it lands on /sign-in?verified=1 and the user signs in. A link that signed in would let
       // someone send you theirs and have you working in their account without noticing.
@@ -112,9 +157,13 @@ function createAuth() {
     rateLimit: {
       enabled: process.env.NODE_ENV === "production",
       storage: "database",
-      // The first matching rule applies. Resending a verification link mails whoever owns that address, so at most
-      // 3 per 10 minutes per client (Better Auth's own default: 3 per minute).
-      customRules: { "/send-verification-email": { window: 600, max: 3 }, "/**": countAuthEndpoints },
+      // The first matching rule applies. Verification and reset links mail whoever owns the address, so at most 3 of
+      // each per 10 minutes per client (Better Auth's own default: 3 per minute).
+      customRules: {
+        "/send-verification-email": { window: 600, max: 3 },
+        "/request-password-reset": { window: 600, max: 3 },
+        "/**": countAuthEndpoints,
+      },
     },
     advanced: {
       // Origin/CSRF checks and the callbackURL allow-list on in every production build: Better Auth's own default

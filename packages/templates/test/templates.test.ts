@@ -687,7 +687,11 @@ describe("production: migrations on deploy, rate limits in the database", () => 
     expect(auth).toMatch(/rateLimit: \{\s*enabled: process\.env\.NODE_ENV === "production",\s*storage: "database",/);
     // The resend rule first: Better Auth applies the first key that matches.
     expect(auth).toContain(
-      'customRules: { "/send-verification-email": { window: 600, max: 3 }, "/**": countAuthEndpoints }',
+      `customRules: {
+        "/send-verification-email": { window: 600, max: 3 },
+        "/request-password-reset": { window: 600, max: 3 },
+        "/**": countAuthEndpoints,
+      },`,
     );
     expect(auth).toContain("requireEmailVerification: true");
     // The link must not sign in: a link an attacker mails would sign the victim into the attacker's account.

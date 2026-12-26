@@ -95,7 +95,7 @@ function layout(f: Facts): string {
     `\`${web}src/lib\`: code shared by pages and route handlers.`,
     dbPlace(f),
     f.hasAuth &&
-      `\`${web}src/lib/auth.ts\`: Better Auth on the server; \`${web}src/lib/auth-client.ts\`: in client components; \`${web}src/components/auth\`: the forms and their hooks; \`${web}src/app/(auth)\`: the sign-in and sign-up pages.`,
+      `\`${web}src/lib/auth.ts\`: Better Auth on the server; \`${web}src/lib/auth-client.ts\`: in client components; \`${web}src/components/auth\`: the forms and their hooks; \`${web}src/app/(auth)\`: the sign-in, sign-up and password reset pages.`,
     (f.hasDb || f.hasAuth || f.apiServer) &&
       "`.env.example`: every environment variable the project reads, with example values. Add new ones there too; the real values go in `.env` at the repository root.",
   ]);
@@ -127,7 +127,7 @@ function authRules(f: Facts): (string | false)[] {
     f.apiServer &&
       "`apps/api` doesn't read sessions: put endpoints that need a signed-in user in the web app (route handlers or server actions), or add session checks to the API before it serves them.",
     `In production the app refuses to start with unsafe auth settings (\`${lib}/auth-env.ts\`, run by \`${f.web}src/instrumentation.ts\`). Fix the environment; don't loosen the checks.`,
-    `Keep \`requireEmailVerification: true\` and \`autoSignInAfterVerification: false\` in \`${lib}/auth.ts\`: without them, a GitHub or Google sign-in could take over an unverified account, and a verification link could sign someone into an attacker's account.`,
+    `Keep \`requireEmailVerification: true\` and \`autoSignInAfterVerification: false\` in \`${lib}/auth.ts\`: without them, a GitHub or Google sign-in could take over an unverified account, and a verification link could sign someone into an attacker's account. Keep \`revokeSessionsOnPasswordReset: true\` too: a new password must sign out whoever had the old one.`,
     `The rate and size limits (\`${lib}/auth-rate-limit.ts\`, \`${lib}/auth-hooks.ts\`, \`${lib}/body-limit.ts\`, \`${lib}/email/email-limits.ts\`) are deliberate. Keep them, and give new public endpoints limits of their own.`,
   ];
 }

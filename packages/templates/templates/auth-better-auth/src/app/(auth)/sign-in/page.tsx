@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import { AuthForm } from "@/components/auth/auth-form";
-import { verificationResult } from "@/lib/email/verification-result";
 import { enabledProviders } from "@/lib/oauth";
+import { signInNotice } from "@/lib/sign-in-notice";
 
 export const metadata: Metadata = { title: "Sign in" };
 
@@ -15,8 +15,8 @@ export default async function SignInPage({ searchParams }: Props) {
     <AuthForm
       mode="sign-in"
       providers={enabledProviders()}
-      // A verification link lands here (VERIFIED_URL in use-auth-form.ts).
-      verification={verificationResult(await searchParams)}
+      // Verification links and a changed password land here.
+      notice={signInNotice(await searchParams)}
     />
   );
 }

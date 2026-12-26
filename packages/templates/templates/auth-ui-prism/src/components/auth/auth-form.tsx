@@ -1,8 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { AuthNotice } from "@/components/auth/auth-notice";
+import { AUTH_LINK } from "@/components/auth/auth-panel";
+import { InboxPanel } from "@/components/auth/inbox-panel";
 import { type AuthFormProps, PROVIDER_LABELS, useAuthForm } from "@/components/auth/use-auth-form";
-import { VerificationNotice, VerificationPanel } from "@/components/auth/verification";
 import {
   Button,
   Card,
@@ -17,12 +19,11 @@ import {
   Input,
 } from "@/components/ui";
 
-export function AuthForm({ mode, providers, verification }: AuthFormProps) {
-  const { copy, error, busy, pendingVerification, lastEmail, emailField, startOver, onSocial, onSubmit } =
-    useAuthForm(mode);
+export function AuthForm({ mode, providers, notice }: AuthFormProps) {
+  const { copy, error, busy, pendingEmail, lastEmail, emailField, startOver, onSocial, onSubmit } = useAuthForm(mode);
 
-  if (pendingVerification) {
-    return <VerificationPanel pending={pendingVerification} onBack={startOver} />;
+  if (pendingEmail) {
+    return <InboxPanel pending={pendingEmail} onBack={startOver} />;
   }
 
   return (
@@ -33,9 +34,9 @@ export function AuthForm({ mode, providers, verification }: AuthFormProps) {
           <CardDescription>{copy.description}</CardDescription>
         </CardHeader>
         {/* Out of date once a sign-in or sign-up was tried from here. */}
-        {verification && lastEmail === null ? (
+        {notice && lastEmail === null ? (
           <CardContent className="pb-0">
-            <VerificationNotice result={verification} />
+            <AuthNotice notice={notice} />
           </CardContent>
         ) : null}
         {providers.length > 0 ? (
@@ -92,9 +93,14 @@ export function AuthForm({ mode, providers, verification }: AuthFormProps) {
             <Button type="submit" loading={busy === "email"} disabled={busy !== null && busy !== "email"}>
               {copy.submit}
             </Button>
+            {mode === "sign-in" ? (
+              <Link href="/forgot-password" className={`text-prism-sm ${AUTH_LINK}`}>
+                Forgot your password?
+              </Link>
+            ) : null}
             <p className="text-prism-sm text-prism-muted-fg">
               {copy.switchText}{" "}
-              <Link href={copy.switchHref} className="text-prism-link underline">
+              <Link href={copy.switchHref} className={AUTH_LINK}>
                 {copy.switchLabel}
               </Link>
             </p>

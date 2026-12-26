@@ -39,25 +39,34 @@ describe("emailCaps", () => {
     let now = 1_000_000;
     const caps = emailCaps(memoryAdapter(), () => now);
     const sent = [];
-    for (let i = 0; i < 5; i++) sent.push(await caps.allow("ada@example.com"));
+    for (let i = 0; i < 5; i++) sent.push(await caps.allow("verification", "ada@example.com"));
     expect(sent).toEqual([true, true, true, false, false]);
-    expect(await caps.allow("bob@example.com")).toBe(true);
+    expect(await caps.allow("verification", "bob@example.com")).toBe(true);
     now += 10 * 60_000;
-    expect(await caps.allow("ada@example.com")).toBe(true);
+    expect(await caps.allow("verification", "ada@example.com")).toBe(true);
   });
 
   it("counts the address case-insensitively and stores no address, only a hash", async () => {
     const adapter = memoryAdapter();
     const caps = emailCaps(adapter, () => 0);
-    for (const email of ["Ada@Example.com", "ada@example.com", "ADA@EXAMPLE.COM"]) await caps.allow(email);
-    expect(await caps.allow("ada@example.com")).toBe(false);
+    for (const email of ["Ada@Example.com", "ada@example.com", "ADA@EXAMPLE.COM"])
+      await caps.allow("verification", email);
+    expect(await caps.allow("verification", "ada@example.com")).toBe(false);
     expect([...adapter.rows.keys()].join(" ")).not.toMatch(/ada|example/i);
+  });
+
+  it("counts reset and verification links apart: using up one leaves the other", async () => {
+    const caps = emailCaps(memoryAdapter(), () => 0);
+    for (let i = 0; i < 4; i++) await caps.allow("verification", "ada@example.com");
+    const resets = [];
+    for (let i = 0; i < 4; i++) resets.push(await caps.allow("password-reset", "ada@example.com"));
+    expect(resets).toEqual([true, true, true, false]);
   });
 
   it("stops every email once the app sent 30 in 10 minutes, whatever the addresses", async () => {
     const caps = emailCaps(memoryAdapter(), () => 0);
     const sent = [];
-    for (let i = 0; i < 32; i++) sent.push(await caps.allow(`user${i}@example.com`));
+    for (let i = 0; i < 32; i++) sent.push(await caps.allow("verification", `user${i}@example.com`));
     expect(sent.filter(Boolean)).toHaveLength(30);
     expect(sent.slice(30)).toEqual([false, false]);
   });

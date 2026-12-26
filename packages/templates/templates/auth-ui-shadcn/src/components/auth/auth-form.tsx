@@ -3,23 +3,24 @@
 import { LoaderCircleIcon } from "lucide-react";
 import Link from "next/link";
 import { useId } from "react";
+import { AuthNotice } from "@/components/auth/auth-notice";
+import { AUTH_LINK } from "@/components/auth/auth-panel";
+import { InboxPanel } from "@/components/auth/inbox-panel";
 import { type AuthFormProps, PROVIDER_LABELS, useAuthForm } from "@/components/auth/use-auth-form";
-import { VerificationNotice, VerificationPanel } from "@/components/auth/verification";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
-export function AuthForm({ mode, providers, verification }: AuthFormProps) {
-  const { copy, error, busy, pendingVerification, lastEmail, emailField, startOver, onSocial, onSubmit } =
-    useAuthForm(mode);
+export function AuthForm({ mode, providers, notice }: AuthFormProps) {
+  const { copy, error, busy, pendingEmail, lastEmail, emailField, startOver, onSocial, onSubmit } = useAuthForm(mode);
   const invalid = error !== null;
   // Unique per form: a page can hold two (a dialog and the page), and labels and the error must point at their own.
   const id = useId();
   const field = (name: string) => `${id}-${name}`;
 
-  if (pendingVerification) {
-    return <VerificationPanel pending={pendingVerification} onBack={startOver} />;
+  if (pendingEmail) {
+    return <InboxPanel pending={pendingEmail} onBack={startOver} />;
   }
 
   return (
@@ -32,9 +33,9 @@ export function AuthForm({ mode, providers, verification }: AuthFormProps) {
           <CardDescription>{copy.description}</CardDescription>
         </CardHeader>
         {/* Out of date once a sign-in or sign-up was tried from here. */}
-        {verification && lastEmail === null ? (
+        {notice && lastEmail === null ? (
           <CardContent>
-            <VerificationNotice result={verification} />
+            <AuthNotice notice={notice} />
           </CardContent>
         ) : null}
         {providers.length > 0 ? (
@@ -110,9 +111,14 @@ export function AuthForm({ mode, providers, verification }: AuthFormProps) {
               {busy === "email" ? <LoaderCircleIcon className="animate-spin" aria-hidden="true" /> : null}
               {copy.submit}
             </Button>
+            {mode === "sign-in" ? (
+              <Link href="/forgot-password" className={`text-sm ${AUTH_LINK}`}>
+                Forgot your password?
+              </Link>
+            ) : null}
             <p className="text-muted-foreground text-sm">
               {copy.switchText}{" "}
-              <Link href={copy.switchHref} className="text-primary underline underline-offset-4">
+              <Link href={copy.switchHref} className={AUTH_LINK}>
                 {copy.switchLabel}
               </Link>
             </p>

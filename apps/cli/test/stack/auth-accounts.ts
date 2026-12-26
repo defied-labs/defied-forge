@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { expect } from "vitest";
 import { authPost, sessionCookie } from "./http.js";
-import { base, serverLog, verificationLink } from "./servers.js";
+import { base, resetLink, serverLog, verificationLink } from "./servers.js";
 import { authIt, FAKE_GITHUB, MINUTES, PASSWORD } from "./stack.js";
 
 /** Sign-up, email verification, sign-in, the forms, and where OAuth sends you. */
@@ -147,7 +147,7 @@ export function authAccountTests(): void {
       // Better Auth's own default (3 per minute) would let it through again by now: this rule's window is 10 minutes.
       await new Promise((resolve) => setTimeout(resolve, 61_000));
       expect((await resend(email)).status).toBe(429);
-      // Sign-up + 2 resends = 3 emails to this address in 10 minutes (EMAIL_LIMITS.perAddress). Another IP gets the
+      // Sign-up + 2 resends = 3 verification links to this address in 10 minutes (EMAIL_LIMITS.perAddress). Another IP gets the
       // same 200, but the address gets no 4th email: changing IPs doesn't flood one inbox.
       const other = await authPost(
         base,
@@ -158,7 +158,10 @@ export function authAccountTests(): void {
       expect(other.status).toBe(200);
       await new Promise((resolve) => setTimeout(resolve, 2000));
       expect(serverLog.split(`Email to ${email} `)).toHaveLength(4);
-      expect(serverLog).toContain("Verification email not sent: the limit for this address");
+      expect(serverLog).toContain("Email not sent: the limit for this address");
+      // Reset links are counted apart: the owner still gets one after someone used up the verification links.
+      await authPost(base, "request-password-reset", { email }, { "x-forwarded-for": "198.18.6.8" });
+      expect(await resetLink(email)).toContain("/api/auth/reset-password/");
     },
     3 * MINUTES,
   );
