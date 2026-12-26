@@ -2,7 +2,6 @@ packages:
   - apps/*
   - packages/*
 catalog:
-  dotenv: ^17.4.2
   zod: 4.6.7
 # @inkjs/ui and ink-testing-library import react/ink without declaring them as peers,
 # so pnpm resolved the hoisted React (apps/web) and Ink crashed with "Invalid hook call".

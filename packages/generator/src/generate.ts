@@ -17,20 +17,20 @@ import {
 const GENERATED_NAMES = new Set(["package.json", ".env.example"]);
 
 /** Folder of each workspace, as a path prefix ("" or "apps/web/"). Single layout: everything at the root. */
-export function workspaceDirs(config: ProjectConfig): Readonly<Record<Workspace, string>> {
+function workspaceDirs(config: ProjectConfig): Readonly<Record<Workspace, string>> {
   return config.layout === "turborepo"
     ? { root: "", web: "apps/web/", api: "apps/api/", db: "packages/db/" }
     : { root: "", web: "", api: "", db: "" };
 }
 
 /** Root: the project's name. apps/web/ -> "web". packages/db/ -> "@repo/db" (the scope keeps it off npm's namespace). */
-export function workspacePackageName(dir: string, projectName: string): string {
+function workspacePackageName(dir: string, projectName: string): string {
   if (dir === "") return projectName;
   const folder = dir.split("/").at(-2) ?? dir;
   return dir.startsWith("packages/") ? `@repo/${folder}` : folder;
 }
 
-export type GenerateInput = Readonly<{
+type GenerateInput = Readonly<{
   config: ProjectConfig;
   modules: readonly Module[];
   versions: VersionCatalog;

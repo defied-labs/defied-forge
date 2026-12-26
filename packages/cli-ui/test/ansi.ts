@@ -3,11 +3,6 @@ export function fg(hex: string): string {
   return `\u001b[38;2;${rgb(hex).join(";")}m`;
 }
 
-/** ANSI truecolor background sequence chalk emits for a hex color. */
-export function bg(hex: string): string {
-  return `\u001b[48;2;${rgb(hex).join(";")}m`;
-}
-
 export function stripAnsi(text: string): string {
   // biome-ignore lint/suspicious/noControlCharactersInRegex: matching ANSI escapes is the point
   return text.replace(/\u001b\[[0-9;]*m/g, "");

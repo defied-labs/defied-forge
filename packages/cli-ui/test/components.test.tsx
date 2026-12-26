@@ -2,7 +2,6 @@ import { renderToString, Text } from "ink";
 import { render } from "ink-testing-library";
 import { describe, expect, it, vi } from "vitest";
 import {
-  Badge,
   Banner,
   DefiedProvider,
   KeyHints,
@@ -16,7 +15,7 @@ import {
   TONES,
   usePalette,
 } from "../src/index.js";
-import { bg, fg, stripAnsi } from "./ansi.js";
+import { fg, stripAnsi } from "./ansi.js";
 
 const dark = resolvePalette("dark");
 const light = resolvePalette("light");
@@ -139,13 +138,6 @@ describe("theme wiring", () => {
     );
     expect(other).toContain(fg(dark.tones.text));
     expect(other).not.toContain(fg(dark.tones.accent));
-  });
-
-  it("Badge paints a solid Prism fill", () => {
-    const frame = renderDark(<Badge tone="accent">NEW</Badge>).lastFrame() ?? "";
-    expect(frame).toContain(bg(dark.fills.accent.fill));
-    expect(frame).toContain(fg(dark.fills.accent.onFill));
-    expect(stripAnsi(frame)).toContain(" NEW ");
   });
 
   it("KeyHints lists every shortcut", () => {

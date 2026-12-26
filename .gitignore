@@ -58,6 +58,7 @@ temp
 # Serena (MCP code navigation): local cache and memories
 .serena/
 plan/
+docs/adr/0002-forge-add.md
 
 
 # Vitest JSON reports written by local tooling (rtk)

@@ -41,30 +41,12 @@ export function createInkUiTheme(palette: CliPalette): Theme {
       StatusMessage: {
         styles: { icon: (props: { variant: Variant }) => ({ color: variantColor(props) }) },
       },
-      Alert: {
-        styles: {
-          container: (props: { variant: Variant }) => ({
-            flexGrow: 1,
-            borderStyle: "round",
-            borderColor: variantColor(props),
-            gap: 1,
-            paddingX: 1,
-          }),
-          icon: (props: { variant: Variant }) => ({ color: variantColor(props) }),
-        },
-      },
       ConfirmInput: {
         styles: {
           input: ({ isFocused }: { isFocused: boolean }) => ({ color: palette.tones.accent, dimColor: !isFocused }),
         },
       },
       TextInput: { styles: { value: () => ({ color: palette.tones.text }) } },
-      ProgressBar: {
-        styles: {
-          completed: () => ({ color: palette.tones.accent }),
-          remaining: () => ({ color: palette.tones.muted }),
-        },
-      },
     },
   });
 }

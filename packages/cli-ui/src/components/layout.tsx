@@ -1,11 +1,9 @@
 import { Box, Text } from "ink";
-import type { ReactNode } from "react";
-import type { StatusTone } from "../palette.js";
 import { usePalette } from "../provider.js";
 import { useOneShot } from "./motion.js";
 import { ThemedText } from "./typography.js";
 
-export type BannerProps = Readonly<{
+type BannerProps = Readonly<{
   title: string;
   tagline?: string;
   version?: string;
@@ -38,7 +36,7 @@ export function Banner({ title, tagline, version, animate = false }: BannerProps
   );
 }
 
-export type StepHeaderProps = Readonly<{ current: number; total: number; title: string; description?: string }>;
+type StepHeaderProps = Readonly<{ current: number; total: number; title: string; description?: string }>;
 
 /** "2/6 · Database" style header for one wizard step. */
 export function StepHeader({ current, total, title, description }: StepHeaderProps) {
@@ -61,7 +59,7 @@ export function StepHeader({ current, total, title, description }: StepHeaderPro
   );
 }
 
-export type SummaryItem = Readonly<{ label: string; value: string }>;
+type SummaryItem = Readonly<{ label: string; value: string }>;
 
 /** Aligned key → value list, used to recap choices before acting on them. */
 export function Summary({ title, items }: Readonly<{ title?: string; items: readonly SummaryItem[] }>) {
@@ -82,18 +80,5 @@ export function Summary({ title, items }: Readonly<{ title?: string; items: read
         </Text>
       ))}
     </Box>
-  );
-}
-
-export type BadgeProps = Readonly<{ tone: StatusTone | "accent"; children: ReactNode }>;
-
-/** Solid label, e.g. a "NEW" or "BETA" marker next to an option. */
-export function Badge({ tone, children }: BadgeProps) {
-  const { fill, onFill } = usePalette().fills[tone];
-  return (
-    <Text backgroundColor={fill} color={onFill} bold>
-      {" "}
-      {children}{" "}
-    </Text>
   );
 }

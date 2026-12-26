@@ -6,7 +6,6 @@ import {
   MIN_TEXT_CONTRAST,
   MIN_UI_CONTRAST,
   resolvePalette,
-  STATUS_TONES,
   THEME_NAMES,
   TONES,
 } from "../src/index.js";
@@ -20,17 +19,13 @@ describe("resolvePalette", () => {
     }
   });
 
-  it.each(THEME_NAMES)("%s borders reach 3:1 and badge text reaches AA on its fill", (theme) => {
+  it.each(THEME_NAMES)("%s borders reach 3:1", (theme) => {
     const palette = resolvePalette(theme);
     expect(contrast(palette.border, palette.background)).toBeGreaterThanOrEqual(MIN_UI_CONTRAST);
-    for (const tone of [...STATUS_TONES, "accent"] as const) {
-      const { fill, onFill } = palette.fills[tone];
-      expect(contrast(onFill, fill), `${theme}.fills.${tone}`).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
-    }
   });
 
   it("maps each tone to its own brand token (light status tokens already pass AA, so they are used verbatim)", () => {
-    const { tones, fills } = resolvePalette("light");
+    const { tones } = resolvePalette("light");
     const t = brandTheme("light");
     // Raw mint is unreadable on white: the accent tone must be a darkened mint, not the token.
     expect(contrast(BRAND_PRIMARY, t.bg)).toBeLessThan(MIN_TEXT_CONTRAST);
@@ -44,8 +39,6 @@ describe("resolvePalette", () => {
       warning: t["warning-solid"],
       danger: t["danger-solid"],
     });
-    expect(fills.info).toEqual({ fill: t["info-solid"], onFill: t["solid-fg"] });
-    expect(fills.danger).toEqual({ fill: t["danger-solid"], onFill: t["solid-fg"] });
   });
 
   it("is derived from the brand theme, not hardcoded colors", () => {
@@ -55,7 +48,6 @@ describe("resolvePalette", () => {
     expect(dark.background).toBe("#1a1a1a");
     expect(dark.tones.accent).toBe(BRAND_PRIMARY); // mint already reads fine on #1a1a1a
     expect(light.tones.text).toBe(brandTheme("light").fg);
-    expect(dark.fills.accent).toEqual({ fill: BRAND_PRIMARY, onFill: brandTheme("dark")["primary-fg"] });
     expect(light.tones.accent).not.toBe(dark.tones.accent);
   });
 
@@ -63,8 +55,6 @@ describe("resolvePalette", () => {
     const palette = resolvePalette("dark");
     expect(Object.isFrozen(palette)).toBe(true);
     expect(Object.isFrozen(palette.tones)).toBe(true);
-    expect(Object.isFrozen(palette.fills)).toBe(true);
-    expect(Object.isFrozen(palette.fills.accent)).toBe(true);
     expect(() => {
       (palette.tones as Record<string, string>).accent = "#000000";
     }).toThrow(TypeError);

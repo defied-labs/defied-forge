@@ -14,7 +14,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
-export type Platform = NodeJS.Platform;
+type Platform = NodeJS.Platform;
 
 /** Windows extensions we can start: executables directly, batch shims through cmd.exe. */
 const WINDOWS_RUNNABLE = new Set([".com", ".exe", ".bat", ".cmd"]);
@@ -26,7 +26,7 @@ const CMD_SAFE_ARGUMENT = /^[\w@=:./-]+$/;
 const CMD_UNSAFE_PATH = /["%\r\n]/;
 
 /** Reads an environment variable the way the platform does (case-insensitive keys on Windows). */
-export function envValue(env: Env, key: string, platform: Platform = process.platform): string | undefined {
+function envValue(env: Env, key: string, platform: Platform = process.platform): string | undefined {
   if (platform !== "win32") return env[key];
   const wanted = key.toLowerCase();
   const match = Object.keys(env).find((name) => name.toLowerCase() === wanted);
@@ -127,7 +127,7 @@ export function resolveCommand(
   return undefined;
 }
 
-export type SpawnPlan = Readonly<{
+type SpawnPlan = Readonly<{
   file: string;
   args: readonly string[];
   /** cmd.exe gets its command line as written (quoted here), not re-quoted by Node. */

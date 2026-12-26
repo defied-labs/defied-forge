@@ -9,8 +9,7 @@ export const MIN_UI_CONTRAST = 3;
 export const TONES = ["text", "muted", "accent", "info", "success", "warning", "danger"] as const;
 export type Tone = (typeof TONES)[number];
 
-export const STATUS_TONES = ["info", "success", "warning", "danger"] as const;
-export type StatusTone = (typeof STATUS_TONES)[number];
+export type StatusTone = Exclude<Tone, "text" | "muted" | "accent">;
 
 export type CliPalette = Readonly<{
   theme: ThemeName;
@@ -19,13 +18,11 @@ export type CliPalette = Readonly<{
   /** Foreground colors, each guaranteed >= MIN_TEXT_CONTRAST against `background`. */
   tones: Readonly<Record<Tone, string>>;
   border: string;
-  /** Solid fills (badges): `fill` behind `onFill` text. */
-  fills: Readonly<Record<StatusTone | "accent", Readonly<{ fill: string; onFill: string }>>>;
 }>;
 
 export const THEME_NAMES: readonly ThemeName[] = ["dark", "light"];
 
-export function isThemeName(value: unknown): value is ThemeName {
+function isThemeName(value: unknown): value is ThemeName {
   return typeof value === "string" && (THEME_NAMES as readonly string[]).includes(value);
 }
 
@@ -52,13 +49,6 @@ export function resolvePalette(theme: ThemeName): CliPalette {
       danger: readable(colors["danger-solid"]),
     }),
     border: ensureContrast(colors["border-strong"], background, MIN_UI_CONTRAST),
-    fills: Object.freeze({
-      accent: Object.freeze({ fill: colors.primary, onFill: colors["primary-fg"] }),
-      info: Object.freeze({ fill: colors["info-solid"], onFill: colors["solid-fg"] }),
-      success: Object.freeze({ fill: colors["success-solid"], onFill: colors["solid-fg"] }),
-      warning: Object.freeze({ fill: colors["warning-solid"], onFill: colors["solid-fg"] }),
-      danger: Object.freeze({ fill: colors["danger-solid"], onFill: colors["solid-fg"] }),
-    }),
   });
 }
 

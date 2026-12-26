@@ -12,7 +12,6 @@
   },
   "dependencies": {
     "@defied-forge/brand": "workspace:*",
-    "@defied-forge/env": "workspace:*",
     "@defied-forge/generator": "workspace:*",
     "@defied-forge/stack-config": "workspace:*",
     "@defied-forge/templates": "workspace:*",
@@ -30,7 +29,6 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@defied-forge/config": "workspace:*",
     "@tailwindcss/postcss": "^4.3.3",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "6.9.1",
@@ -40,8 +38,6 @@
     "@types/node": "^26.6.4",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "@vitest/coverage-v8": "^5.1.2",
-    "@vitest/ui": "^5.1.2",
     "jsdom": "^29.1.1",
     "tailwindcss": "^4.3.3",
     "typescript": "^5",

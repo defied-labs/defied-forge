@@ -69,7 +69,7 @@ export function violations<T>(items: readonly T[], check: (item: T, index: numbe
 export const range = (n: number): number[] => Array.from({ length: n }, (_, i) => i);
 export const show = (value: unknown): string => JSON.stringify(value)?.slice(0, 400) ?? "undefined";
 
-export function subsets<T>(items: readonly T[]): T[][] {
+function subsets<T>(items: readonly T[]): T[][] {
   return range(1 << items.length).map((mask) => items.filter((_, i) => (mask & (1 << i)) !== 0));
 }
 
@@ -77,7 +77,7 @@ export function subsets<T>(items: readonly T[]): T[][] {
 // The finite space: every config the schema accepts
 // ---------------------------------------------------------------------------------------------------------------
 
-export type Candidate = Record<string, unknown>;
+type Candidate = Record<string, unknown>;
 
 export const ALL_CANDIDATES: Candidate[] = LAYOUTS.flatMap((layout) =>
   BACKENDS.flatMap((backend) =>
@@ -138,7 +138,7 @@ export const KNOWN_KEYS = [
 ] as const;
 export type Key = (typeof KNOWN_KEYS)[number];
 export type Entry = readonly [string, string];
-export type Query = readonly Entry[];
+type Query = readonly Entry[];
 
 export const FIELD_OF_KEY: Readonly<Record<Exclude<Key, "name" | "git" | "install">, ConfigField>> = {
   layout: "layout",
@@ -244,13 +244,8 @@ export function acceptsValue(key: Key, raw: string): boolean {
   return VALID_VALUES[key].includes(raw);
 }
 
-export const WORDS = [
-  ...new Set(KNOWN_KEYS.flatMap((key) => VALID_VALUES[key].slice(0, 12))),
-  "github-actions",
-  "pnpm",
-  "x",
-];
-export const SHELL = [
+const WORDS = [...new Set(KNOWN_KEYS.flatMap((key) => VALID_VALUES[key].slice(0, 12))), "github-actions", "pnpm", "x"];
+const SHELL = [
   ";",
   "|",
   "&",
@@ -273,7 +268,7 @@ export const SHELL = [
   "[",
   "]",
 ];
-export const SHELL_WORDS = [
+const SHELL_WORDS = [
   "&&",
   "||",
   ";;",
@@ -288,7 +283,7 @@ export const SHELL_WORDS = [
   "%0a",
   "--",
 ];
-export const UNICODE = [
+const UNICODE = [
   "\u00e9",
   "\u00df",
   "\u0130",
@@ -307,25 +302,9 @@ export const UNICODE = [
   "\uff24\uff22",
   "\u212a",
 ];
-export const BOOLISH = [
-  "TRUE",
-  "FALSE",
-  "True",
-  "1",
-  "0",
-  "yes",
-  "no",
-  "on",
-  "off",
-  "t",
-  "y",
-  "",
-  " ",
-  "true,false",
-  "null",
-];
+const BOOLISH = ["TRUE", "FALSE", "True", "1", "0", "yes", "no", "on", "off", "t", "y", "", " ", "true,false", "null"];
 
-export const NEAR_MISSES: readonly ((value: string) => string)[] = [
+const NEAR_MISSES: readonly ((value: string) => string)[] = [
   (v) => v.toUpperCase(),
   (v) => (v[0]?.toUpperCase() ?? "") + v.slice(1),
   (v) => ` ${v}`,
@@ -347,7 +326,7 @@ export const NEAR_MISSES: readonly ((value: string) => string)[] = [
   (v) => `${v}\u{1f600}`,
 ];
 
-export function joinTokens(rng: Rng, pool: readonly string[]): string {
+function joinTokens(rng: Rng, pool: readonly string[]): string {
   return range(1 + rng.int(10))
     .map(() => rng.pick(pool))
     .join(rng.chance(0.3) ? "," : "");
@@ -376,7 +355,7 @@ export function garbageValue(rng: Rng, key: string): string {
 }
 
 /** A full valid link, with a rule-breaking pair now and then so reconciling is exercised. */
-export function conflictingBase(rng: Rng): [string, string][] {
+function conflictingBase(rng: Rng): [string, string][] {
   const overrides: Record<string, string> = {};
   if (rng.chance(0.3)) Object.assign(overrides, { layout: "single", backend: "nestjs" });
   if (rng.chance(0.3)) Object.assign(overrides, { db: "none", auth: "better-auth" });
@@ -384,7 +363,7 @@ export function conflictingBase(rng: Rng): [string, string][] {
   return entries.map(([key, value]): [string, string] => [key, overrides[key] ?? value]);
 }
 
-export function garbageQuery(rng: Rng): Query {
+function garbageQuery(rng: Rng): Query {
   const entries: [string, string][] = rng.chance(0.45) ? conflictingBase(rng) : [];
   for (const entry of entries) if (rng.chance(0.15)) entry[1] = garbageValue(rng, entry[0]);
   for (let i = rng.int(8); i > 0; i--) {
@@ -400,12 +379,12 @@ export function garbageQuery(rng: Rng): Query {
 }
 
 /** What the CLI reads: raw strings, no URL normalisation (lone surrogates survive), like Next's search params. */
-export const rawParams = (query: Query): SearchParamsLike => ({
+const rawParams = (query: Query): SearchParamsLike => ({
   getAll: (key) => query.filter(([k]) => k === key).map(([, value]) => value),
 });
 
-export type GarbageCase = Readonly<{ query: Query; viaUrl: UrlState; viaRaw: UrlState }>;
-export let cachedCases: readonly GarbageCase[] | undefined;
+type GarbageCase = Readonly<{ query: Query; viaUrl: UrlState; viaRaw: UrlState }>;
+let cachedCases: readonly GarbageCase[] | undefined;
 export const GARBAGE_COUNT = 3000;
 
 /** Built once, shared by the properties below: the same 3000 hostile queries (seed 0xC0FFEE). */

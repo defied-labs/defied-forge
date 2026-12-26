@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const BIN = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 const PRELOAD = pathToFileURL(fileURLToPath(new URL("./pause-write.mjs", import.meta.url))).href;
 
-export type PausedCreate = Readonly<{
+type PausedCreate = Readonly<{
   child: ChildProcess;
   /** The hidden folder the project is being written to: a few files in, not renamed yet. */
   staging: string;

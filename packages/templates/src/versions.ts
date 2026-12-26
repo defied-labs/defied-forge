@@ -61,8 +61,6 @@ export const VERSIONS = {
   "typescript-eslint": "8.74.0",
 } as const satisfies Record<string, string>;
 
-export type Dependency = keyof typeof VERSIONS;
-
 /** The pnpm generated projects pin in "packageManager" (Corepack, CI and the Dockerfile read it). */
 export const PNPM_VERSION = "10.34.9";
 
