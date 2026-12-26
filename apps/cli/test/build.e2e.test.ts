@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ProjectConfig, RunOptions } from "@defied-forge/stack-config";
 import { PACKAGE_MANAGERS, POSTGRES_APP_ROLE_SQL, VERSIONS } from "@defied-forge/templates";
-import { afterAll, beforeAll, describe, expect, it, onTestFinished, type RunnerTask } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, type RunnerTask } from "vitest";
 
 /**
  * Generate & build, for one stack: `forge create app --yes --install $FORGE_BUILD_ARGS`, then
@@ -121,6 +121,11 @@ afterAll(({}, file) => {
   expect(AUTH_TESTS.length).toBeGreaterThan(10);
   expect(AUTH_TESTS.filter((name) => !ran.has(name))).toEqual([]);
 });
+/**
+ * `exec` blocks the event loop. Past the server's 5 s keep-alive, fetch's idle connection is closed but Node hasn't seen
+ * it: on Windows the next fetch reused it and failed with ECONNRESET. One turn of the loop is enough to drop it.
+ */
+beforeEach(() => new Promise<void>((resolve) => setImmediate(resolve)));
 /** The Next.js app's folder: the repository root, or apps/web in a Turborepo. */
 const webDir = config.layout === "turborepo" ? "apps/web" : "";
 /** A separate API server (apps/api) and its built entry point, when the backend runs on its own. */

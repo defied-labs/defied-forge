@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { ADDONS, LINTERS, PACKAGE_MANAGERS, projectConfigSchema } from "@defied-forge/stack-config";
 import { BUN_VERSION } from "@defied-forge/templates";
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 import { matrixConfigs, SHARDS, STACK_TEST_ARGS, stackFlags } from "../scripts/matrix.js";
 import buildConfig from "../vitest.build.config.js";
 
@@ -50,6 +51,28 @@ describe("build matrix", () => {
       "utf8",
     );
     expect(workflow).toContain(`bun-version: ${BUN_VERSION}`);
+  });
+
+  // 25/12: a type error in the NestJS template reached main, because CI built only the default stack. The whole command
+  // and triggers are compared: a filter that matches nothing exits 0, and `|| true` or continue-on-error hides a failure.
+  it("CI builds a turborepo + NestJS stack on every push and PR, one of the nightly ones", () => {
+    const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
+    const { name } = JSON.parse(read("../package.json")) as { name: string };
+    const ci = parse(read("../../../.github/workflows/ci.yml")) as {
+      on: unknown;
+      jobs: Record<string, { steps: { run?: string; env?: Record<string, string> }[] }>;
+    };
+    const branches = ["main", "master"];
+    expect(ci.on).toEqual({ push: { branches }, pull_request: { branches } });
+    const always = (part: object) => !["if", "needs", "continue-on-error"].some((key) => key in part);
+    const stacks = Object.values(ci.jobs)
+      .filter(always)
+      .flatMap((job) => job.steps)
+      .filter((step) => always(step) && step.run === `pnpm --filter ${name} test:build test/build.e2e.test.ts`)
+      .map((step) => step.env?.FORGE_BUILD_ARGS ?? "");
+    const nightly = matrixConfigs("nightly").map(stackFlags);
+    for (const stack of stacks) expect(nightly).toContain(stack);
+    expect(stacks).toContainEqual(expect.stringMatching(/--layout turborepo --backend nestjs .*--auth better-auth/));
   });
 
   it("never runs a test that rebuilds dist/ next to a stack's forge create", () => {

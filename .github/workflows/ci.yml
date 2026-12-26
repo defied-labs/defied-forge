@@ -74,3 +74,39 @@ jobs:
       # The Prism and shadcn/ui snapshot checks (network) run weekly in sync-snapshots.yml, which opens a PR on drift.
       - name: Generate a project, install, lint, type check, build, serve /
         run: pnpm --filter @defied/forge-cli test:build
+
+  # The default stack above has no separate API and one package.json: a NestJS type error once reached main and only
+  # the nightly matrix saw it. One of the nightly stacks (apps/cli/test/matrix.test.ts), different from the default
+  # wherever it can be.
+  generate-build-api:
+    name: Generate & build (turborepo + NestJS, npm)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The job's token stays out of .git/config: later steps install third-party code.
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          # No dependency cache: a cache written from another job's third-party code would run in every PR's checks.
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: pnpm install
+
+      # The build test only: pack.e2e doesn't depend on the stack, and the job above runs it.
+      - name: Generate a project, install, lint, type check, build, run it with Postgres and Docker
+        run: pnpm --filter @defied/forge-cli test:build test/build.e2e.test.ts
+        env:
+          FORGE_BUILD_ARGS: >-
+            --layout turborepo --backend nestjs --ui shadcn --db postgres-drizzle --auth better-auth
+            --addons docker,github-actions,vitest,agent-rules --lint biome --pm npm
