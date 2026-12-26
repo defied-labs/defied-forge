@@ -1,5 +1,68 @@
 # @defied/forge-cli
 
+## 0.2.0
+
+### Minor Changes
+
+- 4e65eb5: New addon `agent-rules` (on by default): generated projects get an `AGENTS.md` for AI coding agents (Codex, Cursor,
+  Copilot, and Claude Code through a `CLAUDE.md` that imports it). It is written for the chosen stack: the package
+  manager's commands, where the app, API, database and auth code live, and the rules that keep the project safe
+  (migrations instead of `db:push`, the auth checks to keep, how to add UI components). Leave it out with `--addons`
+  listing the others, or untick it in the wizard or the builder.
+- 1cd75b3: Better Auth projects verify email addresses: an email and password account signs in only after opening the link sent at sign-up (the link verifies, then lands on `/sign-in?verified=1`). Sign-up now answers the same for an email that already has an account, so it no longer tells who is registered.
+
+  - Emails go through Resend when `RESEND_API_KEY` and `EMAIL_FROM` are set (a plain HTTPS request, no SDK), and to the server log otherwise, also in production, with a warning at startup. With `RESEND_API_KEY` set, a missing or malformed `EMAIL_FROM` stops the server in production.
+  - Sending runs after the response and never fails the request, so a sign-up can't be timed or made to fail differently for an existing account.
+  - Whoever asks, one address gets at most 3 emails and the app sends at most 30 per 10 minutes, a few at a time (counters in the `rate_limit` table): rotating IPs can't turn sign-up or resend into a mail cannon.
+  - Resending a link (`useResendVerification`, `POST /api/auth/send-verification-email`) is limited to 3 per 10 minutes per client IP.
+  - `useAuthForm` no longer redirects after a sign-up: it returns `pendingVerification` (`{ email, reason }`), also set when a sign-in is refused because the email isn't verified yet.
+
+### Patch Changes
+
+- 4e65eb5: Generated projects: `dev` runs `next dev -H localhost`, so the dev server (rate limiting and auth checks off) isn't
+  reachable from the network; the README says how to open it from a phone. A separate API server (Hono, NestJS) listens
+  on 127.0.0.1 unless `NODE_ENV` is production. With auth, under `next dev`: the auth routes refuse requests that didn't
+  come from this machine (another Host, forwarding or proxy headers), `BETTER_AUTH_TRUSTED_ORIGINS` is refused, the base
+  URL guard checks every variable Better Auth reads, not only `BETTER_AUTH_URL`, the dev server stops unless it listens
+  on loopback only (`-H 0.0.0.0` and plain `next dev` are refused), and it takes the loopback address it isn't on
+  (127.0.0.1 or ::1) and forwards it, or stops when another process holds it. A production
+  `BETTER_AUTH_SECRET` with any whitespace is refused. With Docker, compose's Postgres superuser gets a random password
+  from `.env` instead of `postgres` (blank inside the app and API containers), and `.env` sets a `COMPOSE_PROJECT_NAME`
+  unique to each copy, so two copies of a project don't share containers or the database volume. Values only for this
+  machine stay out of `.env.example`. `forge generate` shows control, bidi, zero-width and tag characters from a
+  `forge.json` as escapes instead of sending them to the terminal.
+- 7039e77: Generated projects with Vitest no longer ship the `site.test.ts` example (it only compared a constant with
+  package.json). A Turborepo with a separate API server ships `src/lib/api.test.ts` for the web app's API client, run
+  against a real local server. A stack with nothing worth testing ships no test, and `test` passes until you add one
+  (`passWithNoTests`). With auth, the README says that the rate limit covers `/api/auth/*` only, so a Server Action
+  calling `getAuth().api` to sign in, sign up or send an email isn't limited.
+- 152f3cf: Generated projects: the Hono/NestJS API server (Turborepo) listens on `API_PORT` (default 4000, in `.env`) instead of
+  `PORT`, which belongs to the web app; both load the same root `.env`. If you set `PORT` for the API in development,
+  rename it; in production the API still takes `PORT` when `API_PORT` is unset (Heroku, Cloud Run). Generated projects
+  declare Node `^22.13.0 || >=24`. Next steps and the README start Postgres with `docker compose up -d --wait db`, so
+  `db:migrate` no longer races its first start. Lint skips whatever `.gitignore` lists (coverage reports, local files) and
+  Biome accepts Tailwind v4's `@theme` and `@apply`. The README gives the Prism add command with your package manager and
+  the Prism CLI version that made the components, and the monorepo's `drizzle/` and `test:watch` paths; `turbo.json` no
+  longer has a `db:studio` task. `.env.example` states the real minimum IPv6 proxy range (/29).
+- b091de7: `forge create` no longer waits forever on git or the package manager: each git command gets 60 seconds and the install
+  10 minutes, then it is stopped, with the processes it started, and the message says what to do next (on Windows,
+  programs a git hook runs through another shell script can keep running). A failed first commit shows git's own error
+  (signing, a hook, a full disk); only a missing identity asks for `user.name` and `user.email`. The first commit skips
+  your global `pre-commit` and `commit-msg` hooks (`--no-verify`); commit signing still applies. The branch is `main` with
+  git older than 2.28 too, where creating the repository used to fail. `GIT_DIR` and similar variables no longer send the
+  first commit to another repository.
+- 2963b6b: `--addons` also takes a list separated by spaces. In PowerShell, pnpm installed through npm turns
+  `--addons docker,vitest` into `docker vitest`, so the command the website's builder gives you failed there.
+- bbf7681: Better Auth projects can no longer be made to store or log attacker-sized data:
+
+  - Auth requests with a body over 16 KB are refused (413) before Better Auth reads them, also when the body arrives in chunks: Better Auth logs a refused callback URL in full.
+  - Starting an OAuth flow (/sign-in/social, /link-social) refuses `additionalData` and bodies over 4 KB (422): Better Auth stores that request for 10 minutes, and /sign-in/social needs no account.
+  - Sign-up refuses an email over 254 characters (422), like names over 100 and image URLs over 2048.
+  - A session keeps at most 512 characters of the User-Agent header.
+  - compose.yaml rotates the app's and the API's logs (10 MB × 3).
+
+- bb45114: The generated GitHub Actions workflow leaves less behind for its own install and build steps: checkout runs with `persist-credentials: false` (the job's token is no longer written to `.git/config`), and with bun, `setup-bun` runs with `no-cache: true` (a dependency's install script could otherwise overwrite the cached bun binary once and run on every later CI run).
+
 ## 0.1.7
 
 ### Patch Changes
