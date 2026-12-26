@@ -1,10 +1,17 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { ADDONS, LINTERS, PACKAGE_MANAGERS, projectConfigSchema } from "@defied-forge/stack-config";
+import {
+  ADDONS,
+  DEFAULTS,
+  LINTERS,
+  PACKAGE_MANAGERS,
+  projectConfigSchema,
+  UI_LIBRARIES,
+} from "@defied-forge/stack-config";
 import { BUN_VERSION } from "@defied-forge/templates";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { matrixConfigs, SHARDS, STACK_TEST_ARGS, stackFlags } from "../scripts/matrix.js";
+import { matrixConfigs, SHARDS, STACK_TEST_ARGS, STACK_TEST_ENV, stackFlags } from "../scripts/matrix.js";
 import buildConfig from "../vitest.build.config.js";
 
 const stackKey = (config: { layout: string; backend: string; database: string; auth: string }) =>
@@ -73,6 +80,17 @@ describe("build matrix", () => {
     const nightly = matrixConfigs("nightly").map(stackFlags);
     for (const stack of stacks) expect(nightly).toContain(stack);
     expect(stacks).toContainEqual(expect.stringMatching(/--layout turborepo --backend nestjs .*--auth better-auth/));
+  });
+
+  // The matrix skips the browser tests, so CI's own builds must run them, with each UI library.
+  it("clicks through the auth pages of every UI library on every PR: only the matrix skips the browser", () => {
+    expect(STACK_TEST_ENV).toEqual({ FORGE_SKIP_BROWSER: "1" });
+    const workflows = new URL("../../../.github/workflows/", import.meta.url);
+    const sources = readdirSync(workflows).map((file) => readFileSync(new URL(file, workflows), "utf8"));
+    for (const source of sources) expect(source).not.toContain("FORGE_SKIP_BROWSER");
+    const ci = readFileSync(new URL("ci.yml", workflows), "utf8");
+    const built = [DEFAULTS.ui, ...[...ci.matchAll(/--ui (\w+)/g)].map((match) => match[1])];
+    expect([...new Set(built)].sort()).toEqual([...UI_LIBRARIES].sort());
   });
 
   it("never runs a test that rebuilds dist/ next to a stack's forge create", () => {

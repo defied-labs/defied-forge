@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { passwordResetEmail } from "./password-reset-email";
 import {
   consoleSender,
   type Email,
@@ -92,6 +93,17 @@ describe("verificationEmail", () => {
   });
 });
 
+describe("passwordResetEmail", () => {
+  it("links to the URL, escaped in the HTML, and says what to do if you didn't ask", () => {
+    const url = 'https://app.example.com/api/auth/reset-password/abc?callbackURL=%2F"><script>';
+    const email = passwordResetEmail("ada@example.com", url);
+    expect(email.text).toContain(url);
+    expect(email.text).toContain("If you didn't ask for it");
+    expect(email.html).toContain("callbackURL=%2F&quot;&gt;&lt;script&gt;");
+    expect(email.html).not.toContain("<script>");
+  });
+});
+
 describe("emailEnvProblems", () => {
   it("accepts no Resend key (the log is used) and a key with a sender", () => {
     expect(emailEnvProblems({})).toEqual([]);
@@ -113,7 +125,7 @@ describe("emailEnvProblems", () => {
 });
 
 describe("emailNotice", () => {
-  it("warns in production when emails only go to the log, since the links in it sign people in", () => {
+  it("warns in production when emails only go to the log, since whoever reads it can use the links", () => {
     expect(emailNotice({}, true)).toMatch(/RESEND_API_KEY/);
     expect(emailNotice({ RESEND_API_KEY: "re_x", EMAIL_FROM: "hello@app.example.com" }, true)).toBeUndefined();
   });

@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, type RunnerTask } from "vitest";
 import { authAccountTests } from "./stack/auth-accounts.js";
+import { authBrowserTests } from "./stack/auth-browser.js";
 import { authLimitTests } from "./stack/auth-limits.js";
+import { authPasswordResetTests } from "./stack/auth-password-reset.js";
 import { authProductionTests } from "./stack/auth-production.js";
 import { devServerTests } from "./stack/dev-server.js";
 import { developmentBuildTests } from "./stack/development-build.js";
@@ -30,6 +32,7 @@ import {
  *   pnpm --filter @defied/forge-cli test:build                       # the default stack
  *   FORGE_BUILD_ARGS="--pm bun --lint none" pnpm ... test:build      # any other stack
  * Needs the network and Docker. FORGE_SKIP_DOCKER=1 skips only the parts that need Docker.
+ * The auth pages run in the installed Chrome or Edge; FORGE_SKIP_BROWSER=1 skips only those tests.
  *
  * One file on purpose: every group checks the same project, built once. The groups are functions in stack/, called here
  * in the order they must run; test/stack-groups.test.ts fails when one isn't.
@@ -92,6 +95,8 @@ describe.skipIf(SKIP_DOCKER && needsDockerForDb)(`${JSON.stringify(config)}: run
 
   runningAppTests();
   authAccountTests();
+  authPasswordResetTests();
+  authBrowserTests();
   authLimitTests();
   devServerTests();
   authProductionTests();

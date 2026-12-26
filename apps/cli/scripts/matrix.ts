@@ -112,6 +112,9 @@ export const STACK_TEST_ARGS = [
   "test/build.e2e.test.ts",
 ];
 
+/** The auth pages in a browser depend only on the UI library, and CI's two builds have one each: not once per stack. */
+export const STACK_TEST_ENV = { FORGE_SKIP_BROWSER: "1" } as const;
+
 function shardOf(set: MatrixSet, shard: number): ProjectConfig[] {
   return matrixConfigs(set).filter((_config, index) => index % SHARDS[set] === shard);
 }
@@ -136,7 +139,7 @@ function runShard(set: MatrixSet, shard: number): string[] {
     const result = spawnSync("pnpm", STACK_TEST_ARGS, {
       cwd: cliDir,
       stdio: "inherit",
-      env: { ...process.env, FORGE_BUILD_ARGS: flags },
+      env: { ...process.env, FORGE_BUILD_ARGS: flags, ...STACK_TEST_ENV },
       shell: process.platform === "win32",
     });
     if (result.status !== 0) failed.push(flags);

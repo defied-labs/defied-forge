@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { expect } from "vitest";
 import { authPost, sessionCookie } from "./http.js";
-import { base, serverLog, verificationLink } from "./servers.js";
+import { base, resetLink, serverLog, verificationLink } from "./servers.js";
 import { authIt, FAKE_GITHUB, MINUTES, PASSWORD } from "./stack.js";
 
 /** Sign-up, email verification, sign-in, the forms, and where OAuth sends you. */
@@ -103,6 +103,22 @@ export function authAccountTests(): void {
     }
   });
 
+  authIt("the sign-in page says how the verification link went, and never repeats the URL's own text", async () => {
+    // React escapes the apostrophes: compare on text without them.
+    const page = async (query: string) =>
+      (await (await fetch(`${base}/sign-in${query}`)).text()).replaceAll("&#x27;", "'").replaceAll("<!-- -->", "");
+    expect(await page("?verified=1")).toContain("Your email is verified.");
+    const expired = await page("?verified=1&error=TOKEN_EXPIRED");
+    expect(expired).toContain("That link has expired.");
+    expect(expired).not.toContain("Your email is verified.");
+    // Anyone can send a link to this page: an unknown error gets the fixed text. (Next's own data repeats the query in
+    // a <script>, as JSON: only what the page shows counts.)
+    const visible = (await page("?verified=1&error=Call-555-0100")).replace(/<script\b[\s\S]*?<\/script>/g, "");
+    expect(visible).toContain("That link isn't valid.");
+    expect(visible).not.toContain("555-0100");
+    expect(await page("")).not.toMatch(/Your email is verified|That link/);
+  });
+
   // The resend endpoint takes any email without a session: it mails whoever owns it, so it's limited hard.
   authIt(
     "resending a link answers the same for any email and is limited to 3 per 10 minutes",
@@ -131,7 +147,7 @@ export function authAccountTests(): void {
       // Better Auth's own default (3 per minute) would let it through again by now: this rule's window is 10 minutes.
       await new Promise((resolve) => setTimeout(resolve, 61_000));
       expect((await resend(email)).status).toBe(429);
-      // Sign-up + 2 resends = 3 emails to this address in 10 minutes (EMAIL_LIMITS.perAddress). Another IP gets the
+      // Sign-up + 2 resends = 3 verification links to this address in 10 minutes (EMAIL_LIMITS.perAddress). Another IP gets the
       // same 200, but the address gets no 4th email: changing IPs doesn't flood one inbox.
       const other = await authPost(
         base,
@@ -142,7 +158,10 @@ export function authAccountTests(): void {
       expect(other.status).toBe(200);
       await new Promise((resolve) => setTimeout(resolve, 2000));
       expect(serverLog.split(`Email to ${email} `)).toHaveLength(4);
-      expect(serverLog).toContain("Verification email not sent: the limit for this address");
+      expect(serverLog).toContain("Email not sent: the limit for this address");
+      // Reset links are counted apart: the owner still gets one after someone used up the verification links.
+      await authPost(base, "request-password-reset", { email }, { "x-forwarded-for": "198.18.6.8" });
+      expect(await resetLink(email)).toContain("/api/auth/reset-password/");
     },
     3 * MINUTES,
   );

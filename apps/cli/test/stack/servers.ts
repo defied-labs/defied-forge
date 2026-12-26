@@ -26,16 +26,28 @@ let server: ChildProcess | undefined;
 export let apiBase = "";
 let apiServer: ChildProcess | undefined;
 
-/** The verification link the console sender printed for `email`, waiting for after() to send it. */
-export async function verificationLink(email: string, log: () => string = () => serverLog): Promise<string> {
+/** How many emails to `email` the console sender printed. */
+export const emailsTo = (email: string): number => serverLog.split(`Email to ${email} `).length - 1;
+
+/** The first (or nth, from 0) link to `endpoint` printed in an email to `email`, waiting for after() to send it. */
+async function emailedLink(email: string, endpoint: string, log: () => string, nth = 0): Promise<string> {
   for (let attempt = 0; attempt < 40; attempt++) {
-    const block = log().split(`Email to ${email} `)[1];
-    const link = block && /https?:\/\/\S+\/api\/auth\/verify-email\?token=\S+/.exec(block)?.[0];
+    // An email's own link comes first after its header; later ones may belong to other people's emails.
+    const links = log()
+      .split(`Email to ${email} `)
+      .slice(1)
+      .map((block) => /https?:\/\/\S+\/api\/auth\/\S+/.exec(block)?.[0] ?? "");
+    const link = links.filter((url) => url.includes(`/api/auth/${endpoint}`))[nth];
     if (link) return link;
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
-  throw new Error(`no verification email for ${email} in the server log:\n${log().slice(-3000)}`);
+  throw new Error(`no ${endpoint} email for ${email} in the server log:\n${log().slice(-3000)}`);
 }
+
+export const verificationLink = (email: string, log: () => string = () => serverLog): Promise<string> =>
+  emailedLink(email, "verify-email?token=", log);
+export const resetLink = (email: string, nth = 0): Promise<string> =>
+  emailedLink(email, "reset-password/", () => serverLog, nth);
 
 /** Signs up, opens the emailed link (it signs no one in), then signs in with `headers`. Returns the session cookie. */
 export async function signUpVerified(email: string, headers: Record<string, string>, name = "Forge Test") {

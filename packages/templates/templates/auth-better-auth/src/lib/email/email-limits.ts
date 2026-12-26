@@ -2,13 +2,19 @@ import { createHash } from "node:crypto";
 
 /**
  * Limits on what the app mails, whoever asks. Better Auth limits requests per client IP, and IPs are cheap to rotate:
- * without these, the resend endpoint could mail one person without end, and sign-up could mail any number of
+ * without these, the resend and reset endpoints could mail one person without end, and sign-up could mail any number of
  * strangers through your Resend account (its bill, your domain's reputation). Both run after the response
  * (src/lib/auth.ts): a skipped email answers exactly like a sent one.
  */
 
-/** Per address: what the resend button allows. For everyone together: generous for real sign-ups, small for abuse. */
+/** Per address and kind: what the resend button allows. For everyone together: generous for real sign-ups, small for abuse. */
 export const EMAIL_LIMITS = { perAddress: 3, total: 30, windowMs: 10 * 60_000 } as const;
+
+/**
+ * Counted apart: anyone can have verification links sent to an unverified address, which must not use up the reset link
+ * its owner asks for.
+ */
+export type EmailKind = "verification" | "password-reset";
 
 type Where = { field: string; value: unknown; operator?: "gt" | "lt" | "lte" }[];
 type Row = { key: string; count: number; lastRequest: number | bigint };
@@ -27,8 +33,8 @@ export type CapAdapter = Readonly<{
 
 const MODEL = "rateLimit";
 /** Better Auth deletes rate_limit rows idle longer than its longest window (10 minutes): the same window here. */
-const addressKey = (email: string) =>
-  `email-cap:address:${createHash("sha256").update(email.trim().toLowerCase()).digest("hex")}`;
+const addressKey = (kind: EmailKind, email: string) =>
+  `email-cap:${kind}:${createHash("sha256").update(email.trim().toLowerCase()).digest("hex")}`;
 const TOTAL_KEY = "email-cap:total";
 
 /**
@@ -80,9 +86,9 @@ export function emailCaps(adapter: CapAdapter, clock: () => number = Date.now) {
   };
 
   return {
-    /** Whether an email to `email` may go out now; counts it if so. */
-    allow: async (email: string) =>
-      (await consume(addressKey(email), EMAIL_LIMITS.perAddress)) && consume(TOTAL_KEY, EMAIL_LIMITS.total),
+    /** Whether an email of this kind to `email` may go out now; counts it if so. */
+    allow: async (kind: EmailKind, email: string) =>
+      (await consume(addressKey(kind, email), EMAIL_LIMITS.perAddress)) && consume(TOTAL_KEY, EMAIL_LIMITS.total),
   };
 }
 
