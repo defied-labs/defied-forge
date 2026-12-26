@@ -5,7 +5,7 @@ import type { ProjectConfig } from "@defied-forge/stack-config";
  * Database modules and the API's compose service both read this, so the URLs can't drift apart.
  * `environment` goes under the service's environment map; `rest` holds other keys (depends_on, volumes).
  */
-export type ComposeDatabase = Readonly<{ environment: string; rest: string }>;
+type ComposeDatabase = Readonly<{ environment: string; rest: string }>;
 
 const MIGRATE_DONE = `  migrate:
     condition: service_completed_successfully`;

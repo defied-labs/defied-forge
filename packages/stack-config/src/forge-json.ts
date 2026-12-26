@@ -22,8 +22,6 @@ export const forgeJsonSchema = z
   .superRefine(refineCompatibility)
   .describe("Defied Forge project file: the stack a project was generated from.");
 
-export type ForgeJson = z.infer<typeof forgeJsonSchema>;
-
 /**
  * JSON Schema (draft 2020-12) of forge.json v1, for editors and other tools. Field values, the name pattern and
  * "no unknown keys" are expressed; cross-field rules (e.g. NestJS needs Turborepo) only exist in the CLI's validation.

@@ -5,7 +5,7 @@ import { BUN_VERSION, NPM_VERSION } from "./versions";
  * Everything that differs between package managers, in one place: the Dockerfile, the CI
  * workflow, compose's migrate step, README text and the CLI's next steps all read this.
  */
-export type PackageManagerProfile = Readonly<{
+type PackageManagerProfile = Readonly<{
   lockfile: string;
   /** Installs from the lockfile when it's committed, resolves fresh otherwise (the first commit has none without --install). */
   installCommand: string;

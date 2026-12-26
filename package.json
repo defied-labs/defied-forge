@@ -2,10 +2,6 @@
   "name": "defied-forge",
   "private": true,
   "type": "module",
-  "workspaces": [
-    "apps/*",
-    "packages/*"
-  ],
   "scripts": {
     "dev": "turbo dev",
     "build": "turbo build",
@@ -19,11 +15,6 @@
     "format": "biome check --write ."
   },
   "packageManager": "pnpm@10.34.9",
-  "dependencies": {
-    "@defied-forge/env": "workspace:*",
-    "dotenv": "catalog:",
-    "zod": "catalog:"
-  },
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
     "@changesets/cli": "2.31.0",

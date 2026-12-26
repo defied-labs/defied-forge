@@ -42,7 +42,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 /** What the wizard settles: the stack (written to forge.json) and what to run afterwards (never written). */
 export type Answers = Readonly<{ config: ProjectConfig; run: RunOptions }>;
 
-export type WizardProps = Readonly<{
+type WizardProps = Readonly<{
   initial: PartialConfig;
   initialRun?: PartialRunOptions;
   /** Why a (valid) project name can't be used here, e.g. its folder is taken. Asked at the name step. */

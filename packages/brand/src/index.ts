@@ -20,7 +20,7 @@ export const BRAND_PRIMARY = "#5ad1a1";
  * Dark surfaces match the Prism site (#1a1a1a page, #2b2b2b raised); `muted`
  * is #242424 because #2b2b2b drops status colors below 3:1 on it.
  */
-export const BRAND_OVERRIDES: Readonly<Record<ThemeName, Readonly<ThemeOverrides>>> = Object.freeze({
+const BRAND_OVERRIDES: Readonly<Record<ThemeName, Readonly<ThemeOverrides>>> = Object.freeze({
   light: Object.freeze({ primary: BRAND_PRIMARY }),
   dark: Object.freeze({
     primary: BRAND_PRIMARY,

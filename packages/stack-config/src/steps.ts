@@ -13,7 +13,7 @@ import {
   UI_LIBRARIES,
 } from "./schema";
 
-export type Choice = Readonly<{ value: string; label: string; hint: string }>;
+type Choice = Readonly<{ value: string; label: string; hint: string }>;
 
 export type StepDefinition = Readonly<{
   field: ConfigField;

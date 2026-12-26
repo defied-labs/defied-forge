@@ -38,7 +38,7 @@ const HTML_MARKERS = [new RegExp(`^([ \\t]*)<!--[ \\t]*forge:slot[ \\t]+${NAME}[
  * Markdown/HTML. So a Markdown heading `# forge:slot` is just text.
  * Known limit: a marker-shaped line inside a JS template literal is still a marker.
  */
-export function markerPatterns(path: string): readonly RegExp[] {
+function markerPatterns(path: string): readonly RegExp[] {
   const file = path.slice(path.lastIndexOf("/") + 1);
   const extension = file.includes(".") ? file.slice(file.lastIndexOf(".") + 1) : "";
   // biome.json is JSONC (comments allowed), unlike plain .json files.

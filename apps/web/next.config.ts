@@ -1,4 +1,3 @@
-import "@defied-forge/env/web";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

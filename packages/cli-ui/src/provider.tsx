@@ -6,7 +6,7 @@ import { createInkUiTheme } from "./theme.js";
 
 const PaletteContext = createContext<CliPalette | null>(null);
 
-export type DefiedProviderProps = Readonly<{
+type DefiedProviderProps = Readonly<{
   theme: ThemeName;
   children: ReactNode;
 }>;

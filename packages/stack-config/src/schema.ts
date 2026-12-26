@@ -14,13 +14,8 @@ export const UI_LIBRARIES = ["prism", "shadcn"] as const;
 export const LINTERS = ["biome", "eslint", "none"] as const;
 export const PACKAGE_MANAGERS = ["pnpm", "npm", "bun"] as const;
 
-export type Layout = (typeof LAYOUTS)[number];
-export type Backend = (typeof BACKENDS)[number];
-export type Database = (typeof DATABASES)[number];
-export type Auth = (typeof AUTHS)[number];
 export type Addon = (typeof ADDONS)[number];
 export type UiLibrary = (typeof UI_LIBRARIES)[number];
-export type Linter = (typeof LINTERS)[number];
 export type PackageManager = (typeof PACKAGE_MANAGERS)[number];
 
 const RESERVED_NAMES = new Set(["node_modules", "favicon.ico"]);
@@ -66,11 +61,11 @@ export type ProjectConfig = z.infer<typeof projectConfigSchema>;
 export type ConfigField = Exclude<keyof ProjectConfig, "name">;
 
 /** `field` is where the error is reported; `involves` lists every field that can resolve it. */
-export type CompatibilityIssue = Readonly<{ field: ConfigField; involves: readonly ConfigField[]; message: string }>;
+type CompatibilityIssue = Readonly<{ field: ConfigField; involves: readonly ConfigField[]; message: string }>;
 
 type RuleInput = Pick<ProjectConfig, "layout" | "backend" | "database" | "auth">;
 
-export type CompatibilityRule = CompatibilityIssue &
+type CompatibilityRule = CompatibilityIssue &
   Readonly<{
     /** Short form for docs, e.g. "--backend nestjs requires --layout turborepo". */
     summary: string;

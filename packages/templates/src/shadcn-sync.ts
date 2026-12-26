@@ -7,7 +7,7 @@ import { NPM_VERSION, SHADCN_CLI_VERSION, SHADCN_COMPONENTS, VERSIONS } from "./
 /** Files the snapshot keeps, relative to the project root (components are listed separately). */
 export const SHADCN_FILES = ["components.json", "src/lib/utils.ts", "src/app/globals.css"] as const;
 
-export type ShadcnSnapshot = Readonly<{
+type ShadcnSnapshot = Readonly<{
   dir: string;
   version: string;
   components: string[];

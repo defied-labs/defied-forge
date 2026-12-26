@@ -58,7 +58,7 @@ const PARCEL_WIDTH = 7;
 const SHIP_DISTANCE = 48;
 const SHIP_SPEED = 3;
 
-export type ParcelProps = Readonly<{
+type ParcelProps = Readonly<{
   /** What is in the box. */
   label: string;
   /** Turns true to send it: the parcel leaves to the right, then `onShipped` is called. */
