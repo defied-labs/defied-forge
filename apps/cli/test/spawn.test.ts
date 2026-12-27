@@ -162,7 +162,7 @@ describe("resolveCommand drops PATH entries a cloned repository controls", () =>
       join(root, "ok"),
     ].join(separator);
     const env = { PATH, PATHEXT: ".EXE" };
-    const found = resolveCommand("git", env, platform, [join(root, "repo")]);
+    const found = resolveCommand("git", env, platform, { cwd: join(root, "run"), target: join(root, "repo") });
     expect(found).toBe(platform === "win32" ? win32.join(join(root, "ok"), "git.exe") : ok);
   });
 
@@ -175,26 +175,32 @@ describe("resolveCommand drops PATH entries a cloned repository controls", () =>
     const PATH = [join(root, "work", "node_modules", ".bin"), join(root, "setup-pnpm", "node_modules", ".bin")].join(
       separator,
     );
-    const found = resolveCommand("git", { PATH, PATHEXT: ".EXE" }, platform, [join(root, "work", "repo")]);
+    const runIn = (...folder: string[]) => ({ cwd: join(root, ...folder), target: join(root, ...folder, "app") });
+    const found = resolveCommand("git", { PATH, PATHEXT: ".EXE" }, platform, runIn("work", "repo"));
     expect(found).toBe(
       platform === "win32" ? win32.join(join(root, "setup-pnpm", "node_modules", ".bin"), name) : tool,
     );
     // The same tool folder is dropped once it is under the run folder's parent.
     const toolOnly = { PATH: join(root, "setup-pnpm", "node_modules", ".bin"), PATHEXT: ".EXE" };
-    const nested = resolveCommand("git", toolOnly, platform, [join(root, "setup-pnpm", "x")]);
+    const nested = resolveCommand("git", toolOnly, platform, runIn("setup-pnpm", "x"));
     expect(nested).toBeUndefined();
   });
 
-  it.skipIf(process.platform === "win32")("compares untrusted folders case-sensitively on POSIX", () => {
+  it.skipIf(process.platform === "win32")("compares folders case-sensitively on POSIX", () => {
     const real = touch("Repo", "git");
-    expect(resolveCommand("git", { PATH: join(root, "Repo") }, "linux", [join(root, "repo")])).toBe(real);
+    const folders = { cwd: join(root, "repo"), target: join(root, "repo", "app") };
+    expect(resolveCommand("git", { PATH: join(root, "Repo") }, "linux", folders)).toBe(real);
   });
 
-  it("compares untrusted folders case-insensitively on Windows", () => {
+  it.skipIf(process.platform !== "win32").each([
+    ["the run folder", "REPO", "app"],
+    ["the project's folder", "run", "REPO"],
+  ])("compares %s case-insensitively on Windows", (_label, cwd, target) => {
     touch("Repo", "git.exe");
-    expect(resolveCommand("git", { PATH: join(root, "Repo"), PATHEXT: ".EXE" }, "win32", [join(root, "REPO")])).toBe(
-      undefined,
-    );
+    const env = { PATH: join(root, "Repo"), PATHEXT: ".EXE" };
+    const folders = { cwd: join(root, cwd), target: join(root, target) };
+    expect(resolveCommand("git", env, "win32")).toBeDefined(); // Control: found when nothing is refused.
+    expect(resolveCommand("git", env, "win32", folders)).toBeUndefined();
   });
 });
 

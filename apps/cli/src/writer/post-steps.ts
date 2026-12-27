@@ -1,10 +1,19 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { Readable } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
 import type { PackageManager } from "@defied-forge/stack-config";
-import { childEnv, resolveCommand, spawnPlan, stopTree } from "../spawn.js";
+import {
+  childEnv,
+  GIT_RUN_VARIABLE,
+  type GitRun,
+  type RunFolders,
+  resolveCommand,
+  spawnPlan,
+  stopTree,
+} from "../spawn.js";
 
 export type StepOutcome = Readonly<{ status: "done" | "skipped" | "failed"; detail: string }>;
 
@@ -56,20 +65,35 @@ type RunOptions = Readonly<{
   timeoutMs: number;
   /** Show the child's output to the user instead of capturing it. */
   inherit?: boolean;
-  env?: Record<string, string>;
+  /** Set for git: its environment, and how to find what its hooks start. */
+  gitRun?: GitRun;
 }>;
 
-/** Folders a cloned repository may control: commands are never taken from them, even when PATH lists them. */
-function untrustedFolders(target: string): string[] {
-  return [process.cwd(), target];
+/** Where commands are never taken from, even when PATH lists it (see spawn.ts). */
+function runFolders(target: string): RunFolders {
+  return { cwd: process.cwd(), target };
 }
 
 /** How a command ended, before its output is added; `stderr` only when it says why the command never ran. */
 type Ended = Readonly<{ code: number | null; missing: boolean; stderr?: string }>;
 
 function endedBy(error: unknown): Ended {
-  const { code, message } = error as NodeJS.ErrnoException;
-  return { code: null, stderr: message ?? String(error), missing: code === "ENOENT" };
+  const { message } = error as Error;
+  return { code: null, stderr: message ?? String(error), missing: false };
+}
+
+/** The longest path Windows starts a program in (MAX_PATH, less its final separator and NUL). */
+const WINDOWS_MAX_CWD = 258;
+
+/**
+ * Why nothing can start in `cwd`, if that is so. Node reports it as the *command's* ENOENT, which reads as "git isn't
+ * installed" (and, on Windows, as ENOTCONN on the pipes).
+ */
+function unusableFolder(cwd: string): string | undefined {
+  if (!existsSync(cwd)) return `${cwd} doesn't exist`;
+  if (process.platform === "win32" && cwd.length > WINDOWS_MAX_CWD)
+    return `the folder's path is too long for Windows to start a program in (${cwd.length} characters, the limit is ${WINDOWS_MAX_CWD}). Move the project to a shorter path`;
+  return undefined;
 }
 
 /** Starts `command` resolved from PATH only (see spawn.ts: never the current folder), or says why it can't. */
@@ -77,17 +101,19 @@ function start(
   command: string,
   args: readonly string[],
   cwd: string,
-  untrusted: readonly string[],
-  { inherit = false, env = childEnv() }: RunOptions,
+  folders: RunFolders,
+  { inherit = false, gitRun }: RunOptions,
 ): { child: ChildProcess } | { ended: Ended } {
   try {
-    const resolved = resolveCommand(command, process.env, process.platform, untrusted);
+    const resolved = resolveCommand(command, process.env, process.platform, folders);
     if (resolved === undefined)
       return { ended: { code: null, stderr: `${command} was not found on PATH`, missing: true } };
+    const unusable = unusableFolder(cwd);
+    if (unusable !== undefined) return { ended: { code: null, stderr: unusable, missing: false } };
     const plan = spawnPlan(resolved, args);
     const child = spawn(plan.file, plan.args, {
       cwd,
-      env,
+      env: gitRun ? { ...gitRun.env, [GIT_RUN_VARIABLE]: gitRun.id } : childEnv(),
       stdio: inherit ? ["ignore", "inherit", "inherit"] : ["ignore", "pipe", "pipe"],
       windowsHide: true,
       windowsVerbatimArguments: plan.windowsVerbatimArguments,
@@ -108,7 +134,11 @@ function keepEnd(stream: Readable | null): () => string {
 }
 
 /** Waits for `child` to end, or stops it and everything it started once `timeoutMs` has passed. Settles once. */
-function outcome(child: ChildProcess, timeoutMs: number, untrusted: readonly string[]): Promise<Spawned> {
+function outcome(
+  child: ChildProcess,
+  folders: RunFolders,
+  { timeoutMs, gitRun }: Pick<RunOptions, "timeoutMs" | "gitRun">,
+): Promise<Spawned> {
   const stdout = keepEnd(child.stdout);
   const stderr = keepEnd(child.stderr);
   return new Promise((resolve) => {
@@ -121,7 +151,7 @@ function outcome(child: ChildProcess, timeoutMs: number, untrusted: readonly str
       clearTimeout(timer);
       resolve({ stdout: stdout(), stderr: stderr(), timedOut, ...ended });
     };
-    // Windows reports a cwd it can't spawn in (path too long) as ENOTCONN on the pipes, not on the child.
+    // The pipes too: Windows may report a spawn that failed there, as ENOTCONN.
     for (const source of [child.stdout, child.stderr, child])
       source?.on("error", (error: Error) => settle(endedBy(error)));
     // Processes that outlive the command may still hold its pipes: don't let them keep the CLI alive.
@@ -142,41 +172,59 @@ function outcome(child: ChildProcess, timeoutMs: number, untrusted: readonly str
     });
     timer = setTimeout(async () => {
       timedOut = true;
-      await stopTree(child, untrusted);
+      await stopTree(child, folders, { gitRun });
       finish(null);
     }, timeoutMs);
   });
 }
 
 /**
- * Runs `command` to its end. Never rejects and never throws: every failure (missing command, a cwd Windows
- * can't spawn in such as an over-long path, broken pipes) becomes a result the caller turns into a message,
- * and so does running past `timeoutMs`.
+ * Runs `command` to its end. Never rejects and never throws: every failure (missing command, a cwd nothing can
+ * start in, broken pipes) becomes a result the caller turns into a message, and so does running past `timeoutMs`.
  */
 async function run(
   command: string,
   args: readonly string[],
   cwd: string,
-  untrusted: readonly string[],
+  folders: RunFolders,
   options: RunOptions,
 ): Promise<Spawned> {
-  const started = start(command, args, cwd, untrusted, options);
+  const started = start(command, args, cwd, folders, options);
   if ("ended" in started) return { stdout: "", stderr: "", timedOut: false, ...started.ended };
-  return outcome(started.child, options.timeoutMs, untrusted);
+  return outcome(started.child, folders, options);
 }
 
 /**
- * Files that make npm, pnpm or bun treat a folder above the project as its workspace
- * root, so that `install` there runs the root's lifecycle scripts (a cloned repository's
- * code). The nearest one found walking up from the project's parent, if any.
+ * Whether npm or bun could take `manifest` (a package.json) as a workspace root: it has a `workspaces` field. One we
+ * can't read as JSON counts too, since a package manager may be more lenient.
  */
-const WORKSPACE_ROOT_FILES = ["package.json", "pnpm-workspace.yaml"];
+function declaresWorkspaces(manifest: string): boolean {
+  if (!existsSync(manifest)) return false;
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(manifest, "utf8"));
+    return typeof parsed === "object" && parsed !== null && "workspaces" in parsed;
+  } catch {
+    return true;
+  }
+}
 
+/**
+ * The nearest file above the project that makes npm, pnpm or bun treat its folder as the workspace root, so that
+ * `install` there runs the root's lifecycle scripts (a cloned repository's code). A plain package.json isn't one, and
+ * doesn't stop the search: npm looks past it as well. Both the path as typed and the real one are searched: pnpm
+ * follows links.
+ */
 function enclosingWorkspaceFile(dir: string): string | undefined {
-  let folder = dirname(resolve(dir));
+  return workspaceFileAbove(resolve(dir)) ?? (existsSync(dir) ? workspaceFileAbove(realpathSync(dir)) : undefined);
+}
+
+function workspaceFileAbove(dir: string): string | undefined {
+  let folder = dirname(dir);
   for (;;) {
-    const found = WORKSPACE_ROOT_FILES.map((name) => join(folder, name)).find((file) => existsSync(file));
-    if (found !== undefined) return found;
+    const manifest = join(folder, "package.json");
+    if (declaresWorkspaces(manifest)) return manifest;
+    const pnpmWorkspace = join(folder, "pnpm-workspace.yaml");
+    if (existsSync(pnpmWorkspace)) return pnpmWorkspace;
     const parent = dirname(folder);
     if (parent === folder) return undefined;
     folder = parent;
@@ -196,7 +244,7 @@ export async function installDependencies(
       detail: `Dependencies not installed: ${enclosing} is above the project, and ${packageManager} could make that folder the workspace root and run its scripts. Run \`${packageManager} install\` yourself once you trust it, or move the project out.`,
     };
   }
-  const result = await run(packageManager, ["install"], dir, untrustedFolders(dir), {
+  const result = await run(packageManager, ["install"], dir, runFolders(dir), {
     inherit: true,
     timeoutMs,
   });
@@ -230,8 +278,9 @@ const failed = (detail: string): StepOutcome => ({ status: "failed", detail });
  * signing error) keeps the initialized repository and says how to finish.
  */
 export async function initGit(dir: string, { timeoutMs = GIT_TIMEOUT_MS }: StepOptions = {}): Promise<StepOutcome> {
-  const untrusted = untrustedFolders(dir);
-  const git: Git = (args, cwd = dir) => run("git", args, cwd, untrusted, { timeoutMs, env: gitEnv() });
+  const folders = runFolders(dir);
+  const gitRun: GitRun = { id: randomUUID(), env: gitEnv() };
+  const git: Git = (args, cwd = dir) => run("git", args, cwd, folders, { timeoutMs, gitRun });
 
   const inside = await git(["rev-parse", "--is-inside-work-tree"], dirname(dir));
   if (inside.missing) return { status: "skipped", detail: "git was not found, so no repository was created." };

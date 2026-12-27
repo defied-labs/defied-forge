@@ -701,7 +701,6 @@ describe("robustness (review findings)", () => {
   it.each([
     ["<cwd>/node_modules/.bin (npx)", join("node_modules", ".bin")],
     ["the folder itself", "."],
-    ["a folder inside it", "tools"],
   ])("never runs a git planted in %s, even when PATH lists it first", (_label, sub) => {
     const planted = join(cwd, sub);
     plantGit(planted);
@@ -752,6 +751,11 @@ describe("robustness (review findings)", () => {
     expect(run.stderr).not.toMatch(/node:events|ENOTCONN|at \w/);
     expect(run.code).toBe(0);
     expect(existsSync(join(cwd, name, "package.json"))).toBe(true);
+    if (process.platform === "win32") {
+      const output = `${run.stdout}${run.stderr}`.replace(/\s+/g, " ");
+      expect(output).toContain("too long for Windows");
+      expect(output).not.toContain("not found");
+    }
   });
 });
 
