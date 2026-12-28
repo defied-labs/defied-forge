@@ -2765,7 +2765,7 @@ export function authEnvProblems(env: NodeJS.ProcessEnv = process.env): string[] 
 
 /**
  * A development build served outside \`next dev\` (\`next build --debug-prerender\`, or experimental.allowDevelopmentBuild):
- * its code reads NODE_ENV "development", so rate limiting, origin checks and the checks below are off. All three values
+ * its code reads NODE_ENV "development", so rate limiting and the checks below are off. All three values
  * are inlined at build time: Next defines __NEXT_DEV_SERVER as "1" only for \`next dev\`, "" in every build, and
  * NEXT_RUNTIME ("nodejs" or "edge") in every server bundle. Without NEXT_RUNTIME this is code running outside Next (a
  * tsx script, your own tests with NODE_ENV=development), not a build. The build test catches a dropped __NEXT_DEV_SERVER,
@@ -3219,9 +3219,9 @@ function createAuth() {
       },
     },
     advanced: {
-      // Origin/CSRF checks and the callbackURL allow-list on in every production build: Better Auth's own default
-      // turns them off when TEST is set or NODE_ENV is "test" at runtime, which \`next start\` and server.js accept.
-      disableOriginCheck: process.env.NODE_ENV === "production" ? false : undefined,
+      // Origin/CSRF checks and the callbackURL allow-list always on: Better Auth's own default turns them off when TEST
+      // is set or NODE_ENV is "test" at runtime, which \`next start\`, server.js and \`next dev\` accept.
+      disableOriginCheck: false,
       // Rate limiting keys on the client IP. Which header holds it depends on what is in front of the app:
       // see "Deploying" in the README (src/lib/auth-env.ts checks both values in production).
       ipAddress: {
@@ -7232,7 +7232,7 @@ export function authEnvProblems(env: NodeJS.ProcessEnv = process.env): string[] 
 
 /**
  * A development build served outside \`next dev\` (\`next build --debug-prerender\`, or experimental.allowDevelopmentBuild):
- * its code reads NODE_ENV "development", so rate limiting, origin checks and the checks below are off. All three values
+ * its code reads NODE_ENV "development", so rate limiting and the checks below are off. All three values
  * are inlined at build time: Next defines __NEXT_DEV_SERVER as "1" only for \`next dev\`, "" in every build, and
  * NEXT_RUNTIME ("nodejs" or "edge") in every server bundle. Without NEXT_RUNTIME this is code running outside Next (a
  * tsx script, your own tests with NODE_ENV=development), not a build. The build test catches a dropped __NEXT_DEV_SERVER,
@@ -7686,9 +7686,9 @@ function createAuth() {
       },
     },
     advanced: {
-      // Origin/CSRF checks and the callbackURL allow-list on in every production build: Better Auth's own default
-      // turns them off when TEST is set or NODE_ENV is "test" at runtime, which \`next start\` and server.js accept.
-      disableOriginCheck: process.env.NODE_ENV === "production" ? false : undefined,
+      // Origin/CSRF checks and the callbackURL allow-list always on: Better Auth's own default turns them off when TEST
+      // is set or NODE_ENV is "test" at runtime, which \`next start\`, server.js and \`next dev\` accept.
+      disableOriginCheck: false,
       // Rate limiting keys on the client IP. Which header holds it depends on what is in front of the app:
       // see "Deploying" in the README (src/lib/auth-env.ts checks both values in production).
       ipAddress: {

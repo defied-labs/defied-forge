@@ -142,10 +142,9 @@ describe("golden: the default stack", () => {
     expect(env.find((variable) => variable.key === "TRUSTED_PROXIES")?.local).toBeUndefined();
     expect(tree.get(".env.example")).toMatch(/^AUTH_IP_HEADER=$/m);
     // The server refusing to start without one, and the options below at work: auth-wiring.test.ts. Only the text shows
-    // that these two follow the build-time NODE_ENV (Next inlines this exact expression), not the one at runtime.
+    // that rate limiting follows the build-time NODE_ENV (Next inlines this exact expression), not the one at runtime.
     const auth = tree.get("src/lib/auth.ts") ?? "";
     expect(auth).toMatch(/rateLimit: \{\s*enabled: process\.env\.NODE_ENV === "production",/);
-    expect(auth).toContain('disableOriginCheck: process.env.NODE_ENV === "production" ? false : undefined,');
     expect(tree.get("README.md")).toContain("AUTH_IP_HEADER");
     // src/lib/auth-env.ts validates TRUSTED_PROXIES with Better Auth's own parser.
     const dependencies = JSON.parse(tree.get("package.json") ?? "").dependencies;

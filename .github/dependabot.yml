@@ -5,3 +5,6 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Like pnpm's minimumReleaseAge: a hijacked release is usually found within days.
+    cooldown:
+      default-days: 7

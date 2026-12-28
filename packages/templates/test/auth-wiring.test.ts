@@ -167,9 +167,13 @@ describe("limits in production", () => {
     for (const made of ["a", "b", "c"]) expect((await app.get(`/api/auth/${made}`)).status).toBe(404);
     expect(await app.sql("select key from rate_limit")).toEqual(before);
   });
+});
 
-  // Vitest sets TEST and NODE_ENV=test before Better Auth loads: its own default would be off here.
-  it("refuses another site's origin and callback URL even where the runtime says TEST", async () => {
+// Better Auth's own default turns origin checks off wherever TEST is set, and Vitest hands it to every process it starts,
+// a dev server included: any website open in the browser could then sign up, or try passwords.
+describe("another site's page, where the environment says TEST", () => {
+  it.each(["development", "production", "test"])("is refused under NODE_ENV=%s", async (NODE_ENV) => {
+    app = await startAuthApp({ NODE_ENV, TEST: "true" });
     expect((await signUp(EMAIL, { origin: "https://evil.example", cookie: "a=b" })).status).toBe(403);
     const away = { email: EMAIL, redirectTo: "https://evil.example/reset" };
     expect((await app.post("request-password-reset", away)).status).toBe(403);

@@ -132,9 +132,10 @@ describe("theme wiring", () => {
     const lines = (lastFrame() ?? "").split("\n");
     const focused = lines.find((line) => line.includes("Postgres")) ?? "";
     const other = lines.find((line) => line.includes("SQLite")) ?? "";
-    // Both the focus indicator and the focused label are accent; the unfocused label is plain text.
+    // Both the focus indicator and the focused label are accent; the unfocused label is plain text. The indicator is
+    // ">" on Windows where nothing says the terminal knows Unicode, as on CI.
     expect(focused).toMatch(
-      new RegExp(`${escapeRegExp(fg(dark.tones.accent))}❯.*${escapeRegExp(fg(dark.tones.accent))}.*Postgres`),
+      new RegExp(`${escapeRegExp(fg(dark.tones.accent))}[❯>].*${escapeRegExp(fg(dark.tones.accent))}.*Postgres`),
     );
     expect(other).toContain(fg(dark.tones.text));
     expect(other).not.toContain(fg(dark.tones.accent));

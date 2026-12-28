@@ -323,6 +323,18 @@ describe("version-pr's 'Apply only the version bump' step", () => {
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
+  /**
+   * Git for Windows puts only git on PATH, so `bash` from PowerShell or cmd is WSL's (System32): use the bash.exe of
+   * the git that runs here (`<git>/mingw64/libexec/git-core` -> `<git>/bin/bash.exe`).
+   */
+  function bash(): string {
+    if (process.platform !== "win32") return "bash";
+    const execPath = spawnSync("git", ["--exec-path"], { encoding: "utf8" }).stdout.trim();
+    const found = join(execPath, "..", "..", "..", "bin", "bash.exe");
+    if (!existsSync(found)) throw new Error(`Git for Windows' bash.exe not found at ${found}`);
+    return found;
+  }
+
   function runStep(packageJson: string): { code: number | null; output: string } {
     dir = mkdtempSync(join(tmpdir(), "forge-version-pr-"));
     const repo = join(dir, "repo");
@@ -342,7 +354,7 @@ describe("version-pr's 'Apply only the version bump' step", () => {
     git("add", "-A");
     writeFileSync(join(dir, "version", "version.patch"), git("diff", "--cached", "--binary", "--no-renames").stdout);
     git("reset", "-q", "--hard");
-    const result = spawnSync("bash", ["-e", "-c", script], {
+    const result = spawnSync(bash(), ["-e", "-c", script], {
       cwd: repo,
       encoding: "utf8",
       env: { ...process.env, RUNNER_TEMP: dir },

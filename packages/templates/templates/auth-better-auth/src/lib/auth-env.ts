@@ -163,7 +163,7 @@ export function authEnvProblems(env: NodeJS.ProcessEnv = process.env): string[] 
 
 /**
  * A development build served outside `next dev` (`next build --debug-prerender`, or experimental.allowDevelopmentBuild):
- * its code reads NODE_ENV "development", so rate limiting, origin checks and the checks below are off. All three values
+ * its code reads NODE_ENV "development", so rate limiting and the checks below are off. All three values
  * are inlined at build time: Next defines __NEXT_DEV_SERVER as "1" only for `next dev`, "" in every build, and
  * NEXT_RUNTIME ("nodejs" or "edge") in every server bundle. Without NEXT_RUNTIME this is code running outside Next (a
  * tsx script, your own tests with NODE_ENV=development), not a build. The build test catches a dropped __NEXT_DEV_SERVER,

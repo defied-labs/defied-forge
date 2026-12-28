@@ -41,7 +41,9 @@ function start(flags: readonly string[] = []): Session {
     cwd,
     cols: 120,
     rows: 40,
-    env: userEnv(),
+    // The terminal node-pty emulates. On Windows, Ink's pointer is "❯" only where the environment says Unicode
+    // (TERM, WT_SESSION, TERM_PROGRAM...), "> " otherwise: without this, the screen depends on the shell running Vitest.
+    env: { ...userEnv(), TERM: "xterm-256color" },
   });
   let output = "";
   pty.onData((data) => {

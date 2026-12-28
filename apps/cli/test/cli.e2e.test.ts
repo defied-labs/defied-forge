@@ -740,8 +740,9 @@ describe("robustness (review findings)", () => {
     const run = defied("generate", "out", "--install", "--no-git");
     expect(existsSync(join(cwd, "HIJACKED"))).toBe(false);
     expect(run.code).toBe(0);
-    // The message is wrapped to the terminal width.
-    expect(run.stdout.replace(/\s+/g, " ")).toContain(`Dependencies not installed: ${cwd}${sep}package.json is above`);
+    // The message is wrapped to the terminal width, inside a long path too.
+    const unwrapped = (text: string) => text.replace(/\s+/g, "");
+    expect(unwrapped(run.stdout)).toContain(unwrapped(`Dependencies not installed: ${cwd}${sep}package.json is above`));
     expect(existsSync(join(cwd, "out", "node_modules"))).toBe(false);
   });
 

@@ -193,9 +193,9 @@ function createAuth() {
       },
     },
     advanced: {
-      // Origin/CSRF checks and the callbackURL allow-list on in every production build: Better Auth's own default
-      // turns them off when TEST is set or NODE_ENV is "test" at runtime, which `next start` and server.js accept.
-      disableOriginCheck: process.env.NODE_ENV === "production" ? false : undefined,
+      // Origin/CSRF checks and the callbackURL allow-list always on: Better Auth's own default turns them off when TEST
+      // is set or NODE_ENV is "test" at runtime, which `next start`, server.js and `next dev` accept.
+      disableOriginCheck: false,
       // Rate limiting keys on the client IP. Which header holds it depends on what is in front of the app:
       // see "Deploying" in the README (src/lib/auth-env.ts checks both values in production).
       ipAddress: {

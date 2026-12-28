@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -102,7 +102,8 @@ describe("sync-snapshots.yml", () => {
 // Red team, 22/12: the filter was only read, never run, and let through files.ts (code the CLI runs), any file
 // under the UI templates (Prism's hand-written barrel) and dot-<name> files (they become .<name>, e.g. .npmrc, in
 // every generated project). The step runs here, with bash, on patches made the way the sync job makes them.
-describe("pr's 'Apply only template snapshot paths' step", () => {
+// Each test runs about ten git processes: seconds on a busy Windows machine.
+describe("pr's 'Apply only template snapshot paths' step", { timeout: 20_000 }, () => {
   const step = /- name: Apply only template snapshot paths\n\s+run: \|\n((?: {10}.*\n|\n)+)/.exec(sync)?.[1] ?? "";
   const script = step.replace(/^ {10}/gm, "");
   const T = "packages/templates";
@@ -116,13 +117,47 @@ describe("pr's 'Apply only template snapshot paths' step", () => {
     [`${T}/src/generated/files.ts`]: "export const TEMPLATE_FILES = {};\n",
     [`${T}/src/index.ts`]: "export {};\n",
   };
+  /** The log lines GitHub's runner would run as commands. The same as apps/cli/test/release-steps.test.ts. */
+  const commandsIn = (output: string) =>
+    output.split(/\r\n|\n|\r/).filter((line) => /^\s*::/.test(line) || line.includes("##["));
+  /** Stages a file, or a symlink (120000), that needn't exist on disk: Windows can't create every one. */
+  const stageFile = (git: (...args: string[]) => { stdout: string }, mode: string, path: string) =>
+    git(
+      "update-index",
+      "--add",
+      "--cacheinfo",
+      `${mode},${git("rev-parse", `HEAD:${T}/src/index.ts`).stdout.trim()},${path}`,
+    );
   let dir = "";
   afterEach(() => {
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
-  /** A repo with EXISTING committed, `change` applied and staged as the sync job's patch, then reset; the step's result. */
-  function runStep(change: (write: (path: string, text: string) => void, repo: string) => void) {
+  /** On Windows Git's own bash: `bash` from PowerShell or cmd is WSL's. The same as apps/cli/test/bash.ts. */
+  function bash(): string {
+    if (process.platform !== "win32") return "bash";
+    const execPath = spawnSync("git", ["--exec-path"], { encoding: "utf8" }).stdout.trim();
+    const found = join(execPath, "..", "..", "..", "bin", "bash.exe");
+    if (!existsSync(found)) throw new Error(`Git for Windows' bash.exe not found at ${found}`);
+    return found;
+  }
+
+  /**
+   * A repo with EXISTING committed, `change` applied and staged as the sync job's patch, then reset; the step's result.
+   * `stage` adds to what is staged; `patch` rewrites the diff.
+   */
+  function runStep(
+    change: (write: (path: string, text: string) => void, repo: string) => void,
+    {
+      stage = () => {},
+      patch = (diff) => diff,
+      prelude = "",
+    }: {
+      stage?: (git: (...args: string[]) => { stdout: string }) => void;
+      patch?: (diff: string) => string;
+      prelude?: string;
+    } = {},
+  ) {
     dir = mkdtempSync(join(tmpdir(), "forge-sync-pr-"));
     const repo = join(dir, "repo");
     const git = (...args: string[]) => spawnSync("git", args, { cwd: repo, encoding: "utf8" });
@@ -139,14 +174,15 @@ describe("pr's 'Apply only template snapshot paths' step", () => {
     change(write, repo);
     // Everything: the sync job runs third-party code, so its patch can hold anything.
     git("add", "-A");
+    stage(git);
     mkdirSync(join(dir, "snapshots"));
     writeFileSync(
       join(dir, "snapshots", "snapshots.patch"),
-      git("diff", "--cached", "--binary", "--no-renames").stdout,
+      patch(git("diff", "--cached", "--binary", "--no-renames").stdout),
     );
     git("reset", "-q", "--hard");
     git("clean", "-qfd");
-    const result = spawnSync("bash", ["-e", "-c", script], {
+    const result = spawnSync(bash(), ["-e", "-c", prelude + script], {
       cwd: repo,
       encoding: "utf8",
       env: { ...process.env, RUNNER_TEMP: dir },
@@ -214,12 +250,87 @@ describe("pr's 'Apply only template snapshot paths' step", () => {
 
   // Red team, 23/12: git apply echoes a line with trailing whitespace as it is, before any check: an allowed component
   // could print workflow commands (::add-mask::, ::stop-commands::) in the job that holds the write token.
-  it("lets no line of the patch start a log line, even through git apply's warnings", () => {
+  // `##[name]` is a command anywhere in a line, and a lone carriage return ends one.
+  it("prints no line of the patch as a workflow command, even through git apply's warnings", () => {
+    const lines = [
+      "::warning::one ",
+      "text ##[warning]two ##[warning]2 ",
+      "text\r::warning::three ",
+      "####[warning]four ",
+    ];
     const result = runStep((write) => {
-      write(`${T}/templates/ui-shadcn/src/components/ui/button.tsx`, "export const Button = 2;\n::warning::sync-ok \n");
+      write(`${T}/templates/ui-shadcn/src/components/ui/button.tsx`, `export const Button = 2;\n${lines.join("\n")}\n`);
     });
     expect(result.code, result.output).toBe(0);
-    expect(result.output).not.toMatch(/^::/m);
+    expect(result.output).toMatch(/one[\s\S]*two[\s\S]*three[\s\S]*four/);
+    expect(commandsIn(result.output)).toEqual([]);
+  });
+
+  // One path for each list the step prints. Windows' git refuses to apply the device name.
+  it.each([
+    "##[warning]x ##[warning]y.txt",
+    "##[warning]x ##[warning]y/dot-npmrc",
+    "##[warning]x ##[warning]y/components/ui/index.ts",
+    ...(process.platform === "win32" ? [] : ["##[warning]x ##[warning]y/con.tsx"]),
+  ])("prints %s, a refused path, so that it can't be a workflow command", (path) => {
+    const result = runStep(() => {}, { stage: (git) => stageFile(git, "100644", path) });
+    expect(result.code, result.output).toBe(1);
+    expect(result.output).toMatch(/\[warning\]x.*\[warning\]y/);
+    expect(commandsIn(result.output)).toEqual(["::error::refusing paths the syncs don't write"]);
+  });
+
+  it.each([
+    ["at an allowed path", `${T}/templates/ui-shadcn/src/components/ui/link.tsx`],
+    ["named like a workflow command", "##[warning]x ##[warning]y"],
+  ])("refuses a symlink %s", (_case, path) => {
+    const result = runStep(() => {}, { stage: (git) => stageFile(git, "120000", path) });
+    expect(result.code, result.output).toBe(1);
+    expect(commandsIn(result.output)).toEqual(["::error::refusing a symlink, submodule or mode change"]);
+  });
+
+  // Red team, 28/12: git repeats a .gitattributes' bad names at the start of a line, on stderr, in every later command.
+  it("prints a planted .gitattributes so that it can't be a workflow command", () => {
+    const lines = ["* ::warning::one", "* ::stop-commands::two", "* ##[error]three", ""].join("\n");
+    const result = runStep((write) => {
+      write(".gitattributes", lines);
+      write(`${T}/templates/ui-shadcn/components.json`, '{"v":2}\n');
+    });
+    expect(result.code, result.output).toBe(1);
+    expect(commandsIn(result.output)).toEqual(["::error::refusing paths the syncs don't write"]);
+  });
+
+  // Red team, 28/12: with a submodule and a .gitmodules it can't read, git printed an error and no paths, and no paths
+  // looked like nothing to refuse.
+  it("refuses a patch that keeps git from listing its paths", () => {
+    const commit = "1111111111111111111111111111111111111111";
+    const result = runStep(
+      (write) => {
+        write(".gitmodules", "[a]\n");
+        write(`${T}/src/index.ts`, "changed\n");
+      },
+      {
+        stage: (git) => git("update-index", "--add", "--cacheinfo", `160000,${commit},sub`),
+        patch: (diff) => diff.replace("+[a]", "+[broken"),
+      },
+    );
+    expect(result.code, result.output).toBe(1);
+    expect(commandsIn(result.output)).toEqual(["::error::refusing a symlink, submodule or mode change"]);
+  });
+
+  it("refuses a patch when git can't say what it changes", () => {
+    const prelude = 'git() { if [ "$1" = diff ]; then echo "##[error]one" >&2; return 128; fi; command git "$@"; }\n';
+    const result = runStep((write) => write(`${T}/templates/ui-shadcn/components.json`, "x\n"), { prelude });
+    expect(result.code, result.output).toBe(1);
+    expect(commandsIn(result.output)).toEqual(["::error::can't read what the patch changes"]);
+  });
+
+  it("prints why a patch doesn't apply so that it can't be a workflow command", () => {
+    const name = "##[warning]x ##[warning]y";
+    const patch = `diff --git a/${name} b/${name}\n--- a/${name}\n+++ b/${name}\n@@ -1 +1 @@\n-one\n+two\n`;
+    const result = runStep(() => {}, { patch: () => patch });
+    expect(result.code, result.output).toBe(1);
+    expect(result.output).toMatch(/\[warning\]x.*\[warning\]y/);
+    expect(commandsIn(result.output)).toEqual(["::error::the patch doesn't apply"]);
   });
 
   // POSIX only: Windows can't create these files, so the patch would be empty and fail for that reason.
@@ -230,13 +341,6 @@ describe("pr's 'Apply only template snapshot paths' step", () => {
   ])("refuses a Windows device name (%s): Git for Windows can't check it out", (_case, file) => {
     const result = runStep((write) => {
       write(`${T}/templates/ui-shadcn/src/components/ui/${file}`, "export {};\n");
-    });
-    expect(result.code, result.output).not.toBe(0);
-  });
-
-  it.skipIf(process.platform === "win32")("refuses a symlink", () => {
-    const result = runStep((_write, repo) => {
-      symlinkSync("/etc/passwd", join(repo, T, "templates/ui-shadcn/src/components/ui/link.tsx"));
     });
     expect(result.code, result.output).not.toBe(0);
   });
