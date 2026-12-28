@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 /**
- * A link the user has to open before going on. "signed-up": it verifies their email. "unverified": so does this one, a
+ * A link the user has to open before going on. "signed-up": it verifies their email, with a sign-in. "unverified": so does this one, a
  * sign-in was refused without it (src/lib/auth.ts). "password-reset": it leads to /reset-password. The form gives way
  * to the inbox panel.
  */

@@ -15,7 +15,7 @@ import { verificationEmail } from "./verification-email";
 // server log. Keep these passing when you change send-email.ts or add a sender.
 
 const EMAIL: Email = { to: "ada@example.com", subject: "Hello", html: "<p>Hi</p>", text: "Hi" };
-const LINK = "http://localhost:3000/api/auth/verify-email?token=abc.def&callbackURL=%2F";
+const LINK = "http://localhost:3000/sign-in?verify=abc.def";
 
 describe("consoleSender", () => {
   it("prints the whole message, so a link in it can be followed from the log", async () => {
@@ -78,17 +78,17 @@ describe("sendEmail", () => {
       sendEmail(verificationEmail("ada@example.com", LINK), failing, (line) => errors.push(line)),
     ).resolves.toBeUndefined();
     expect(errors.join("\n")).toContain("connection refused");
-    expect(errors.join("\n")).not.toContain("token=");
+    expect(errors.join("\n")).not.toContain("verify=");
   });
 });
 
 describe("verificationEmail", () => {
   it("links to the URL in both parts, escaped in the HTML", () => {
-    const url = 'https://app.example.com/api/auth/verify-email?token=a&callbackURL=%2F"><script>';
+    const url = 'https://app.example.com/sign-in?verify=a&next=%2F"><script>';
     const email = verificationEmail("ada@example.com", url);
     expect(email.to).toBe("ada@example.com");
     expect(email.text).toContain(url);
-    expect(email.html).toContain("token=a&amp;callbackURL=%2F&quot;&gt;&lt;script&gt;");
+    expect(email.html).toContain("verify=a&amp;next=%2F&quot;&gt;&lt;script&gt;");
     expect(email.html).not.toContain("<script>");
   });
 });

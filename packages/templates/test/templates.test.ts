@@ -694,12 +694,12 @@ describe("production: migrations on deploy, rate limits in the database", () => 
       },`,
     );
     expect(auth).toContain("requireEmailVerification: true");
-    // The link must not sign in: a link an attacker mails would sign the victim into the attacker's account.
-    expect(auth).toContain("autoSignInAfterVerification: false");
+    // The link alone must not verify: whoever registered the address first would get a verified account.
+    expect(auth).toContain('disabledPaths: ["/verify-email"]');
     expect(auth).toContain("sendOnSignIn: false");
     expect(auth).toContain("endpoints = auth.api;");
     expect(auth).toContain("encryptOAuthTokens: true");
-    expect(auth).toContain("hooks: { before: requestLimits }");
+    expect(auth).toContain("hooks: { before: beforeRequest }");
     expect(generateProject(DEFAULT_STACK).tree.get("src/db/auth-schema.ts")).toMatch(/pgTable\(\s*"rate_limit"/);
     expect(generateProject({ ...DEFAULT_STACK, database: "sqlite-drizzle" }).tree.get("src/db/auth-schema.ts")).toMatch(
       /sqliteTable\(\s*"rate_limit"/,
@@ -713,7 +713,7 @@ describe("OAuth: GitHub and Google wired into Better Auth, off without credentia
       const { tree } = generateProject({ ...DEFAULT_STACK, layout });
       const web = layout === "single" ? "" : "apps/web/";
       const auth = tree.get(`${web}src/lib/auth.ts`) ?? "";
-      expect(auth, layout).toContain("socialProviders: socialProviders(),");
+      expect(auth, layout).toContain("socialProviders: socialProviders(dropExpiredAccount),");
       // Unverified email sign-ups are never linked to an OAuth sign-in with the same email (account takeover).
       expect(auth, layout).toContain("accountLinking: { requireLocalEmailVerified: true }");
       const oauth = tree.get(`${web}src/lib/oauth.ts`) ?? "";

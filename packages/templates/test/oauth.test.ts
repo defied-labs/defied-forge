@@ -27,14 +27,32 @@ describe("OAuth providers (generated src/lib/oauth.ts)", () => {
     expect(enabledProviders()).toEqual(expected);
   });
 
+  const beforeLookup = async () => undefined;
+  const mapProfileToUser = expect.any(Function);
+
   it("passes each configured provider's own credentials, and only those", () => {
     set({ GITHUB_CLIENT_ID: "gh-id", GITHUB_CLIENT_SECRET: "gh-secret", GOOGLE_CLIENT_ID: "g-id" });
-    expect(socialProviders()).toEqual({ github: { clientId: "gh-id", clientSecret: "gh-secret" } });
+    expect(socialProviders(beforeLookup)).toEqual({
+      github: { clientId: "gh-id", clientSecret: "gh-secret", mapProfileToUser },
+    });
     set({ GOOGLE_CLIENT_ID: "g-id", GOOGLE_CLIENT_SECRET: "g-secret" });
     // Redirect flow only: no sign-in by posting a Google ID token (no state, no PKCE, optional nonce).
-    expect(socialProviders()).toEqual({
-      google: { clientId: "g-id", clientSecret: "g-secret", disableIdTokenSignIn: true },
+    expect(socialProviders(beforeLookup)).toEqual({
+      google: { clientId: "g-id", clientSecret: "g-secret", disableIdTokenSignIn: true, mapProfileToUser },
     });
     expect(enabledProviders()).toEqual(["google"]);
+  });
+
+  // It deletes an expired account someone else registered with that address (unverified-accounts.ts).
+  it("every provider hands over the profile's email before the account lookup, and changes nothing in it", async () => {
+    const all = { GITHUB_CLIENT_ID: "a", GITHUB_CLIENT_SECRET: "b", GOOGLE_CLIENT_ID: "c", GOOGLE_CLIENT_SECRET: "d" };
+    set(all);
+    const seen: unknown[] = [];
+    const providers = socialProviders(async (email) => void seen.push(email));
+    expect(Object.keys(providers)).toEqual(["github", "google"]);
+    for (const [id, { mapProfileToUser: map }] of Object.entries(providers)) {
+      expect(await map({ email: `${id}@example.com` })).toEqual({});
+    }
+    expect(seen).toEqual(["github@example.com", "google@example.com"]);
   });
 });

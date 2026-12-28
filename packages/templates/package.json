@@ -23,7 +23,10 @@
   "devDependencies": {
     "@better-auth/core": "1.7.29",
     "@defied-forge/config": "workspace:*",
+    "@libsql/client": "0.18.0",
     "@types/node": "^26.6.11",
+    "better-auth": "1.7.29",
+    "drizzle-orm": "0.45.4",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2"
   }

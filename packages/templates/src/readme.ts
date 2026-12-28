@@ -86,21 +86,29 @@ URLs; Google wants each one listed. This follows the port only while \`BETTER_AU
 \`http://localhost:3000\`: a value you changed (port forwarding, \`https://localhost\`, a tunnel) is used as written.
 
 A GitHub/Google sign-in is linked to an email and password account with the same email only once that account's
-email is verified: before that, linking would hand the account to whoever registered the address first.
+email is verified: before that, linking would hand the account to whoever registered the address first. An account nobody
+verified is deleted after 24 hours (Email, below), and the sign-in then creates its own.
 
 In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`). Other providers Better Auth supports
 (Discord, Microsoft...) follow the same pattern in \`src/lib/oauth.ts\`.
 
 ### Email
 
-Sign-up sends a link to verify the email address. Opening it verifies the address and lands on
-\`/sign-in?verified=1\` (\`&error=...\` when the link is expired or invalid), where the user signs in: a link that signed
-in by itself would let someone send you theirs and have you working in their account. Until then sign-in answers
-"Email not verified" (403). After a sign-up, \`src/components/auth/inbox-panel.tsx\` replaces the form and says to check
-the inbox; after a refused sign-in it also sends a new link, at most 3 times per 10 minutes per client IP. Not after a
-sign-up on purpose: someone else may have registered that address first, with a password of their own, and a new link
-would have its owner verify that account. Sign-up answers the same for an email that already has an
-account, so it doesn't tell who is registered (that address gets no email).
+Sign-up sends a link to verify the email address. It opens \`/sign-in?verify=...\` and does nothing by itself: the
+address is verified when the account's password is entered there. Anyone can register someone else's address with a
+password of their own, and a link that verified by itself would have the owner verify that account for them. Until then
+sign-in answers "Email not verified" (403). After a sign-up, \`src/components/auth/inbox-panel.tsx\` replaces the form
+and says to check the inbox; after a refused sign-in it also sends a new link, at most 3 times per 10 minutes per client
+IP. Sign-up answers the same for an email that already has an account, so it doesn't tell who is registered (that
+address gets no email).
+
+An account nobody verified is deleted 24 hours after its sign-up (\`src/lib/unverified-accounts.ts\`), so a registered
+address isn't blocked for its owner: when someone signs up, signs in or asks for a link with that address, and a few at
+a time after any sign-up. Only accounts with a password, no session and no GitHub or Google sign-in. Two things to know:
+
+- Users you import with a password need \`emailVerified: true\`, or they are deleted too.
+- A table of yours that references \`user\` needs \`onDelete: "cascade"\`: an account with a row there can't be deleted
+  otherwise (the log says so), and its address stays taken.
 
 \`/forgot-password\` mails a link to choose a new password: it works once, for an hour, and at most 3 can be asked for
 per 10 minutes per client IP. The answer is the same for an address without an account. A new password signs the user
@@ -154,7 +162,7 @@ real sign-ups.
   browser through \`authClient\`, or add a limit of your own. This project calls \`getAuth().api\` only to read the
   session.
 - \`RESEND_API_KEY\` and \`EMAIL_FROM\`: without the key the app still starts, prints a warning, and writes verification
-  links to its log, where anyone who reads the logs can use them to verify an address that isn't theirs, and password resets don't work. With the key, a missing or malformed
+  links to its log, where anyone who reads the logs can use them to verify an account they registered with someone else's address, and password resets don't work. With the key, a missing or malformed
   \`EMAIL_FROM\` stops it from starting.
 - Never serve \`next dev\` on a public URL: rate limiting and every check above are off under it. It refuses to start
   when \`BETTER_AUTH_URL\` isn't on localhost.

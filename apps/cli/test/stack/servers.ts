@@ -29,33 +29,35 @@ let apiServer: ChildProcess | undefined;
 /** How many emails to `email` the console sender printed. */
 export const emailsTo = (email: string): number => serverLog.split(`Email to ${email} `).length - 1;
 
-/** The first (or nth, from 0) link to `endpoint` printed in an email to `email`, waiting for after() to send it. */
-async function emailedLink(email: string, endpoint: string, log: () => string, nth = 0): Promise<string> {
+/** The first (or nth, from 0) link containing `path` printed in an email to `email`, waiting for after() to send it. */
+async function emailedLink(email: string, path: string, log: () => string, nth = 0): Promise<string> {
   for (let attempt = 0; attempt < 40; attempt++) {
     // An email's own link comes first after its header; later ones may belong to other people's emails.
     const links = log()
       .split(`Email to ${email} `)
       .slice(1)
-      .map((block) => /https?:\/\/\S+\/api\/auth\/\S+/.exec(block)?.[0] ?? "");
-    const link = links.filter((url) => url.includes(`/api/auth/${endpoint}`))[nth];
+      .map((block) => /https?:\/\/\S+/.exec(block)?.[0] ?? "");
+    const link = links.filter((url) => url.includes(path))[nth];
     if (link) return link;
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
-  throw new Error(`no ${endpoint} email for ${email} in the server log:\n${log().slice(-3000)}`);
+  throw new Error(`no ${path} email for ${email} in the server log:\n${log().slice(-3000)}`);
 }
 
-export const verificationLink = (email: string, log: () => string = () => serverLog): Promise<string> =>
-  emailedLink(email, "verify-email?token=", log);
+export const verificationLink = (email: string, log: () => string = () => serverLog, nth = 0): Promise<string> =>
+  emailedLink(email, "/sign-in?verify=", log, nth);
 export const resetLink = (email: string, nth = 0): Promise<string> =>
-  emailedLink(email, "reset-password/", () => serverLog, nth);
+  emailedLink(email, "/api/auth/reset-password/", () => serverLog, nth);
 
-/** Signs up, opens the emailed link (it signs no one in), then signs in with `headers`. Returns the session cookie. */
+/** The header the sign-in page sends when it was opened from the emailed `link` (src/lib/verification-link.ts). */
+export const fromLink = (link: string) => ({ "x-verification-token": new URL(link).searchParams.get("verify") ?? "" });
+
+/** Signs up, then signs in from the emailed link, which verifies the email. Returns the session cookie. */
 export async function signUpVerified(email: string, headers: Record<string, string>, name = "Forge Test") {
   const signUp = await authPost(base, "sign-up/email", { name, email, password: PASSWORD }, headers);
   expect(signUp.status, await signUp.clone().text()).toBe(200);
-  const opened = await fetch(await verificationLink(email), { redirect: "manual", headers });
-  expect(opened.status, await opened.clone().text()).toBe(302);
-  const signIn = await authPost(base, "sign-in/email", { email, password: PASSWORD }, headers);
+  const token = fromLink(await verificationLink(email));
+  const signIn = await authPost(base, "sign-in/email", { email, password: PASSWORD }, { ...headers, ...token });
   expect(signIn.status, await signIn.clone().text()).toBe(200);
   return sessionCookie(signIn);
 }

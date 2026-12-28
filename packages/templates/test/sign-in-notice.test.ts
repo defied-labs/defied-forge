@@ -4,28 +4,23 @@ import { SIGN_IN_NOTICE, signInNotice } from "../templates/auth-better-auth/src/
 
 describe("what the sign-in page says about how you got there (generated src/lib/sign-in-notice.ts)", () => {
   it.each([
-    ["an ordinary visit", {}, undefined],
-    ["verified", { verified: "1" }, "verified"],
-    ["an expired link", { verified: "1", error: "TOKEN_EXPIRED" }, "expired"],
-    ["a tampered link", { verified: "1", error: "INVALID_TOKEN" }, "invalid"],
-    ["a deleted account", { verified: "1", error: "USER_NOT_FOUND" }, "invalid"],
-    ["an error Better Auth adds later", { verified: "1", error: "SOMETHING_NEW" }, "invalid"],
-    ["an empty error", { verified: "1", error: "" }, "invalid"],
-    ["a repeated error", { verified: "1", error: ["TOKEN_EXPIRED", "x"] }, "invalid"],
-    ["an error without verified=1 (not from a verification link)", { error: "TOKEN_EXPIRED" }, undefined],
-    ["another value of verified", { verified: "0" }, undefined],
-    ["a repeated verified", { verified: ["1", "1"] }, undefined],
-    ["a changed password", { reset: "1" }, "password-changed"],
-    ["another value of reset", { reset: "yes" }, undefined],
-  ])("%s: %j", (_name, query, expected) => {
-    expect(signInNotice(query)).toBe(expected);
+    ["an ordinary visit", {}, false, undefined],
+    ["a working link", { verify: "token" }, true, "verify"],
+    ["an expired or made-up link", { verify: "token" }, false, "link-failed"],
+    ["an empty token", { verify: "" }, false, "link-failed"],
+    ["a repeated token", { verify: ["a", "b"] }, false, "link-failed"],
+    ["Better Auth's own error parameter alone", { error: "TOKEN_EXPIRED" }, false, undefined],
+    ["a changed password", { reset: "1" }, false, "password-changed"],
+    ["another value of reset", { reset: "yes" }, false, undefined],
+  ])("%s: %j", (_name, query, linkWorks, expected) => {
+    expect(signInNotice(query, linkWorks)).toBe(expected);
   });
 
   it("has a different message for each, and only a failed link offers a new one", () => {
-    expect(new Set(Object.values(SIGN_IN_NOTICE)).size).toBe(4);
-    expect(SIGN_IN_NOTICE.verified).not.toMatch(/new (one|link)/);
-    expect(SIGN_IN_NOTICE.expired).toMatch(/expired.*new one/);
-    expect(SIGN_IN_NOTICE.invalid).toMatch(/isn't valid.*new one/);
+    expect(new Set(Object.values(SIGN_IN_NOTICE)).size).toBe(3);
+    // Never "verified": the link alone doesn't. And a way on for someone whose address another person registered.
+    expect(SIGN_IN_NOTICE.verify).toMatch(/^Sign in to verify your email\..*Forgot your password\?/);
+    expect(SIGN_IN_NOTICE["link-failed"]).toMatch(/expired or isn't valid.*new one.*24 hours.*sign up again/);
     expect(SIGN_IN_NOTICE["password-changed"]).toMatch(/password is changed.*signed out/);
   });
 });

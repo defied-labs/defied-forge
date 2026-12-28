@@ -19,8 +19,11 @@ import {
   Input,
 } from "@/components/ui";
 
-export function AuthForm({ mode, providers, notice }: AuthFormProps) {
-  const { copy, error, busy, pendingEmail, lastEmail, emailField, startOver, onSocial, onSubmit } = useAuthForm(mode);
+export function AuthForm({ mode, providers, notice, verificationToken }: AuthFormProps) {
+  const { copy, error, busy, pendingEmail, lastEmail, emailField, startOver, onSocial, onSubmit } = useAuthForm(
+    mode,
+    verificationToken,
+  );
 
   if (pendingEmail) {
     return <InboxPanel pending={pendingEmail} onBack={startOver} />;

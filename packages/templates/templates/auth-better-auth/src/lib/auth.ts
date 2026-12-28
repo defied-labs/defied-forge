@@ -13,6 +13,9 @@ import { passwordResetEmail } from "./email/password-reset-email";
 import { type Email, sendEmail } from "./email/send-email";
 import { verificationEmail } from "./email/verification-email";
 import { socialProviders } from "./oauth";
+import { dropExpiredAccount, sweepExpiredAccounts } from "./unverified-accounts";
+import { VERIFICATION_HEADER, verificationLink } from "./verification-link";
+import { linkClaims, verifyOnSignIn } from "./verify-on-sign-in";
 
 // Where src/app/api/auth/[...all]/route.ts serves Better Auth (its default, pinned: the rate-limit rule reads it).
 const BASE_PATH = "/api/auth";
@@ -28,9 +31,28 @@ const countAuthEndpoints = onlyAuthEndpoints(() => endpoints, { basePath: BASE_P
 // Better Auth stores what these requests send (auth-hooks.ts): refused above the limits (422), before any write.
 // Sign-up and profile updates: name, image URL and email. Starting an OAuth flow, stored for 10 minutes: no
 // additionalData, a small body.
-const requestLimits = createAuthMiddleware(async (ctx) => {
-  const problem = profileProblem(ctx.path, ctx.body) ?? oauthStartProblem(ctx.path, ctx.body);
+function requestLimits(path: string, body: unknown) {
+  const problem = profileProblem(path, body) ?? oauthStartProblem(path, body);
   if (problem) throw new APIError("UNPROCESSABLE_ENTITY", { message: problem });
+}
+
+// The requests that look an account up by its email: one nobody verified in 24 hours is deleted first
+// (src/lib/unverified-accounts.ts). GitHub and Google sign-ins do it once they know the email (socialProviders below).
+const EMAIL_PATHS = new Set([
+  "/sign-up/email",
+  "/sign-in/email",
+  "/send-verification-email",
+  "/request-password-reset",
+]);
+
+const beforeRequest = createAuthMiddleware(async (ctx) => {
+  requestLimits(ctx.path, ctx.body);
+  if (!EMAIL_PATHS.has(ctx.path)) return;
+  // From an emailed link: with the right password too, the email is verified and the sign-in goes on.
+  const token = ctx.path === "/sign-in/email" ? ctx.headers?.get(VERIFICATION_HEADER) : undefined;
+  if (token) await verifyOnSignIn(ctx.context, token, ctx.body);
+  await dropExpiredAccount(ctx.body?.email);
+  if (ctx.path === "/sign-up/email") after(sweepExpiredAccounts);
 });
 
 // Emails: a few at a time, the rest wait (or are dropped past 100): src/lib/email/email-limits.ts.
@@ -119,17 +141,19 @@ function createAuth() {
     emailVerification: {
       // Sent after the response (after()): the sign-up and resend answers never wait on, and can't be timed against,
       // the limits or the mail provider, and a skipped email answers like a sent one.
-      sendVerificationEmail: async ({ user, url }) => {
-        after(() => mail("verification", verificationEmail(user.email, url)));
+      // The link opens the sign-in page: it verifies only together with the password (src/lib/verify-on-sign-in.ts).
+      sendVerificationEmail: async ({ user, url, token }) => {
+        after(() => mail("verification", verificationEmail(user.email, verificationLink(url, token))));
       },
-      // The link only verifies: it lands on /sign-in?verified=1 and the user signs in. A link that signed in would let
-      // someone send you theirs and have you working in their account without noticing.
-      autoSignInAfterVerification: false,
       // An unverified sign-in only answers 403: new links come from the resend button (limited below).
       sendOnSignIn: false,
     },
+    // Better Auth's own endpoint for the link verifies with the token alone: off, or whoever registered your address
+    // with their password would get a verified account as soon as you open the link. (Its changeEmail option uses the
+    // same endpoint: turning that on needs another answer to this.)
+    disabledPaths: ["/verify-email"],
     // GitHub/Google, each only when its client ID and secret are set (src/lib/oauth.ts).
-    socialProviders: socialProviders(),
+    socialProviders: socialProviders(dropExpiredAccount),
     // A GitHub/Google sign-in is linked to an email/password account only once that account's email is verified:
     // otherwise whoever registered someone else's email with a password would get their account. Better Auth's
     // default, pinned.
@@ -179,7 +203,7 @@ function createAuth() {
         ipv6Subnet: 48,
       },
     },
-    hooks: { before: requestLimits },
+    hooks: { before: beforeRequest },
     // Keep last: lets Server Actions set the session cookie.
     plugins: [nextCookies()],
   });
@@ -200,4 +224,15 @@ let instance: Auth | undefined;
 export function getAuth(): Auth {
   instance ??= createAuth();
   return instance;
+}
+
+/**
+ * The token of a verification link (/sign-in?verify=...) while it works, or undefined: for the sign-in page. It stops
+ * working after an hour, and when its account is deleted (src/lib/unverified-accounts.ts).
+ */
+export async function workingLinkToken(token: unknown): Promise<string | undefined> {
+  if (typeof token !== "string") return undefined;
+  const { secret, internalAdapter } = await getAuth().$context;
+  const claims = await linkClaims(token, secret);
+  return claims && (await internalAdapter.findUserById(claims.userId)) ? token : undefined;
 }

@@ -127,7 +127,7 @@ function authRules(f: Facts): (string | false)[] {
     f.apiServer &&
       "`apps/api` doesn't read sessions: put endpoints that need a signed-in user in the web app (route handlers or server actions), or add session checks to the API before it serves them.",
     `In production the app refuses to start with unsafe auth settings (\`${lib}/auth-env.ts\`, run by \`${f.web}src/instrumentation.ts\`). Fix the environment; don't loosen the checks.`,
-    `Keep \`requireEmailVerification: true\` and \`autoSignInAfterVerification: false\` in \`${lib}/auth.ts\`: without them, a GitHub or Google sign-in could take over an unverified account, and a verification link could sign someone into an attacker's account. Keep \`revokeSessionsOnPasswordReset: true\` too: a new password must sign out whoever had the old one.`,
+    `Keep \`requireEmailVerification: true\` and \`disabledPaths: ["/verify-email"]\` in \`${lib}/auth.ts\`: an email is verified only by its link together with the account's password (\`${lib}/verify-on-sign-in.ts\`). With the link alone, someone who registered another person's address would get a verified account when its owner opens the email. An account nobody verified is deleted after 24 hours (\`${lib}/unverified-accounts.ts\`): give every table that references \`user\` \`onDelete: "cascade"\`, and set \`emailVerified\` on users you import. Keep \`revokeSessionsOnPasswordReset: true\` too: a new password must sign out whoever had the old one.`,
     `The rate and size limits (\`${lib}/auth-rate-limit.ts\`, \`${lib}/auth-hooks.ts\`, \`${lib}/body-limit.ts\`, \`${lib}/email/email-limits.ts\`) are deliberate. Keep them, and give new public endpoints limits of their own.`,
   ];
 }

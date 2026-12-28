@@ -28,8 +28,17 @@ function configured(): Partial<Record<OAuthProvider, Credentials>> {
   return Object.fromEntries(Object.entries(providers).filter(([, value]) => value !== undefined));
 }
 
-/** Better Auth's `socialProviders`: only the configured ones. */
-export const socialProviders = configured;
+/**
+ * Better Auth's `socialProviders`: only the configured ones. `beforeLookup` gets the profile's email before Better Auth
+ * looks for an account with it.
+ */
+export function socialProviders(beforeLookup: (email: unknown) => Promise<void>) {
+  const mapProfileToUser = async (profile: { email?: unknown }) => {
+    await beforeLookup(profile.email);
+    return {}; // Better Auth's own mapping, unchanged.
+  };
+  return Object.fromEntries(Object.entries(configured()).map(([id, base]) => [id, { ...base, mapProfileToUser }]));
+}
 
 /** The providers to offer on the sign-in and sign-up pages. */
 export function enabledProviders(): OAuthProvider[] {

@@ -5,6 +5,7 @@ import { type FormEvent, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import type { OAuthProvider } from "@/lib/oauth";
 import type { SignInNotice } from "@/lib/sign-in-notice";
+import { VERIFICATION_HEADER } from "@/lib/verification-link";
 import { usePendingEmail } from "./use-pending-email";
 
 export const PROVIDER_LABELS: Record<OAuthProvider, string> = { github: "GitHub", google: "Google" };
@@ -30,19 +31,18 @@ const COPY = {
 
 export type AuthMode = keyof typeof COPY;
 
-/** Where a verification link lands: the sign-in page, which says the email is verified (or why the link failed). */
-export const VERIFIED_URL = "/sign-in?verified=1";
-
 export type AuthFormProps = Readonly<{
   mode: AuthMode;
   /** OAuth providers configured on the server (src/lib/oauth.ts); empty means email and password only. */
   providers: readonly OAuthProvider[];
   /** What to say about how you got here (src/lib/sign-in-notice.ts). */
   notice?: SignInNotice;
+  /** From an emailed link: signing in with it verifies the email (src/lib/verify-on-sign-in.ts). */
+  verificationToken?: string;
 }>;
 
 /** Everything the sign-in/up form does; auth-form.tsx only draws it with your UI library. */
-export function useAuthForm(mode: AuthMode) {
+export function useAuthForm(mode: AuthMode, verificationToken?: string) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   // What is running: an email sign-in/up or an OAuth redirect. The forms mark that button busy, disable the others.
@@ -83,16 +83,17 @@ export function useAuthForm(mode: AuthMode) {
     setBusy("email");
     setError(null);
     try {
-      // The verification link lands on /sign-in?verified=1 (with &error=... when it's expired or invalid).
       const { error: failure } =
         mode === "sign-up"
           ? await authClient.signUp.email({
               name: String(form.get("name") ?? ""),
               email,
               password,
-              callbackURL: VERIFIED_URL,
             })
-          : await authClient.signIn.email({ email, password });
+          : await authClient.signIn.email(
+              { email, password },
+              verificationToken ? { headers: { [VERIFICATION_HEADER]: verificationToken } } : undefined,
+            );
       // Signed up: not signed in until the link is opened. The same answer for an email that already has an account.
       if (!failure && mode === "sign-up") {
         waitFor({ email, reason: "signed-up" });

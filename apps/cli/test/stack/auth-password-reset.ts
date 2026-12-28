@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { expect } from "vitest";
 import { sqlScalar } from "./database.js";
-import { authPost, sessionCookie, waitForPage } from "./http.js";
+import { authPost, waitForPage } from "./http.js";
 import { freePort, startNext, stopProcessTree } from "./processes.js";
-import { base, emailsTo, resetLink, signUpVerified, verificationLink } from "./servers.js";
+import { base, emailsTo, fromLink, resetLink, signUpVerified, verificationLink } from "./servers.js";
 import { authIt, MINUTES, PASSWORD } from "./stack.js";
 
 const NEW_PASSWORD = "another correct horse";
@@ -67,20 +67,19 @@ export function authPasswordResetTests(): void {
     const email = newEmail();
     const squatter = { email, password: "the squatter's password" };
     await authPost(base, "sign-up/email", { name: "Squatter", ...squatter }, from("198.18.7.4"));
-    // The worst case: the owner opened the first email, and the squatter signed in.
-    await fetch(await verificationLink(email), { redirect: "manual" });
-    const taken = await authPost(base, "sign-in/email", squatter, from("198.18.7.4"));
-    expect(taken.status).toBe(200);
+    // The owner opens the first email and tries a password of their own: that must not verify the squatter's account.
+    const link = await verificationLink(email);
+    expect((await fetch(link)).status).toBe(200);
+    const tried = { email, password: NEW_PASSWORD };
+    const first = await authPost(base, "sign-in/email", tried, { ...from("198.18.7.5"), ...fromLink(link) });
+    expect(first.status).toBe(401);
+    expect((await authPost(base, "sign-in/email", squatter, from("198.18.7.4"))).status).toBe(403);
 
     await askReset(email, "198.18.7.5");
     const token = await tokenFrom(await resetLink(email));
     expect(
       (await authPost(base, "reset-password", { newPassword: NEW_PASSWORD, token }, from("198.18.7.5"))).status,
     ).toBe(200);
-    const kept = await fetch(`${base}/api/auth/get-session`, {
-      headers: { cookie: sessionCookie(taken), origin: base },
-    });
-    expect(await kept.json()).toBeNull();
     expect((await authPost(base, "sign-in/email", squatter, from("198.18.7.6"))).status).toBe(401);
     const owner = { email, password: NEW_PASSWORD };
     expect((await authPost(base, "sign-in/email", owner, from("198.18.7.6"))).status).toBe(200);

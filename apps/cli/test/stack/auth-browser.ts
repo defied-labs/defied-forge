@@ -26,7 +26,7 @@ export function authBrowserTests(): void {
         expect(await focused(page)).toBe("email");
         expect(await page.locator('input[name="email"]').inputValue()).toBe(email);
 
-        await page.goto(`${base}/sign-in?verified=1&error=TOKEN_EXPIRED`, { waitUntil: "networkidle" });
+        await page.goto(`${base}/sign-in?verify=made-up`, { waitUntil: "networkidle" });
         await page.getByText("That link has expired").waitFor();
         await submit(page, { email, password: PASSWORD });
         await heading("Verify your email").waitFor();
@@ -47,7 +47,7 @@ export function authBrowserTests(): void {
         expect(emailsTo(email)).toBe(sent + 1); // one email for the double click
 
         await page.goto(link, { waitUntil: "networkidle" });
-        await page.getByText("Your email is verified").waitFor();
+        await page.getByText("Sign in to verify your email").waitFor();
         await submit(page, { email, password: PASSWORD });
         await page.getByText("Signed in as").waitFor();
         expect(errors).toEqual([]);

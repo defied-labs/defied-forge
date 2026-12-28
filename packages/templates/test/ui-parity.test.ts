@@ -170,7 +170,7 @@ describe("auth form", () => {
     expect(panel).toMatch(/\{copy\.before\} <strong[^>]*>\{pending\.email\}<\/strong>\s*\{copy\.after\}/);
     expect(panel).toMatch(/<button type="button" onClick=\{onBack\}[^>]*>\s*\{copy\.back\}/);
     const notice = UI_LAYERS[ui].auth["src/components/auth/auth-notice.tsx"] ?? "";
-    expect(notice).toContain('notice === "verified" || notice === "password-changed"');
+    expect(notice).toContain('notice !== "link-failed"');
     expect(notice).toContain("{SIGN_IN_NOTICE[notice]}");
     // The form's submit button is gone: focus goes to the panel's heading, or keyboard users start from the top.
     const shell = UI_LAYERS[ui].auth["src/components/auth/auth-panel.tsx"] ?? "";
@@ -185,8 +185,8 @@ describe("auth form", () => {
 
   const authFile = (name: string) => TEMPLATE_FILES["auth-better-auth"][`src/components/auth/${name}` as never] ?? "";
 
-  // Someone else may have signed up with this address first, unverified, with their own password. A link sent from the
-  // sign-up panel would have the owner verify that account (red team, 26/12): only a proven password gets a new one.
+  // Someone else may have signed up with this address first, unverified, with their own password: a link sent from the
+  // sign-up panel is no use to its owner without that password. Only a proven password gets a new one.
   it("a new link is offered only after a sign-in with the right password, never after a sign-up", () => {
     expect(authFile("use-inbox-panel.ts")).toContain('canResend: reason === "unverified",');
     for (const ui of UI_LIBRARIES) {
@@ -224,7 +224,7 @@ describe("auth form", () => {
     expect(panel).toContain('message: status === "sent" ? REQUESTED : error,');
     expect(panel).toContain('failed: status === "error",');
     const resend = authFile("use-resend-verification.ts");
-    expect(resend).toContain("authClient.sendVerificationEmail({ email, callbackURL: VERIFIED_URL })");
+    expect(resend).toContain("authClient.sendVerificationEmail({ email })");
     expect(resend).toMatch(
       /if \(!failure\) \{\s*setStatus\("sent"\);\s*\} else \{\s*setStatus\("error"\);\s*setError\(/,
     );
@@ -249,9 +249,17 @@ describe("auth form", () => {
     },
   );
 
-  it("the sign-in page reads what to say from the URL", () => {
+  it("the sign-in page checks the emailed link's token, says how it went, and signs in with it", () => {
     const page = TEMPLATE_FILES["auth-better-auth"]["src/app/(auth)/sign-in/page.tsx"] ?? "";
-    expect(page).toContain("notice={signInNotice(await searchParams)}");
+    expect(page).toContain("const verificationToken = await workingLinkToken(query.verify);");
+    expect(page).toContain("notice={signInNotice(query, verificationToken !== undefined)}");
+    expect(page).toContain("verificationToken={verificationToken}");
+    expect(authFile("use-auth-form.ts")).toContain("{ headers: { [VERIFICATION_HEADER]: verificationToken } }");
+    for (const ui of UI_LIBRARIES) {
+      expect(UI_LAYERS[ui].auth["src/components/auth/auth-form.tsx"], ui).toMatch(
+        /useAuthForm\(\s*mode,\s*verificationToken,\s*\)/,
+      );
+    }
   });
 
   it.each(UI_LIBRARIES)("%s: sign-out shows a loading state, stays focusable, and toasts its errors", (ui) => {
