@@ -8,3 +8,4 @@ Fixes for `git` and `--install` after a project is written:
 - A project path too long for Windows to start a program in is reported as that, not as "pnpm was not found" or "git was not found".
 - `--install` is no longer skipped because of a plain `package.json` in a folder above the project: only below a workspace root (`workspaces` in `package.json`, or `pnpm-workspace.yaml`).
 - On Windows, a git hook that runs past the time limit is stopped together with the shell programs it is running, such as `sleep` or `npx`. Before, those kept running.
+- On Windows, `--install` in a network folder (`\\server\share`) with a package manager that is a `.cmd` file (npm, pnpm) says it can't run there. It ran the install in `C:\Windows` before, and could report success.

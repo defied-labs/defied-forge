@@ -1,7 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { Readable } from "node:stream";
 import { stripVTControlCharacters } from "node:util";
 import type { PackageManager } from "@defied-forge/stack-config";
@@ -111,6 +111,11 @@ function start(
     const unusable = unusableFolder(cwd);
     if (unusable !== undefined) return { ended: { code: null, stderr: unusable, missing: false } };
     const plan = spawnPlan(resolved, args);
+    // cmd.exe can't use a \\server\share folder: it would run the command in C:\Windows instead, and may "succeed".
+    if (plan.windowsVerbatimArguments && cwd.startsWith("\\\\")) {
+      const stderr = `${basename(resolved)} can't run in a network folder (${cwd}). Map the share to a drive letter and run it from there`;
+      return { ended: { code: null, stderr, missing: false } };
+    }
     const child = spawn(plan.file, plan.args, {
       cwd,
       env: gitRun ? { ...gitRun.env, [GIT_RUN_VARIABLE]: gitRun.id } : childEnv(),
@@ -215,7 +220,17 @@ function declaresWorkspaces(manifest: string): boolean {
  * follows links.
  */
 function enclosingWorkspaceFile(dir: string): string | undefined {
-  return workspaceFileAbove(resolve(dir)) ?? (existsSync(dir) ? workspaceFileAbove(realpathSync(dir)) : undefined);
+  const typed = resolve(dir);
+  return workspaceFileAbove(typed) ?? workspaceFileAbove(realPath(typed));
+}
+
+/** `dir` with its links followed; as it is when that fails (a missing folder, a drive that doesn't support it). */
+function realPath(dir: string): string {
+  try {
+    return realpathSync.native(dir);
+  } catch {
+    return dir;
+  }
 }
 
 function workspaceFileAbove(dir: string): string | undefined {

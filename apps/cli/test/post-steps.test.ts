@@ -2,7 +2,7 @@ import { execFile, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join, parse } from "node:path";
+import { delimiter, join, parse, toNamespacedPath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -433,6 +433,16 @@ describe("installDependencies", () => {
     const outcome = await installDependencies(longFolder(), "pnpm");
     expect(outcome.status).toBe("failed");
     expect(outcome.detail).toMatch(/^`pnpm install` couldn't start: .*too long for Windows.*\(261 characters/);
+  });
+
+  // cmd.exe, which runs pnpm.cmd and npm.cmd, falls back to C:\Windows there: the install ran in it and "succeeded".
+  // \\?\C:\... stands in for \\server\share, which a test can't count on: cmd.exe refuses both the same way.
+  it.runIf(WINDOWS)("doesn't run a .cmd package manager in a network folder", async () => {
+    fakePackageManager("pnpm", `require("node:fs").writeFileSync(${JSON.stringify(join(root, "ran"))}, "");`);
+    const outcome = await installDependencies(toNamespacedPath(project), "pnpm");
+    expect(outcome.status).toBe("failed");
+    expect(outcome.detail).toMatch(/^`pnpm install` couldn't start: .*network folder/);
+    expect(existsSync(join(root, "ran"))).toBe(false);
   });
 
   it("says the package manager was not found when it isn't on PATH", async () => {
