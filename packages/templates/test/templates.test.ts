@@ -592,6 +592,14 @@ describe("README, Deploying: the proxy must be the only way in", () => {
     expect(deploying).toMatch(/HOSTNAME=127\.0\.0\.1/);
     expect(deploying).toMatch(/-p 127\.0\.0\.1:3000:3000/);
   });
+
+  // Red team, 28/12: `start` takes every interface, so anyone on the same Wi-Fi skipped the tunnel and sent a new
+  // cf-connecting-ip with every password they tried.
+  it("tells who tries it from a phone through a tunnel to bind the server to this machine", () => {
+    const readme = generateProject(DEFAULT_STACK).tree.get("README.md") ?? "";
+    const phone = readme.slice(readme.indexOf("### From a phone"), readme.indexOf("### Email"));
+    expect(phone).toMatch(/tunnel[\s\S]*next start -H 127\.0\.0\.1/);
+  });
 });
 
 // drizzle-kit studio (every version up to 1.0.0-rc.6) answers any website with `Access-Control-Allow-Origin: *` and

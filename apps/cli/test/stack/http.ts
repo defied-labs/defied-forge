@@ -1,17 +1,3 @@
-import { request as httpRequest } from "node:http";
-
-/** GET over node:http (fetch can't set Host), to localhost: the status code. */
-export function rawGet(port: number, path: string, headers: Record<string, string>): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const request = httpRequest({ host: "localhost", port, path, headers }, (response) => {
-      response.resume();
-      resolve(response.statusCode ?? 0);
-    });
-    request.on("error", reject);
-    request.end();
-  });
-}
-
 /**
  * `exec` blocks the event loop. Past the server's 5 s keep-alive, fetch's idle connection is closed but Node hasn't seen
  * it: on Windows the next fetch reuses it and fails with ECONNRESET. A timer lets the loop read the sockets first; one

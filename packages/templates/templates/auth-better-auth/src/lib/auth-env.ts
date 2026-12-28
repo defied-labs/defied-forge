@@ -190,7 +190,7 @@ function developmentBuildAllowed(env: NodeJS.ProcessEnv): boolean {
  * reads "development", whatever the environment says when the server starts.
  */
 export function assertAuthEnv(env: NodeJS.ProcessEnv = process.env): void {
-  // `next dev` has rate limiting, origin checks and the checks below off: on a public URL it is an unguarded server.
+  // `next dev` has rate limiting and the production checks below off: on a public URL it is an unguarded server.
   // Every variable Better Auth takes its base URL from counts, not only BETTER_AUTH_URL.
   const baseURL = configuredBaseURL(env);
   if (process.env.__NEXT_DEV_SERVER === "1" && baseURL && !isLocalHost(baseURL)) {
@@ -199,7 +199,7 @@ export function assertAuthEnv(env: NodeJS.ProcessEnv = process.env): void {
     );
   }
   if (process.env.__NEXT_DEV_SERVER === "1" && env.BETTER_AUTH_TRUSTED_ORIGINS?.trim()) {
-    // Better Auth trusts these in every mode: under next dev they'd let a tunnel's page sign in.
+    // Better Auth trusts these in every mode: refused here as in production, not only once deployed.
     throw new Error(`next dev: ${originProblems(env).join(" ")}`);
   }
   if (isDevelopmentBuild()) {
@@ -211,39 +211,6 @@ export function assertAuthEnv(env: NodeJS.ProcessEnv = process.env): void {
   if (process.env.NODE_ENV !== "production") return;
   const problems = authEnvProblems(env);
   if (problems.length > 0) throw new Error(`Auth can't run in production:\n- ${problems.join("\n- ")}`);
-}
-
-/** 127.0.0.0/8, ::1 and their IPv4-mapped form: a connection from this machine. */
-function isLoopback(address: string): boolean {
-  const ip = address.trim().replace(/^::ffff:/i, "");
-  return ip === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(ip);
-}
-
-// Client-IP headers that only a proxy, CDN or tunnel sets (Next fills x-forwarded-* itself, so those are read by value).
-const PROXY_HEADERS = ["forwarded", "x-real-ip", "cf-connecting-ip", "true-client-ip", "fly-client-ip"];
-
-/**
- * Under next dev (rate limiting and the production checks off), why an auth request must not be served: it came through
- * an HTTP proxy or tunnel (cloudflared, ngrok http, VS Code port forwarding), which keeps BETTER_AUTH_URL on localhost,
- * so assertAuthEnv can't see it; the request can. Next sets x-forwarded-host to the Host and x-forwarded-for to the
- * socket's address when they are missing, and keeps a client's own: these headers only catch proxies that add them.
- * The network itself is kept out by the socket: instrumentation stops next dev unless it listens on loopback only
- * (lib/dev-loopback). A raw TCP tunnel (ssh -R, ngrok tcp) arrives on loopback and can't be told apart: never point one
- * at the dev server.
- */
-export function devRequestProblem(request: Request): string | undefined {
-  if (process.env.__NEXT_DEV_SERVER !== "1") return undefined;
-  const { headers } = request;
-  const hosts = [headers.get("host") ?? "", headers.get("x-forwarded-host") ?? headers.get("host") ?? ""];
-  const forwardedFor = (headers.get("x-forwarded-for") ?? "").split(",").filter((hop) => hop.trim() !== "");
-  // Next always fills in at least the socket's address: none means a client sent an empty header to hide it.
-  const local =
-    hosts.every((host) => isLocalHost(`http://${host}`)) &&
-    forwardedFor.length > 0 &&
-    forwardedFor.every(isLoopback) &&
-    !PROXY_HEADERS.some((name) => headers.has(name));
-  if (local) return undefined;
-  return "next dev serves auth only to a browser on this machine (rate limiting and the production checks are off): this request came through the network, a proxy or a tunnel. Use next build and next start to serve others.";
 }
 
 // What the CLI writes in .env. Only these follow the dev server's port: a value someone changed (another port for

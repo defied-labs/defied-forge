@@ -83,7 +83,7 @@ Both are wired in and off until configured: set a provider's client ID and secre
 On another port (\`dev --port 3101\`, or 3000 taken), GitHub and Google send you back to that port, so allow its
 callback URL too: the dev server prints the exact URLs when it starts. A GitHub OAuth App takes up to 10 callback
 URLs; Google wants each one listed. This follows the port only while \`BETTER_AUTH_URL\` is unset or still
-\`http://localhost:3000\`: a value you changed (port forwarding, \`https://localhost\`, a tunnel) is used as written.
+\`http://localhost:3000\`: a value you changed (port forwarding, \`https://localhost\`) is used as written.
 
 A GitHub/Google sign-in is linked to an email and password account with the same email only once that account's
 email is verified: before that, linking would hand the account to whoever registered the address first. An account nobody
@@ -91,6 +91,23 @@ verified is deleted after 24 hours (Email, below), and the sign-in then creates 
 
 In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`). Other providers Better Auth supports
 (Discord, Microsoft...) follow the same pattern in \`src/lib/oauth.ts\`.
+
+### From a phone or a remote machine
+
+Under \`dev\`, sign-in works only on \`http://localhost\`. Opened at a network address, the pages load but sign-in and
+sign-up answer "Invalid origin". That is not a lock: under \`dev\` rate limiting and the production checks are off, so
+whoever reaches the server can try passwords without limit. Never point a tunnel (ngrok, cloudflared, \`ssh -R\`) at it.
+
+- Android phone on a USB cable: from the Next.js app's folder run \`npx next dev -H 127.0.0.1\` (the address \`adb\`
+  connects to) and \`adb reverse tcp:3000 tcp:3000\`, then open \`http://localhost:3000\` on the phone.
+- Any phone: a production build behind a tunnel with an https address. Run \`build\`, then \`npx next start -H 127.0.0.1\`
+  from the Next.js app's folder, with \`BETTER_AUTH_URL\` set to that address and \`AUTH_IP_HEADER\` to the header the
+  tunnel puts the client IP in (\`cf-connecting-ip\` for Cloudflare), and point the tunnel at
+  \`http://127.0.0.1:3000\`. Not plain \`start\`: it listens on your network too, where anyone could skip the tunnel,
+  make up that header and guess passwords without limit. Sign in with an account you verified under \`dev\`: without
+  \`RESEND_API_KEY\` this server sends no email and prints no link.
+- Codespaces, a dev container or a server over SSH: connect with VS Code on your computer and forward port 3000 to the
+  same port. The app is then on your own \`http://localhost:3000\`.
 
 ### Email
 
@@ -169,7 +186,7 @@ sign-ups.
   nobody can verify an address (so nobody who signs up with a password can sign in) or reset a password. With the key, a
   missing or malformed \`EMAIL_FROM\` stops it from starting.
 - Never serve \`next dev\` on a public URL: rate limiting and every check above are off under it. It refuses to start
-  when \`BETTER_AUTH_URL\` isn't on localhost.
+  when \`BETTER_AUTH_URL\` isn't on localhost, but can't see a tunnel or a proxy in front of it.
 - Never deploy a development build (\`next build --debug-prerender\`, or \`experimental.allowDevelopmentBuild\` in
   \`next.config\`): it turns off every production check above. \`next start\` refuses to serve one. To debug
   one on your machine, start it with \`ALLOW_DEVELOPMENT_BUILD=1\` on the command line (never in \`.env\`, which

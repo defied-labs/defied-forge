@@ -428,12 +428,11 @@ Install dependencies with the package manager you chose, then:
 | \`start\`       | Serve the production build                    |
 | \`check-types\` | Generate route types and run the type checker |
 
-The dev server listens on this machine only (\`-H localhost\`): it runs without the production checks, so it shouldn't
-be reachable from the network you're on. To open it from a phone on a network you trust, start it from the Next.js
-app's folder with \`npx next dev -H 0.0.0.0\` and browse to this computer's address on port 3000. A project with
-authentication refuses that (rate limiting is off under \`dev\`, so anyone who reached it could use sign-in): try it from
-a phone on a production build (\`build\`, then \`start\`). Don't point a tunnel (ngrok, cloudflared, \`ssh -R\`) at the dev
-server either. A separate API server listens on localhost outside production.
+The dev server listens on this machine only (\`-H localhost\`): it runs without the production checks. To open it from a
+phone on a network you trust, start it from the Next.js app's folder with \`npx next dev -H <this computer's address>\`
+(such as 192.168.1.20) and browse to that address on port 3000. Not \`-H 0.0.0.0\`: Next.js then blocks part of what the
+page loads, and its buttons do nothing. If the project has authentication, read "From a phone or a remote machine"
+below first: rate limiting is off under \`dev\`. A separate API server listens on localhost outside production.
 
 ## UI
 
@@ -479,7 +478,7 @@ Both are wired in and off until configured: set a provider's client ID and secre
 On another port (\`dev --port 3101\`, or 3000 taken), GitHub and Google send you back to that port, so allow its
 callback URL too: the dev server prints the exact URLs when it starts. A GitHub OAuth App takes up to 10 callback
 URLs; Google wants each one listed. This follows the port only while \`BETTER_AUTH_URL\` is unset or still
-\`http://localhost:3000\`: a value you changed (port forwarding, \`https://localhost\`, a tunnel) is used as written.
+\`http://localhost:3000\`: a value you changed (port forwarding, \`https://localhost\`) is used as written.
 
 A GitHub/Google sign-in is linked to an email and password account with the same email only once that account's
 email is verified: before that, linking would hand the account to whoever registered the address first. An account nobody
@@ -487,6 +486,23 @@ verified is deleted after 24 hours (Email, below), and the sign-in then creates 
 
 In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`). Other providers Better Auth supports
 (Discord, Microsoft...) follow the same pattern in \`src/lib/oauth.ts\`.
+
+### From a phone or a remote machine
+
+Under \`dev\`, sign-in works only on \`http://localhost\`. Opened at a network address, the pages load but sign-in and
+sign-up answer "Invalid origin". That is not a lock: under \`dev\` rate limiting and the production checks are off, so
+whoever reaches the server can try passwords without limit. Never point a tunnel (ngrok, cloudflared, \`ssh -R\`) at it.
+
+- Android phone on a USB cable: from the Next.js app's folder run \`npx next dev -H 127.0.0.1\` (the address \`adb\`
+  connects to) and \`adb reverse tcp:3000 tcp:3000\`, then open \`http://localhost:3000\` on the phone.
+- Any phone: a production build behind a tunnel with an https address. Run \`build\`, then \`npx next start -H 127.0.0.1\`
+  from the Next.js app's folder, with \`BETTER_AUTH_URL\` set to that address and \`AUTH_IP_HEADER\` to the header the
+  tunnel puts the client IP in (\`cf-connecting-ip\` for Cloudflare), and point the tunnel at
+  \`http://127.0.0.1:3000\`. Not plain \`start\`: it listens on your network too, where anyone could skip the tunnel,
+  make up that header and guess passwords without limit. Sign in with an account you verified under \`dev\`: without
+  \`RESEND_API_KEY\` this server sends no email and prints no link.
+- Codespaces, a dev container or a server over SSH: connect with VS Code on your computer and forward port 3000 to the
+  same port. The app is then on your own \`http://localhost:3000\`.
 
 ### Email
 
@@ -565,7 +581,7 @@ sign-ups.
   nobody can verify an address (so nobody who signs up with a password can sign in) or reset a password. With the key, a
   missing or malformed \`EMAIL_FROM\` stops it from starting.
 - Never serve \`next dev\` on a public URL: rate limiting and every check above are off under it. It refuses to start
-  when \`BETTER_AUTH_URL\` isn't on localhost.
+  when \`BETTER_AUTH_URL\` isn't on localhost, but can't see a tunnel or a proxy in front of it.
 - Never deploy a development build (\`next build --debug-prerender\`, or \`experimental.allowDevelopmentBuild\` in
   \`next.config\`): it turns off every production check above. \`next start\` refuses to serve one. To debug
   one on your machine, start it with \`ALLOW_DEVELOPMENT_BUILD=1\` on the command line (never in \`.env\`, which
@@ -1407,24 +1423,15 @@ export default async function SignUpPage() {
 ",
   "src/app/api/auth/[...all]/route.ts": "import { toNextJsHandler } from "better-auth/next-js";
 import { getAuth } from "@/lib/auth";
-import { devRequestProblem } from "@/lib/auth-env";
 import { AUTH_MAX_BODY, withBodyLimit } from "@/lib/body-limit";
-
-/** Under next dev, auth answers only this machine's browser: not the network, a proxy or a tunnel (403). */
-function refuseUnderDev(request: Request): Response | undefined {
-  const problem = devRequestProblem(request);
-  return problem ? Response.json({ message: problem }, { status: 403 }) : undefined;
-}
 
 // Every Better Auth endpoint: /api/auth/sign-up/email, /api/auth/sign-in/email, /api/auth/get-session...
 export function GET(request: Request) {
-  return refuseUnderDev(request) ?? toNextJsHandler(getAuth()).GET(request);
+  return toNextJsHandler(getAuth()).GET(request);
 }
 
 // Bodies over 16 KB are refused (413) before Better Auth reads, logs or stores any of them (src/lib/body-limit.ts).
 export async function POST(request: Request) {
-  const refused = refuseUnderDev(request);
-  if (refused) return refused;
   const limited = await withBodyLimit(request, AUTH_MAX_BODY);
   if (limited instanceof Response) return limited;
   return toNextJsHandler(getAuth()).POST(limited);
@@ -2469,8 +2476,7 @@ export * from "./auth-schema";
 // Exiting is deliberate: Next only logs an error thrown here and keeps serving a broken app.
 // A development build (\`next build --debug-prerender\`) stops here too, unless debugged locally
 // (ALLOW_DEVELOPMENT_BUILD=1 with BETTER_AUTH_URL on http://localhost).
-// Under next dev it stops unless the dev server listens on loopback only, and holds the loopback address Next isn't
-// on so another local process can't take it (lib/dev-loopback).
+// Under next dev it stops when the app's URL isn't on localhost.
 // In development it says which OAuth callback URLs to allow when the dev server isn't on BETTER_AUTH_URL's port.
 // It also says when emails go to this log, or nowhere (no RESEND_API_KEY).
 export async function register() {
@@ -2483,15 +2489,6 @@ export async function register() {
     } catch (error) {
       console.error(error instanceof Error ? error.message : error);
       process.exit(1);
-    }
-    // next dev: loopback only, and the other loopback address (::1 or 127.0.0.1) held and forwarded (lib/dev-loopback).
-    if (process.env.__NEXT_DEV_SERVER === "1") {
-      const { devLoopbackProblem } = await import("./lib/dev-loopback");
-      const problem = await devLoopbackProblem(Number(process.env.PORT));
-      if (problem) {
-        console.error(problem);
-        process.exit(1);
-      }
     }
     if (isDevelopmentBuild()) {
       console.warn(
@@ -2795,7 +2792,7 @@ function developmentBuildAllowed(env: NodeJS.ProcessEnv): boolean {
  * reads "development", whatever the environment says when the server starts.
  */
 export function assertAuthEnv(env: NodeJS.ProcessEnv = process.env): void {
-  // \`next dev\` has rate limiting, origin checks and the checks below off: on a public URL it is an unguarded server.
+  // \`next dev\` has rate limiting and the production checks below off: on a public URL it is an unguarded server.
   // Every variable Better Auth takes its base URL from counts, not only BETTER_AUTH_URL.
   const baseURL = configuredBaseURL(env);
   if (process.env.__NEXT_DEV_SERVER === "1" && baseURL && !isLocalHost(baseURL)) {
@@ -2804,7 +2801,7 @@ export function assertAuthEnv(env: NodeJS.ProcessEnv = process.env): void {
     );
   }
   if (process.env.__NEXT_DEV_SERVER === "1" && env.BETTER_AUTH_TRUSTED_ORIGINS?.trim()) {
-    // Better Auth trusts these in every mode: under next dev they'd let a tunnel's page sign in.
+    // Better Auth trusts these in every mode: refused here as in production, not only once deployed.
     throw new Error(\`next dev: \${originProblems(env).join(" ")}\`);
   }
   if (isDevelopmentBuild()) {
@@ -2816,39 +2813,6 @@ export function assertAuthEnv(env: NodeJS.ProcessEnv = process.env): void {
   if (process.env.NODE_ENV !== "production") return;
   const problems = authEnvProblems(env);
   if (problems.length > 0) throw new Error(\`Auth can't run in production:\\n- \${problems.join("\\n- ")}\`);
-}
-
-/** 127.0.0.0/8, ::1 and their IPv4-mapped form: a connection from this machine. */
-function isLoopback(address: string): boolean {
-  const ip = address.trim().replace(/^::ffff:/i, "");
-  return ip === "::1" || /^127\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$/.test(ip);
-}
-
-// Client-IP headers that only a proxy, CDN or tunnel sets (Next fills x-forwarded-* itself, so those are read by value).
-const PROXY_HEADERS = ["forwarded", "x-real-ip", "cf-connecting-ip", "true-client-ip", "fly-client-ip"];
-
-/**
- * Under next dev (rate limiting and the production checks off), why an auth request must not be served: it came through
- * an HTTP proxy or tunnel (cloudflared, ngrok http, VS Code port forwarding), which keeps BETTER_AUTH_URL on localhost,
- * so assertAuthEnv can't see it; the request can. Next sets x-forwarded-host to the Host and x-forwarded-for to the
- * socket's address when they are missing, and keeps a client's own: these headers only catch proxies that add them.
- * The network itself is kept out by the socket: instrumentation stops next dev unless it listens on loopback only
- * (lib/dev-loopback). A raw TCP tunnel (ssh -R, ngrok tcp) arrives on loopback and can't be told apart: never point one
- * at the dev server.
- */
-export function devRequestProblem(request: Request): string | undefined {
-  if (process.env.__NEXT_DEV_SERVER !== "1") return undefined;
-  const { headers } = request;
-  const hosts = [headers.get("host") ?? "", headers.get("x-forwarded-host") ?? headers.get("host") ?? ""];
-  const forwardedFor = (headers.get("x-forwarded-for") ?? "").split(",").filter((hop) => hop.trim() !== "");
-  // Next always fills in at least the socket's address: none means a client sent an empty header to hide it.
-  const local =
-    hosts.every((host) => isLocalHost(\`http://\${host}\`)) &&
-    forwardedFor.length > 0 &&
-    forwardedFor.every(isLoopback) &&
-    !PROXY_HEADERS.some((name) => headers.has(name));
-  if (local) return undefined;
-  return "next dev serves auth only to a browser on this machine (rate limiting and the production checks are off): this request came through the network, a proxy or a tunnel. Use next build and next start to serve others.";
 }
 
 // What the CLI writes in .env. Only these follow the dev server's port: a value someone changed (another port for
@@ -3336,117 +3300,6 @@ export async function withBodyLimit(request: Request, max: number): Promise<Requ
   headers.delete("transfer-encoding");
   headers.set("content-length", String(size));
   return new Request(request.url, { method: request.method, headers, body });
-}
-",
-  "src/lib/dev-loopback.ts": "// With auth, \`next dev\` (rate limiting and the production checks off) must stay on this machine. Under next dev,
-// instrumentation calls this with Next's port. Next must listen on loopback only (not -H 0.0.0.0, a network address or
-// plain \`next dev\`, which takes every interface), or dev stops. \`next dev -H localhost\` listens on one loopback address
-// (::1 or 127.0.0.1, whichever localhost resolves to first); the other stays free on the same port, and any local
-// process could take it: a browser that resolves localhost there would send it OAuth callbacks and verification links.
-// This takes that address itself and forwards it to Next, or stops dev when another process already has it.
-import { subscribe, unsubscribe } from "node:diagnostics_channel";
-import { connect, createServer, type Server, type Socket } from "node:net";
-
-const LOOPBACKS = ["127.0.0.1", "::1"] as const;
-const PROBE_MS = 2000;
-
-const unmapped = (address: string | undefined) => address?.replace(/^::ffff:/i, "");
-
-/**
- * Connects to address:port. If a server in this process accepts it (Next's own), resolves with the address that server
- * listens on ("::" for every interface); otherwise (another process, or nobody) with undefined.
- */
-function listenAddressHere(address: string, port: number): Promise<string | undefined> {
-  return new Promise((resolve) => {
-    // Connections a server in this process accepted on \`port\`, by the client's port: their client and listen addresses.
-    const accepted = new Map<number, { from?: string; listen?: string }>();
-    const client = connect({ host: address, port });
-    let settled = false;
-    const finish = (listen: string | undefined) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      unsubscribe("net.server.socket", onAccept);
-      client.destroy();
-      resolve(listen);
-    };
-    const check = () => {
-      const match = client.localPort === undefined ? undefined : accepted.get(client.localPort);
-      if (match && match.from === unmapped(client.localAddress)) finish(match.listen ?? "unknown");
-    };
-    // Published when a server in this process accepts a connection; the socket's addresses are set right after.
-    const onAccept = (message: unknown) => {
-      const { socket } = message as { socket: Socket & { server?: Server } };
-      setImmediate(() => {
-        if (socket.localPort !== port || socket.remotePort === undefined) return;
-        const listening = socket.server?.address();
-        accepted.set(socket.remotePort, {
-          from: unmapped(socket.remoteAddress),
-          listen: typeof listening === "object" && listening !== null ? listening.address : undefined,
-        });
-        check();
-      });
-    };
-    subscribe("net.server.socket", onAccept);
-    const timer = setTimeout(() => finish(undefined), PROBE_MS);
-    client.on("connect", check);
-    client.on("error", () => finish(undefined));
-  });
-}
-
-/** Listens on address:port and pipes every connection to target:port. Resolves with the listen error code, if any. */
-function forward(address: string, target: string, port: number): Promise<string | undefined> {
-  const server = createServer((socket) => {
-    const upstream = connect({ host: target, port });
-    socket.pipe(upstream).pipe(socket);
-    socket.on("error", () => upstream.destroy());
-    upstream.on("error", () => socket.destroy());
-    socket.on("close", () => upstream.destroy());
-    upstream.on("close", () => socket.destroy());
-  });
-  return new Promise((resolve) => {
-    server.once("error", (error: NodeJS.ErrnoException) => resolve(error.code ?? error.message));
-    server.listen({ host: address, port, exclusive: true }, () => {
-      server.unref();
-      resolve(undefined);
-    });
-  });
-}
-
-const outsideMessage = (where: string) =>
-  \`next dev listens beyond this machine (\${where}): with auth, rate limiting and the production checks are off, so \` +
-  "anyone who reaches it could use sign-in and sign-up. Run \`dev\` as generated (next dev -H localhost); to try the " +
-  "app from another device, use a production build (next build, then next start).";
-
-/**
- * Under next dev on \`port\`: why dev must stop (Next reachable beyond loopback, or another process on the loopback
- * address Next isn't on). Otherwise holds that address, forwarding it to Next, and returns undefined.
- */
-export async function devLoopbackProblem(port: number): Promise<string | undefined> {
-  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
-    return \`next dev: PORT is \${port}, not a port: can't check that the dev server stays on this machine.\`;
-  }
-  const listens = await Promise.all(LOOPBACKS.map((address) => listenAddressHere(address, port)));
-  const outside = listens.find((listen) => listen !== undefined && !(LOOPBACKS as readonly string[]).includes(listen));
-  if (outside !== undefined) {
-    return outsideMessage(outside === "::" || outside === "0.0.0.0" ? "every interface" : outside);
-  }
-  const target = LOOPBACKS.find((_, index) => listens[index] !== undefined);
-  // Neither loopback address leads here: Next listens on a network address only (-H 192.168.…).
-  if (target === undefined) return outsideMessage("not on localhost");
-  for (const [index, address] of LOOPBACKS.entries()) {
-    if (listens[index] !== undefined) continue;
-    const code = await forward(address, target, port);
-    // No IPv6 loopback on this machine (EADDRNOTAVAIL, EAFNOSUPPORT): nobody can take it either.
-    if (code === "EADDRINUSE") {
-      const shown = address.includes(":") ? \`[\${address}]\` : address;
-      return (
-        \`next dev: another process is listening on \${shown}:\${port}, where localhost can lead too: OAuth callbacks \` +
-        "and verification links could reach it. Stop it, or start dev on another port (--port)."
-      );
-    }
-  }
-  return undefined;
 }
 ",
   "src/lib/email/email-limits.test.ts": "import { describe, expect, it } from "vitest";
@@ -4614,7 +4467,6 @@ exports[`golden: the default stack > produces exactly this file list 1`] = `
   "src/lib/auth-rate-limit.ts",
   "src/lib/auth.ts",
   "src/lib/body-limit.ts",
-  "src/lib/dev-loopback.ts",
   "src/lib/email/email-limits.test.ts",
   "src/lib/email/email-limits.ts",
   "src/lib/email/link-email.ts",
@@ -4841,12 +4693,11 @@ Install dependencies with the package manager you chose, then:
 | \`start\`       | Serve the production build                    |
 | \`check-types\` | Generate route types and run the type checker |
 
-The dev server listens on this machine only (\`-H localhost\`): it runs without the production checks, so it shouldn't
-be reachable from the network you're on. To open it from a phone on a network you trust, start it from the Next.js
-app's folder with \`npx next dev -H 0.0.0.0\` and browse to this computer's address on port 3000. A project with
-authentication refuses that (rate limiting is off under \`dev\`, so anyone who reached it could use sign-in): try it from
-a phone on a production build (\`build\`, then \`start\`). Don't point a tunnel (ngrok, cloudflared, \`ssh -R\`) at the dev
-server either. A separate API server listens on localhost outside production.
+The dev server listens on this machine only (\`-H localhost\`): it runs without the production checks. To open it from a
+phone on a network you trust, start it from the Next.js app's folder with \`npx next dev -H <this computer's address>\`
+(such as 192.168.1.20) and browse to that address on port 3000. Not \`-H 0.0.0.0\`: Next.js then blocks part of what the
+page loads, and its buttons do nothing. If the project has authentication, read "From a phone or a remote machine"
+below first: rate limiting is off under \`dev\`. A separate API server listens on localhost outside production.
 
 ## UI
 
@@ -4891,7 +4742,7 @@ Both are wired in and off until configured: set a provider's client ID and secre
 On another port (\`dev --port 3101\`, or 3000 taken), GitHub and Google send you back to that port, so allow its
 callback URL too: the dev server prints the exact URLs when it starts. A GitHub OAuth App takes up to 10 callback
 URLs; Google wants each one listed. This follows the port only while \`BETTER_AUTH_URL\` is unset or still
-\`http://localhost:3000\`: a value you changed (port forwarding, \`https://localhost\`, a tunnel) is used as written.
+\`http://localhost:3000\`: a value you changed (port forwarding, \`https://localhost\`) is used as written.
 
 A GitHub/Google sign-in is linked to an email and password account with the same email only once that account's
 email is verified: before that, linking would hand the account to whoever registered the address first. An account nobody
@@ -4899,6 +4750,23 @@ verified is deleted after 24 hours (Email, below), and the sign-in then creates 
 
 In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`). Other providers Better Auth supports
 (Discord, Microsoft...) follow the same pattern in \`src/lib/oauth.ts\`.
+
+### From a phone or a remote machine
+
+Under \`dev\`, sign-in works only on \`http://localhost\`. Opened at a network address, the pages load but sign-in and
+sign-up answer "Invalid origin". That is not a lock: under \`dev\` rate limiting and the production checks are off, so
+whoever reaches the server can try passwords without limit. Never point a tunnel (ngrok, cloudflared, \`ssh -R\`) at it.
+
+- Android phone on a USB cable: from the Next.js app's folder run \`npx next dev -H 127.0.0.1\` (the address \`adb\`
+  connects to) and \`adb reverse tcp:3000 tcp:3000\`, then open \`http://localhost:3000\` on the phone.
+- Any phone: a production build behind a tunnel with an https address. Run \`build\`, then \`npx next start -H 127.0.0.1\`
+  from the Next.js app's folder, with \`BETTER_AUTH_URL\` set to that address and \`AUTH_IP_HEADER\` to the header the
+  tunnel puts the client IP in (\`cf-connecting-ip\` for Cloudflare), and point the tunnel at
+  \`http://127.0.0.1:3000\`. Not plain \`start\`: it listens on your network too, where anyone could skip the tunnel,
+  make up that header and guess passwords without limit. Sign in with an account you verified under \`dev\`: without
+  \`RESEND_API_KEY\` this server sends no email and prints no link.
+- Codespaces, a dev container or a server over SSH: connect with VS Code on your computer and forward port 3000 to the
+  same port. The app is then on your own \`http://localhost:3000\`.
 
 ### Email
 
@@ -4977,7 +4845,7 @@ sign-ups.
   nobody can verify an address (so nobody who signs up with a password can sign in) or reset a password. With the key, a
   missing or malformed \`EMAIL_FROM\` stops it from starting.
 - Never serve \`next dev\` on a public URL: rate limiting and every check above are off under it. It refuses to start
-  when \`BETTER_AUTH_URL\` isn't on localhost.
+  when \`BETTER_AUTH_URL\` isn't on localhost, but can't see a tunnel or a proxy in front of it.
 - Never deploy a development build (\`next build --debug-prerender\`, or \`experimental.allowDevelopmentBuild\` in
   \`next.config\`): it turns off every production check above. \`next start\` refuses to serve one. To debug
   one on your machine, start it with \`ALLOW_DEVELOPMENT_BUILD=1\` on the command line (never in \`.env\`, which
@@ -5837,24 +5705,15 @@ export default async function SignUpPage() {
 ",
   "src/app/api/auth/[...all]/route.ts": "import { toNextJsHandler } from "better-auth/next-js";
 import { getAuth } from "@/lib/auth";
-import { devRequestProblem } from "@/lib/auth-env";
 import { AUTH_MAX_BODY, withBodyLimit } from "@/lib/body-limit";
-
-/** Under next dev, auth answers only this machine's browser: not the network, a proxy or a tunnel (403). */
-function refuseUnderDev(request: Request): Response | undefined {
-  const problem = devRequestProblem(request);
-  return problem ? Response.json({ message: problem }, { status: 403 }) : undefined;
-}
 
 // Every Better Auth endpoint: /api/auth/sign-up/email, /api/auth/sign-in/email, /api/auth/get-session...
 export function GET(request: Request) {
-  return refuseUnderDev(request) ?? toNextJsHandler(getAuth()).GET(request);
+  return toNextJsHandler(getAuth()).GET(request);
 }
 
 // Bodies over 16 KB are refused (413) before Better Auth reads, logs or stores any of them (src/lib/body-limit.ts).
 export async function POST(request: Request) {
-  const refused = refuseUnderDev(request);
-  if (refused) return refused;
   const limited = await withBodyLimit(request, AUTH_MAX_BODY);
   if (limited instanceof Response) return limited;
   return toNextJsHandler(getAuth()).POST(limited);
@@ -7084,8 +6943,7 @@ export * from "./auth-schema";
 // Exiting is deliberate: Next only logs an error thrown here and keeps serving a broken app.
 // A development build (\`next build --debug-prerender\`) stops here too, unless debugged locally
 // (ALLOW_DEVELOPMENT_BUILD=1 with BETTER_AUTH_URL on http://localhost).
-// Under next dev it stops unless the dev server listens on loopback only, and holds the loopback address Next isn't
-// on so another local process can't take it (lib/dev-loopback).
+// Under next dev it stops when the app's URL isn't on localhost.
 // In development it says which OAuth callback URLs to allow when the dev server isn't on BETTER_AUTH_URL's port.
 // It also says when emails go to this log, or nowhere (no RESEND_API_KEY).
 export async function register() {
@@ -7098,15 +6956,6 @@ export async function register() {
     } catch (error) {
       console.error(error instanceof Error ? error.message : error);
       process.exit(1);
-    }
-    // next dev: loopback only, and the other loopback address (::1 or 127.0.0.1) held and forwarded (lib/dev-loopback).
-    if (process.env.__NEXT_DEV_SERVER === "1") {
-      const { devLoopbackProblem } = await import("./lib/dev-loopback");
-      const problem = await devLoopbackProblem(Number(process.env.PORT));
-      if (problem) {
-        console.error(problem);
-        process.exit(1);
-      }
     }
     if (isDevelopmentBuild()) {
       console.warn(
@@ -7410,7 +7259,7 @@ function developmentBuildAllowed(env: NodeJS.ProcessEnv): boolean {
  * reads "development", whatever the environment says when the server starts.
  */
 export function assertAuthEnv(env: NodeJS.ProcessEnv = process.env): void {
-  // \`next dev\` has rate limiting, origin checks and the checks below off: on a public URL it is an unguarded server.
+  // \`next dev\` has rate limiting and the production checks below off: on a public URL it is an unguarded server.
   // Every variable Better Auth takes its base URL from counts, not only BETTER_AUTH_URL.
   const baseURL = configuredBaseURL(env);
   if (process.env.__NEXT_DEV_SERVER === "1" && baseURL && !isLocalHost(baseURL)) {
@@ -7419,7 +7268,7 @@ export function assertAuthEnv(env: NodeJS.ProcessEnv = process.env): void {
     );
   }
   if (process.env.__NEXT_DEV_SERVER === "1" && env.BETTER_AUTH_TRUSTED_ORIGINS?.trim()) {
-    // Better Auth trusts these in every mode: under next dev they'd let a tunnel's page sign in.
+    // Better Auth trusts these in every mode: refused here as in production, not only once deployed.
     throw new Error(\`next dev: \${originProblems(env).join(" ")}\`);
   }
   if (isDevelopmentBuild()) {
@@ -7431,39 +7280,6 @@ export function assertAuthEnv(env: NodeJS.ProcessEnv = process.env): void {
   if (process.env.NODE_ENV !== "production") return;
   const problems = authEnvProblems(env);
   if (problems.length > 0) throw new Error(\`Auth can't run in production:\\n- \${problems.join("\\n- ")}\`);
-}
-
-/** 127.0.0.0/8, ::1 and their IPv4-mapped form: a connection from this machine. */
-function isLoopback(address: string): boolean {
-  const ip = address.trim().replace(/^::ffff:/i, "");
-  return ip === "::1" || /^127\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$/.test(ip);
-}
-
-// Client-IP headers that only a proxy, CDN or tunnel sets (Next fills x-forwarded-* itself, so those are read by value).
-const PROXY_HEADERS = ["forwarded", "x-real-ip", "cf-connecting-ip", "true-client-ip", "fly-client-ip"];
-
-/**
- * Under next dev (rate limiting and the production checks off), why an auth request must not be served: it came through
- * an HTTP proxy or tunnel (cloudflared, ngrok http, VS Code port forwarding), which keeps BETTER_AUTH_URL on localhost,
- * so assertAuthEnv can't see it; the request can. Next sets x-forwarded-host to the Host and x-forwarded-for to the
- * socket's address when they are missing, and keeps a client's own: these headers only catch proxies that add them.
- * The network itself is kept out by the socket: instrumentation stops next dev unless it listens on loopback only
- * (lib/dev-loopback). A raw TCP tunnel (ssh -R, ngrok tcp) arrives on loopback and can't be told apart: never point one
- * at the dev server.
- */
-export function devRequestProblem(request: Request): string | undefined {
-  if (process.env.__NEXT_DEV_SERVER !== "1") return undefined;
-  const { headers } = request;
-  const hosts = [headers.get("host") ?? "", headers.get("x-forwarded-host") ?? headers.get("host") ?? ""];
-  const forwardedFor = (headers.get("x-forwarded-for") ?? "").split(",").filter((hop) => hop.trim() !== "");
-  // Next always fills in at least the socket's address: none means a client sent an empty header to hide it.
-  const local =
-    hosts.every((host) => isLocalHost(\`http://\${host}\`)) &&
-    forwardedFor.length > 0 &&
-    forwardedFor.every(isLoopback) &&
-    !PROXY_HEADERS.some((name) => headers.has(name));
-  if (local) return undefined;
-  return "next dev serves auth only to a browser on this machine (rate limiting and the production checks are off): this request came through the network, a proxy or a tunnel. Use next build and next start to serve others.";
 }
 
 // What the CLI writes in .env. Only these follow the dev server's port: a value someone changed (another port for
@@ -7951,117 +7767,6 @@ export async function withBodyLimit(request: Request, max: number): Promise<Requ
   headers.delete("transfer-encoding");
   headers.set("content-length", String(size));
   return new Request(request.url, { method: request.method, headers, body });
-}
-",
-  "src/lib/dev-loopback.ts": "// With auth, \`next dev\` (rate limiting and the production checks off) must stay on this machine. Under next dev,
-// instrumentation calls this with Next's port. Next must listen on loopback only (not -H 0.0.0.0, a network address or
-// plain \`next dev\`, which takes every interface), or dev stops. \`next dev -H localhost\` listens on one loopback address
-// (::1 or 127.0.0.1, whichever localhost resolves to first); the other stays free on the same port, and any local
-// process could take it: a browser that resolves localhost there would send it OAuth callbacks and verification links.
-// This takes that address itself and forwards it to Next, or stops dev when another process already has it.
-import { subscribe, unsubscribe } from "node:diagnostics_channel";
-import { connect, createServer, type Server, type Socket } from "node:net";
-
-const LOOPBACKS = ["127.0.0.1", "::1"] as const;
-const PROBE_MS = 2000;
-
-const unmapped = (address: string | undefined) => address?.replace(/^::ffff:/i, "");
-
-/**
- * Connects to address:port. If a server in this process accepts it (Next's own), resolves with the address that server
- * listens on ("::" for every interface); otherwise (another process, or nobody) with undefined.
- */
-function listenAddressHere(address: string, port: number): Promise<string | undefined> {
-  return new Promise((resolve) => {
-    // Connections a server in this process accepted on \`port\`, by the client's port: their client and listen addresses.
-    const accepted = new Map<number, { from?: string; listen?: string }>();
-    const client = connect({ host: address, port });
-    let settled = false;
-    const finish = (listen: string | undefined) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      unsubscribe("net.server.socket", onAccept);
-      client.destroy();
-      resolve(listen);
-    };
-    const check = () => {
-      const match = client.localPort === undefined ? undefined : accepted.get(client.localPort);
-      if (match && match.from === unmapped(client.localAddress)) finish(match.listen ?? "unknown");
-    };
-    // Published when a server in this process accepts a connection; the socket's addresses are set right after.
-    const onAccept = (message: unknown) => {
-      const { socket } = message as { socket: Socket & { server?: Server } };
-      setImmediate(() => {
-        if (socket.localPort !== port || socket.remotePort === undefined) return;
-        const listening = socket.server?.address();
-        accepted.set(socket.remotePort, {
-          from: unmapped(socket.remoteAddress),
-          listen: typeof listening === "object" && listening !== null ? listening.address : undefined,
-        });
-        check();
-      });
-    };
-    subscribe("net.server.socket", onAccept);
-    const timer = setTimeout(() => finish(undefined), PROBE_MS);
-    client.on("connect", check);
-    client.on("error", () => finish(undefined));
-  });
-}
-
-/** Listens on address:port and pipes every connection to target:port. Resolves with the listen error code, if any. */
-function forward(address: string, target: string, port: number): Promise<string | undefined> {
-  const server = createServer((socket) => {
-    const upstream = connect({ host: target, port });
-    socket.pipe(upstream).pipe(socket);
-    socket.on("error", () => upstream.destroy());
-    upstream.on("error", () => socket.destroy());
-    socket.on("close", () => upstream.destroy());
-    upstream.on("close", () => socket.destroy());
-  });
-  return new Promise((resolve) => {
-    server.once("error", (error: NodeJS.ErrnoException) => resolve(error.code ?? error.message));
-    server.listen({ host: address, port, exclusive: true }, () => {
-      server.unref();
-      resolve(undefined);
-    });
-  });
-}
-
-const outsideMessage = (where: string) =>
-  \`next dev listens beyond this machine (\${where}): with auth, rate limiting and the production checks are off, so \` +
-  "anyone who reaches it could use sign-in and sign-up. Run \`dev\` as generated (next dev -H localhost); to try the " +
-  "app from another device, use a production build (next build, then next start).";
-
-/**
- * Under next dev on \`port\`: why dev must stop (Next reachable beyond loopback, or another process on the loopback
- * address Next isn't on). Otherwise holds that address, forwarding it to Next, and returns undefined.
- */
-export async function devLoopbackProblem(port: number): Promise<string | undefined> {
-  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
-    return \`next dev: PORT is \${port}, not a port: can't check that the dev server stays on this machine.\`;
-  }
-  const listens = await Promise.all(LOOPBACKS.map((address) => listenAddressHere(address, port)));
-  const outside = listens.find((listen) => listen !== undefined && !(LOOPBACKS as readonly string[]).includes(listen));
-  if (outside !== undefined) {
-    return outsideMessage(outside === "::" || outside === "0.0.0.0" ? "every interface" : outside);
-  }
-  const target = LOOPBACKS.find((_, index) => listens[index] !== undefined);
-  // Neither loopback address leads here: Next listens on a network address only (-H 192.168.…).
-  if (target === undefined) return outsideMessage("not on localhost");
-  for (const [index, address] of LOOPBACKS.entries()) {
-    if (listens[index] !== undefined) continue;
-    const code = await forward(address, target, port);
-    // No IPv6 loopback on this machine (EADDRNOTAVAIL, EAFNOSUPPORT): nobody can take it either.
-    if (code === "EADDRINUSE") {
-      const shown = address.includes(":") ? \`[\${address}]\` : address;
-      return (
-        \`next dev: another process is listening on \${shown}:\${port}, where localhost can lead too: OAuth callbacks \` +
-        "and verification links could reach it. Stop it, or start dev on another port (--port)."
-      );
-    }
-  }
-  return undefined;
 }
 ",
   "src/lib/email/email-limits.test.ts": "import { describe, expect, it } from "vitest";
@@ -8923,7 +8628,6 @@ exports[`golden: the default stack with shadcn/ui > produces exactly this file l
   "src/lib/auth-rate-limit.ts",
   "src/lib/auth.ts",
   "src/lib/body-limit.ts",
-  "src/lib/dev-loopback.ts",
   "src/lib/email/email-limits.test.ts",
   "src/lib/email/email-limits.ts",
   "src/lib/email/link-email.ts",
