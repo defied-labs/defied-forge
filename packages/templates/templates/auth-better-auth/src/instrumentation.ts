@@ -6,10 +6,10 @@
 // Under next dev it stops unless the dev server listens on loopback only, and holds the loopback address Next isn't
 // on so another local process can't take it (lib/dev-loopback).
 // In development it says which OAuth callback URLs to allow when the dev server isn't on BETTER_AUTH_URL's port.
-// It also says when emails go to this log (no RESEND_API_KEY).
+// It also says when emails go to this log, or nowhere (no RESEND_API_KEY).
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
-    const { assertAuthEnv, devOAuthNotice, isDevelopmentBuild } = await import("./lib/auth-env");
+    const { assertAuthEnv, devOAuthNotice, isDevelopmentBuild, mayWriteLinks } = await import("./lib/auth-env");
     const { enabledProviders } = await import("./lib/oauth");
     const { emailNotice } = await import("./lib/email/send-email");
     try {
@@ -34,9 +34,9 @@ export async function register() {
     }
     const notice = devOAuthNotice(enabledProviders());
     if (notice) console.info(notice);
-    // Without RESEND_API_KEY verification links go to this log: said once at startup, loudly in production.
-    const production = process.env.NODE_ENV === "production";
-    const email = emailNotice(process.env, production);
-    if (email) (production ? console.warn : console.info)(email);
+    // Without RESEND_API_KEY emails go to this log on your machine, and nowhere once deployed: said once at startup.
+    const printed = mayWriteLinks();
+    const email = emailNotice(process.env, printed);
+    if (email) (printed ? console.info : console.warn)(email);
   }
 }

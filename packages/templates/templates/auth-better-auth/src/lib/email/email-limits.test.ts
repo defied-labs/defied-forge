@@ -63,12 +63,22 @@ describe("emailCaps", () => {
     expect(resets).toEqual([true, true, true, false]);
   });
 
-  it("stops every email once the app sent 30 in 10 minutes, whatever the addresses", async () => {
+  it("stops verification links once the app sent 30 in 10 minutes, whatever the addresses", async () => {
     const caps = emailCaps(memoryAdapter(), () => 0);
     const sent = [];
     for (let i = 0; i < 32; i++) sent.push(await caps.allow("verification", `user${i}@example.com`));
     expect(sent.filter(Boolean)).toHaveLength(30);
     expect(sent.slice(30)).toEqual([false, false]);
+    expect(await caps.allow("password-reset", "user0@example.com")).toBe(true);
+  });
+
+  // A total here would let anyone stop everyone's resets, by asking for some for accounts of their own.
+  it("has no total for password resets: only the limit per address", async () => {
+    const caps = emailCaps(memoryAdapter(), () => 0);
+    const sent = [];
+    for (let i = 0; i < 40; i++) sent.push(await caps.allow("password-reset", `user${i}@example.com`));
+    expect(sent.every(Boolean)).toBe(true);
+    expect(await caps.allow("verification", "ada@example.com")).toBe(true);
   });
 });
 

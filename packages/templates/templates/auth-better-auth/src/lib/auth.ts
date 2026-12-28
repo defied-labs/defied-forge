@@ -5,7 +5,7 @@ import { APIError, createAuthMiddleware } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
 import { after } from "next/server";
 // forge:slot auth-db-imports
-import { assertAuthEnv, devBaseURL, list, mayWriteResetLink } from "./auth-env";
+import { assertAuthEnv, devBaseURL, list, mayWriteLinks } from "./auth-env";
 import { cappedProfile, cappedSession, oauthStartProblem, profileProblem, withoutIdToken } from "./auth-hooks";
 import { onlyAuthEndpoints } from "./auth-rate-limit";
 import { type CapAdapter, type EmailKind, emailCaps, sendQueue } from "./email/email-limits";
@@ -58,8 +58,15 @@ const beforeRequest = createAuthMiddleware(async (ctx) => {
 // Emails: a few at a time, the rest wait (or are dropped past 100): src/lib/email/email-limits.ts.
 const emailQueue = sendQueue({ concurrency: 5, maxPending: 100 });
 
-/** Sends it unless the per-address or total limit is reached. Runs after the response; logs, never throws. */
+/**
+ * Sends it unless the per-address or total limit is reached, or its link would be printed to a deployed app's log
+ * (src/lib/auth-env.ts). Runs after the response; logs, never throws.
+ */
 async function mail(kind: EmailKind, email: Email) {
+  if (!mayWriteLinks()) {
+    console.error("Email not sent: set RESEND_API_KEY and EMAIL_FROM (README, Email).");
+    return;
+  }
   try {
     // The counters live in Better Auth's rate_limit table (its adapter: Postgres or SQLite alike).
     const { adapter } = await getAuth().$context;
@@ -71,12 +78,6 @@ async function mail(kind: EmailKind, email: Email) {
   } catch (error) {
     console.error(`Email not sent: ${error instanceof Error ? error.message : String(error)}`);
   }
-}
-
-/** Mails a reset link, unless it would be printed to a deployed app's log (src/lib/auth-env.ts). */
-async function mailPasswordReset(email: string, url: string) {
-  if (mayWriteResetLink()) return mail("password-reset", passwordResetEmail(email, url));
-  console.error("Password reset email not sent: set RESEND_API_KEY and EMAIL_FROM (README, Email).");
 }
 
 /**
@@ -128,7 +129,7 @@ function createAuth() {
       requireEmailVerification: true,
       // Sent after the response, like the verification link below: the answer is the same for an unknown address.
       sendResetPassword: async ({ user, url }) => {
-        after(() => mailPasswordReset(user.email, url));
+        after(() => mail("password-reset", passwordResetEmail(user.email, url)));
       },
       // Whoever knew the old password is signed out everywhere.
       revokeSessionsOnPasswordReset: true,
@@ -181,9 +182,11 @@ function createAuth() {
     rateLimit: {
       enabled: process.env.NODE_ENV === "production",
       storage: "database",
-      // The first matching rule applies. Verification and reset links mail whoever owns the address, so at most 3 of
-      // each per 10 minutes per client (Better Auth's own default: 3 per minute).
+      // The first matching rule applies. These three mail whoever owns the address, so per client and 10 minutes at most
+      // 3 new links of each kind (Better Auth's own default: 3 per minute) and 5 sign-ups (its default, 3 per 10 seconds,
+      // is 180). People behind one IP share them: raise the sign-ups for an office or a classroom.
       customRules: {
+        "/sign-up/email": { window: 600, max: 5 },
         "/send-verification-email": { window: 600, max: 3 },
         "/request-password-reset": { window: 600, max: 3 },
         "/**": countAuthEndpoints,

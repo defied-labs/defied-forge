@@ -7,6 +7,7 @@ import { authProductionTests } from "./stack/auth-production.js";
 import { devServerTests } from "./stack/dev-server.js";
 import { developmentBuildTests } from "./stack/development-build.js";
 import { dockerTests } from "./stack/docker.js";
+import { dropClosedConnections } from "./stack/http.js";
 import { repositoryTests } from "./stack/repository.js";
 import { runningAppTests } from "./stack/running-app.js";
 import { startServers, stopRunningApp, stopServers } from "./stack/servers.js";
@@ -54,11 +55,7 @@ afterAll(({}, file) => {
   expect(AUTH_TESTS.filter((name) => !ran.has(name))).toEqual([]);
 });
 
-/**
- * `exec` blocks the event loop. Past the server's 5 s keep-alive, fetch's idle connection is closed but Node hasn't seen
- * it: on Windows the next fetch reused it and failed with ECONNRESET. One turn of the loop is enough to drop it.
- */
-beforeEach(() => new Promise<void>((resolve) => setImmediate(resolve)));
+beforeEach(dropClosedConnections);
 
 // The lint, Vitest, git, database and auth tests run only when the stack has them: a default that lost one would turn
 // them into skips, and CI's generate-build green.

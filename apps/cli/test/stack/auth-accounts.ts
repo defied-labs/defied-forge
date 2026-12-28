@@ -193,8 +193,8 @@ export function authAccountTests(): void {
     3 * MINUTES,
   );
 
-  authIt("next start says verification links go to the log when RESEND_API_KEY isn't set", () => {
-    expect(serverLog).toContain("RESEND_API_KEY isn't set: verification links are printed to this server log");
+  authIt("next start on localhost says the links are printed to its log when RESEND_API_KEY isn't set", () => {
+    expect(serverLog).toContain("(verification and password reset links) are printed to this log");
   });
 
   // Submitted before the page's JS loads (slow network, Enter pressed early), a form without method="post" is a GET:

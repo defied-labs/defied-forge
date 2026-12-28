@@ -115,14 +115,18 @@ per 10 minutes per client IP. The answer is the same for an address without an a
 out everywhere, ends any other reset link they were sent, and marks the address verified, since the link proves the mailbox is theirs. That is also how someone takes
 back an account another person registered with their address.
 
-Whoever asks, the app mails one address at most 3 verification and 3 reset links, and everyone together at most 30
-emails, per 10 minutes, at most 5 at once (\`src/lib/email/email-limits.ts\`, counters in the \`rate_limit\` table): rotating IPs can't turn it
-into a mail cannon. Past a limit the email is skipped silently, so raise \`EMAIL_LIMITS.total\` if you expect bursts of
-real sign-ups.
+Whoever asks, per 10 minutes the app mails one address at most 3 verification and 3 reset links, and everyone together
+at most 30 verification links, at most 5 at once (\`src/lib/email/email-limits.ts\`, counters in the \`rate_limit\`
+table): rotating IPs can't turn sign-up into a mail cannon. Reset links have no total, so nobody can use it up and stop
+everyone else's: they go only to accounts that exist. One client IP can sign
+up 5 times per 10 minutes (\`customRules\` in \`src/lib/auth.ts\`): raise it if many people share one, like an office or a
+classroom. Past an email limit the email is skipped silently, so raise \`EMAIL_LIMITS.total\` if you expect bursts of real
+sign-ups.
 
 - Without \`RESEND_API_KEY\` (the local \`.env\`), emails are printed to the server log: sign up, then open the link
-  from the terminal running \`dev\`. A deployed app (\`BETTER_AUTH_URL\` not on localhost) doesn't print password reset
-  links and sends nothing instead: anyone who reads the logs could take over any account with them.
+  from the terminal running \`dev\`. A deployed app (\`BETTER_AUTH_URL\` not on localhost) prints no link and sends
+  nothing: anyone who reads the logs could take over accounts with them. Until you set the key nobody can verify an
+  address, so nobody who signs up with a password can sign in; the server says so when it starts.
 - With \`RESEND_API_KEY\` (https://resend.com/api-keys) and \`EMAIL_FROM\` (an address on a domain you verified in
   Resend), they are sent through Resend. Another provider: add a sender in \`src/lib/email/send-email.ts\`.
 - Sending runs after the response, and a failed send is logged, never shown: a sign-up can't be timed or made to fail
@@ -161,9 +165,9 @@ real sign-ups.
   in, sign up, send an email or change a password skips it (and the auth route's body size cap): call those from the
   browser through \`authClient\`, or add a limit of your own. This project calls \`getAuth().api\` only to read the
   session.
-- \`RESEND_API_KEY\` and \`EMAIL_FROM\`: without the key the app still starts, prints a warning, and writes verification
-  links to its log, where anyone who reads the logs can use them to verify an account they registered with someone else's address, and password resets don't work. With the key, a missing or malformed
-  \`EMAIL_FROM\` stops it from starting.
+- \`RESEND_API_KEY\` and \`EMAIL_FROM\`: without the key the app still starts, with a warning, but sends no email:
+  nobody can verify an address (so nobody who signs up with a password can sign in) or reset a password. With the key, a
+  missing or malformed \`EMAIL_FROM\` stops it from starting.
 - Never serve \`next dev\` on a public URL: rate limiting and every check above are off under it. It refuses to start
   when \`BETTER_AUTH_URL\` isn't on localhost.
 - Never deploy a development build (\`next build --debug-prerender\`, or \`experimental.allowDevelopmentBuild\` in

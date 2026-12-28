@@ -7,12 +7,16 @@ import { createHash } from "node:crypto";
  * (src/lib/auth.ts): a skipped email answers exactly like a sent one.
  */
 
-/** Per address and kind: what the resend button allows. For everyone together: generous for real sign-ups, small for abuse. */
+/**
+ * One address: what the resend button allows, for each kind of email. `total`: verification links to everyone together,
+ * generous for real sign-ups and small for abuse, since addresses to sign up with are free to make up.
+ */
 export const EMAIL_LIMITS = { perAddress: 3, total: 30, windowMs: 10 * 60_000 } as const;
 
 /**
- * Counted apart: anyone can have verification links sent to an unverified address, which must not use up the reset link
- * its owner asks for.
+ * Counted apart: anyone can have verification links sent, by signing up or to an unverified address, and that must not
+ * use up the reset links owners ask for. Reset links have no total: they only go to accounts that exist, and with one
+ * anybody could stop everyone's resets by asking for some for accounts of their own.
  */
 export type EmailKind = "verification" | "password-reset";
 
@@ -35,7 +39,7 @@ const MODEL = "rateLimit";
 /** Better Auth deletes rate_limit rows idle longer than its longest window (10 minutes): the same window here. */
 const addressKey = (kind: EmailKind, email: string) =>
   `email-cap:${kind}:${createHash("sha256").update(email.trim().toLowerCase()).digest("hex")}`;
-const TOTAL_KEY = "email-cap:total";
+const TOTAL_KEY = "email-cap:total:verification";
 
 /**
  * Counters in the rate_limit table, updated the way Better Auth's own limiter does (create, or reset after the
@@ -88,7 +92,8 @@ export function emailCaps(adapter: CapAdapter, clock: () => number = Date.now) {
   return {
     /** Whether an email of this kind to `email` may go out now; counts it if so. */
     allow: async (kind: EmailKind, email: string) =>
-      (await consume(addressKey(kind, email), EMAIL_LIMITS.perAddress)) && consume(TOTAL_KEY, EMAIL_LIMITS.total),
+      (await consume(addressKey(kind, email), EMAIL_LIMITS.perAddress)) &&
+      (kind === "password-reset" || consume(TOTAL_KEY, EMAIL_LIMITS.total)),
   };
 }
 

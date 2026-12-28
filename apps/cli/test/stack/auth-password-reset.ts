@@ -121,9 +121,9 @@ export function authPasswordResetTests(): void {
   });
 
   // Without an email provider links are printed to the log. On a deployed server, anyone who reads the logs could ask
-  // for a reset of any account and use the link: it isn't printed there.
+  // for a reset of any account, or verify an address that isn't theirs: no link is printed there.
   authIt(
-    "a deployed server without an email provider never writes a reset link to its log",
+    "a deployed server without an email provider says nobody can verify, and never writes a link to its log",
     async () => {
       const email = newEmail();
       await signUpVerified(email, from("198.18.7.10"));
@@ -136,15 +136,16 @@ export function authPasswordResetTests(): void {
         await waitForPage(`http://127.0.0.1:${port}/`, 60_000).catch((error: Error) => {
           throw new Error(`${error.message}\nnext start output:\n${server.log()}`);
         });
-        const asked = await authPost(
-          `http://127.0.0.1:${port}`,
-          "request-password-reset",
-          { email, redirectTo: "/reset-password" },
-          { origin, "x-real-ip": "198.18.7.11" },
-        );
+        expect(server.log()).toContain("no email is sent: nobody can verify an address");
+        const post = (path: string, body: Record<string, unknown>) =>
+          authPost(`http://127.0.0.1:${port}`, path, body, { origin, "x-real-ip": "198.18.7.11" });
+        const asked = await post("request-password-reset", { email, redirectTo: "/reset-password" });
         expect(asked.status, server.log()).toBe(200);
-        await expect.poll(() => server.log(), { timeout: 10_000 }).toContain("Password reset email not sent");
-        expect(server.log()).not.toContain("/reset-password/");
+        const signUp = await post("sign-up/email", { name: "N", email: newEmail(), password: PASSWORD });
+        expect(signUp.status, server.log()).toBe(200);
+        const refused = () => server.log().split("Email not sent: set RESEND_API_KEY").length - 1;
+        await expect.poll(refused, { timeout: 10_000 }).toBe(2);
+        expect(server.log()).not.toMatch(/\/reset-password\/|verify=/);
       } finally {
         await stopProcessTree(server.process);
       }

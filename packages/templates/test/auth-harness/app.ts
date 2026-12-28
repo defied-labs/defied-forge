@@ -10,6 +10,9 @@ import { vi } from "vitest";
 import { settled } from "./next-server.ts";
 import { HARNESS_ROOT } from "./setup.ts";
 
+// Loading Better Auth takes seconds on a busy machine. A test that times out goes on running, against the next one's app.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
 const ORIGIN = "http://localhost:3000";
 /** What signs the links' tokens. */
 export const SECRET = "harness-secret-0123456789-abcdefghij";
@@ -22,7 +25,8 @@ type AuthModule = {
 
 /**
  * The generated project's Better Auth on a real SQLite file, called through its HTTP handler as Next's route does.
- * Emails land in `mails`: without RESEND_API_KEY they go to the log. Rate limiting is off (it follows NODE_ENV).
+ * Emails land in `mails`: without RESEND_API_KEY they go to the log; its warnings and errors land in `problems`. Rate
+ * limiting is off, and so are the production checks, unless `env` says NODE_ENV=production.
  */
 export async function startAuthApp(env: Readonly<Record<string, string>> = {}) {
   const folder = mkdtempSync(join(tmpdir(), "forge-auth-"));
@@ -40,8 +44,12 @@ export async function startAuthApp(env: Readonly<Record<string, string>> = {}) {
     ...env,
   };
   for (const [name, value] of Object.entries(settings)) vi.stubEnv(name, value);
+  const origin = settings.BETTER_AUTH_URL;
   const mails: string[] = [];
+  const problems: string[] = [];
   const info = vi.spyOn(console, "info").mockImplementation((line) => void mails.push(String(line)));
+  const record = (line: unknown) => void problems.push(String(line));
+  const errors = [vi.spyOn(console, "error"), vi.spyOn(console, "warn")].map((spy) => spy.mockImplementation(record));
 
   // A new instance per app: auth.ts keeps its own in a module variable, src/db one per process.
   vi.resetModules();
@@ -50,15 +58,16 @@ export async function startAuthApp(env: Readonly<Record<string, string>> = {}) {
   const { getAuth, workingLinkToken } = (await import(authModule)) as AuthModule;
 
   const request = async (path: string, init: RequestInit = {}) => {
-    const headers = new Headers({ origin: ORIGIN, "x-forwarded-for": "198.18.0.1" });
+    const headers = new Headers({ origin, "x-forwarded-for": "198.18.0.1" });
     for (const [name, value] of new Headers(init.headers)) headers.set(name, value);
-    const response = await getAuth().handler(new Request(new URL(path, ORIGIN), { ...init, headers }));
+    const response = await getAuth().handler(new Request(new URL(path, origin), { ...init, headers }));
     await (await import("next/server" as string)).settled();
     return response;
   };
 
   return {
     mails,
+    problems,
     /** What the sign-in page asks about its ?verify= token. */
     workingLinkToken,
     /** POSTs JSON to /api/auth/<path>; resolves once the work left for after the response is done too. */
@@ -73,7 +82,7 @@ export async function startAuthApp(env: Readonly<Record<string, string>> = {}) {
     sql: async (statement: string, args: InValue[] = []) => (await client.execute({ sql: statement, args })).rows,
     close: async () => {
       await settled();
-      info.mockRestore();
+      for (const spy of [info, ...errors]) spy.mockRestore();
       vi.unstubAllEnvs();
       client.close();
       // The app's own connection still holds the file on Windows: the system's temp folder keeps it then.

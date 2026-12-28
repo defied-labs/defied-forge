@@ -60,10 +60,11 @@ function isLocalURL(value: string | undefined): boolean {
 }
 
 /**
- * Whether a password reset link may go out: by email, or to the log of a server on your own machine. In the log of a
- * deployed app, anyone who reads the logs could ask for a reset of any account and take it over.
+ * Whether verification and reset links may go out: by email, or to the log of a server on your own machine. In the log of
+ * a deployed app, anyone who reads the logs could take over any account with a reset, or verify one with an address that
+ * isn't theirs.
  */
-export function mayWriteResetLink(
+export function mayWriteLinks(
   env: NodeJS.ProcessEnv = process.env,
   // Written out: Next fixes it at build time, so NODE_ENV=staging on a production build doesn't turn printing on.
   production: boolean = process.env.NODE_ENV === "production",

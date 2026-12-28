@@ -200,7 +200,6 @@ describe("an account nobody verified is deleted after 24 hours", () => {
 
   // An app's own table without onDelete: "cascade": that account can't be deleted, the others and the request can.
   it("one that can't be deleted is logged, and stops neither the request nor the others", async () => {
-    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     await app.sql("create table profile (user_id text not null references user(id))");
     await signUp(OWNER, "stuck@example.com");
     await app.sql("insert into profile select id from user");
@@ -208,8 +207,7 @@ describe("an account nobody verified is deleted after 24 hours", () => {
     await app.sql("update user set created_at = 0");
     expect((await signUp(OWNER, "stuck@example.com")).status).toBe(200);
     expect(await users()).toMatchObject([{ email: "stuck@example.com" }]);
-    expect(errors.mock.calls.flat().join("\n")).toContain("not deleted");
-    errors.mockRestore();
+    expect(app.problems.join("\n")).toContain("not deleted");
   });
 
   it("keeps it for 24 hours", async () => {

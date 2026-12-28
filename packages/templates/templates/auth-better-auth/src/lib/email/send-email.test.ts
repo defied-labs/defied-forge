@@ -11,7 +11,7 @@ import {
 } from "./send-email";
 import { verificationEmail } from "./verification-email";
 
-// How this app sends email (docs/adr in the Defied Forge repo): Resend when RESEND_API_KEY is set, otherwise the
+// How this app sends email: Resend when RESEND_API_KEY is set, otherwise the
 // server log. Keep these passing when you change send-email.ts or add a sender.
 
 const EMAIL: Email = { to: "ada@example.com", subject: "Hello", html: "<p>Hi</p>", text: "Hi" };
@@ -125,13 +125,17 @@ describe("emailEnvProblems", () => {
 });
 
 describe("emailNotice", () => {
-  it("warns in production when emails only go to the log, since whoever reads it can use the links", () => {
-    expect(emailNotice({}, true)).toMatch(/RESEND_API_KEY/);
-    expect(emailNotice({ RESEND_API_KEY: "re_x", EMAIL_FROM: "hello@app.example.com" }, true)).toBeUndefined();
+  it("says plainly that nobody can verify an address when a deployed app has no provider", () => {
+    expect(emailNotice({}, false)).toMatch(/RESEND_API_KEY isn't set.*no email.*nobody can verify.*sign in.*reset/i);
   });
 
-  it("says where emails go in development", () => {
-    expect(emailNotice({}, false)).toMatch(/log/);
-    expect(emailNotice({ RESEND_API_KEY: "re_x", EMAIL_FROM: "hello@app.example.com" }, false)).toBeUndefined();
+  it("says where the links are when they are printed", () => {
+    expect(emailNotice({}, true)).toMatch(/printed to this log/);
+  });
+
+  it("says nothing when emails are sent", () => {
+    for (const printed of [true, false]) {
+      expect(emailNotice({ RESEND_API_KEY: "re_x", EMAIL_FROM: "hello@app.example.com" }, printed)).toBeUndefined();
+    }
   });
 });

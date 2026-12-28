@@ -98,7 +98,7 @@ export const authBetterAuth: Module = {
       key: "RESEND_API_KEY",
       example: "",
       description:
-        "Sends verification and password reset emails through Resend (https://resend.com/api-keys). Not set: they are printed to the server log, verification links also in production (with a warning), reset links only on localhost. Never commit the real value.",
+        "Sends verification and password reset emails through Resend (https://resend.com/api-keys). Not set: they are printed to the server log on localhost, and not sent at all by a deployed app, where nobody can then verify an address or reset a password. Never commit the real value.",
     },
     {
       key: "EMAIL_FROM",
