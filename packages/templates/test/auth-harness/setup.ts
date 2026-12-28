@@ -13,7 +13,7 @@ export default function writeProject(): void {
   rmSync(HARNESS_ROOT, { recursive: true, force: true });
   const { tree } = generateProject({ ...DEFAULTS, addons: [], name: "harness", database: "sqlite-drizzle" });
   for (const [path, content] of tree) {
-    if (!/^(src\/(lib|db|components\/auth)|drizzle)\//.test(path)) continue;
+    if (!/^(src\/(lib|db|components\/auth|app\/api\/auth|instrumentation\.ts)|drizzle\/)/.test(path)) continue;
     const file = join(HARNESS_ROOT, path);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, content);

@@ -185,10 +185,10 @@ describe("auth form", () => {
 
   const authFile = (name: string) => TEMPLATE_FILES["auth-better-auth"][`src/components/auth/${name}` as never] ?? "";
 
+  // What the hooks themselves do (one request at a time, where each answer leads): auth-form-hooks.test.ts.
   // Someone else may have signed up with this address first, unverified, with their own password: a link sent from the
   // sign-up panel is no use to its owner without that password. Only a proven password gets a new one.
   it("a new link is offered only after a sign-in with the right password, never after a sign-up", () => {
-    expect(authFile("use-inbox-panel.ts")).toContain('canResend: reason === "unverified",');
     for (const ui of UI_LIBRARIES) {
       const panel = UI_LAYERS[ui].auth["src/components/auth/inbox-panel.tsx"] ?? "";
       const [before = "", offered = ""] = panel.split("{canResend ? (");
@@ -196,39 +196,6 @@ describe("auth form", () => {
       expect(offered.slice(0, offered.indexOf(") : null}\n          <p className")), ui).toContain("onClick={resend}");
       expect(panel.match(/\{resend\}/g), ui).toHaveLength(1);
     }
-  });
-
-  it("the form's hook opens the panel after a sign-up and after a sign-in refused as unverified", () => {
-    const hook = authFile("use-auth-form.ts");
-    expect(hook).toMatch(/if \(!failure && mode === "sign-up"\) \{\s*waitFor\(\{ email, reason: "signed-up" \}\);/);
-    expect(hook).toMatch(/failure\.code === "EMAIL_NOT_VERIFIED"\) \{\s*waitFor\(\{ email, reason: "unverified" \}\);/);
-  });
-
-  it("opening the panel keeps the email; going back closes it and focuses the email field", () => {
-    const hook = authFile("use-pending-email.ts");
-    const body = (name: string) => new RegExp(`const ${name} = [\\s\\S]*?\\n  \\};`).exec(hook)?.[0] ?? "";
-    expect(body("waitFor")).toContain("setPendingEmail(pending);");
-    expect(body("waitFor")).toContain("setLastEmail(pending.email);");
-    expect(body("waitFor")).toContain("setReturning(false);");
-    expect(body("startOver")).toContain("setPendingEmail(null);");
-    expect(body("startOver")).toContain("setReturning(true);");
-    expect(hook).toMatch(/if \(returning\) emailField\.current\?\.focus\(\);\s*\}, \[returning\]\);/);
-  });
-
-  it("the panel's hook focuses the heading and resends to the pending email, showing what went wrong", () => {
-    const panel = authFile("use-inbox-panel.ts");
-    expect(authFile("use-panel-heading.ts")).toMatch(
-      /useEffect\(\(\) => \{\s*heading\.current\?\.focus\(\);\s*\}, \[\]\);/,
-    );
-    expect(panel).toContain("resend: () => resend(email),");
-    expect(panel).toContain('message: status === "sent" ? REQUESTED : error,');
-    expect(panel).toContain('failed: status === "error",');
-    const resend = authFile("use-resend-verification.ts");
-    expect(resend).toContain("authClient.sendVerificationEmail({ email })");
-    expect(resend).toMatch(
-      /if \(!failure\) \{\s*setStatus\("sent"\);\s*\} else \{\s*setStatus\("error"\);\s*setError\(/,
-    );
-    expect(resend).toMatch(/\} catch \{\s*setStatus\("error"\);\s*setError\(/);
   });
 
   // apps/cli/test/stack/auth-browser.ts clicks through these pages; this keeps both libraries' markup in step.
@@ -269,39 +236,6 @@ describe("auth form", () => {
     expect(button.match(DISABLED)).toBeNull();
     expect(source).toMatch(/useSignOut\(\(message\) =>\s*toast/);
   });
-
-  it("the sign-out hook reports a refused request and a network failure, and only refreshes on success", () => {
-    const hook = TEMPLATE_FILES["auth-better-auth"]["src/components/auth/use-sign-out.ts"];
-    expect(hook).toContain("export function useSignOut(onError: (message: string) => void)");
-    expect(hook).toMatch(/const \{ error \} = await authClient\.signOut\(\);\s*if \(error\) onError\(/);
-    expect(hook).toMatch(/\} catch \{\s*onError\(/);
-    expect(hook).toMatch(/else router\.refresh\(\);/);
-  });
-
-  // One guard for the whole form: Enter during an OAuth redirect must not also start an email sign-in.
-  it.each([
-    ["src/components/auth/use-auth-form.ts", "onSubmit", true],
-    ["src/components/auth/use-auth-form.ts", "onSocial", true],
-    ["src/components/auth/use-sign-out.ts", "signOut", false],
-  ] as const)(
-    "%s: %s is ignored while any request of the hook is running (the button is no longer disabled)",
-    (file, handler, leavesOnSuccess) => {
-      const hook = TEMPLATE_FILES["auth-better-auth"][file];
-      expect(hook.match(/useRef\(false\)/g)).toHaveLength(1);
-      const body = new RegExp(`const ${handler} = async[\\s\\S]*?\\n  \\};`).exec(hook)?.[0] ?? "";
-      expect(body).toMatch(
-        /^\s*(?:event\.preventDefault\(\);\s*)?if \(running\.current\) return;\s*running\.current = true;/m,
-      );
-      const release = body.lastIndexOf("running.current = false;");
-      expect(release).toBeGreaterThan(0);
-      // On success the page is leaving (provider redirect, or "/"): stay busy until it has, so nothing is sent twice.
-      if (leavesOnSuccess) {
-        const success = body.indexOf("if (!failure) {");
-        expect(success).toBeGreaterThan(0);
-        expect(body.indexOf("return;", success)).toBeLessThan(release);
-      } else expect(body).toMatch(/finally \{[^}]*running\.current = false;/);
-    },
-  );
 });
 
 describe("auth layout (visual review, 17/12)", () => {

@@ -46,6 +46,11 @@ describe("a flood of sign-ups (red team, 26/12)", () => {
     }
     expect(statuses).toEqual([200, 200, 200, 200, 200, 429, 429]);
     expect((await signUp("two@example.com", "198.18.0.9")).status).toBe(200);
+    // 10 minutes from the last one let through.
+    vi.useFakeTimers({ toFake: ["Date"], now: start + 44_000 + 595_000 });
+    expect((await signUp("early@example.com")).status).toBe(429);
+    vi.useFakeTimers({ toFake: ["Date"], now: start + 44_000 + 605_000 });
+    expect((await signUp("later@example.com")).status).toBe(200);
   });
 });
 

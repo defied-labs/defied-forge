@@ -141,20 +141,11 @@ describe("golden: the default stack", () => {
     expect(env.find((variable) => variable.key === "AUTH_IP_HEADER")?.local).toEqual({ value: "x-forwarded-for" });
     expect(env.find((variable) => variable.key === "TRUSTED_PROXIES")?.local).toBeUndefined();
     expect(tree.get(".env.example")).toMatch(/^AUTH_IP_HEADER=$/m);
-    // Checked when the server starts (instrumentation) and again when auth is first created.
-    expect(tree.get("src/instrumentation.ts")).toMatch(
-      /export async function register\(\)[\s\S]*assertAuthEnv\(\);[\s\S]*process\.exit\(1\)/,
-    );
+    // The server refusing to start without one, and the options below at work: auth-wiring.test.ts. Only the text shows
+    // that these two follow the build-time NODE_ENV (Next inlines this exact expression), not the one at runtime.
     const auth = tree.get("src/lib/auth.ts") ?? "";
-    expect(auth).toMatch(/function createAuth\(\) \{[^}]*?assertAuthEnv\(\);\s*const auth = betterAuth\(/);
-    // Development: OAuth callbacks follow the dev server's port (devBaseURL); the startup log says what to register.
-    expect(auth).toContain("baseURL: devBaseURL(),");
-    expect(tree.get("src/instrumentation.ts")).toMatch(/devOAuthNotice\(enabledProviders\(\)\)/);
-    // Rate limiting follows the build-time NODE_ENV, like the checks: a runtime NODE_ENV can't turn it off.
-    expect(auth).toMatch(/rateLimit: \{\s*enabled: process\.env\.NODE_ENV === "production",\s*storage: "database",/);
-    // Better Auth skips origin checks when TEST is set at runtime; pinned on in production builds.
+    expect(auth).toMatch(/rateLimit: \{\s*enabled: process\.env\.NODE_ENV === "production",/);
     expect(auth).toContain('disableOriginCheck: process.env.NODE_ENV === "production" ? false : undefined,');
-    expect(auth).toContain("ipv6Subnet: 48,");
     expect(tree.get("README.md")).toContain("AUTH_IP_HEADER");
     // src/lib/auth-env.ts validates TRUSTED_PROXIES with Better Auth's own parser.
     const dependencies = JSON.parse(tree.get("package.json") ?? "").dependencies;
@@ -690,25 +681,7 @@ describe("production: migrations on deploy, rate limits in the database", () => 
     );
   });
 
-  it("Better Auth keeps its rate-limit counters in the database, with the table in both schemas", () => {
-    const auth = generateProject(DEFAULT_STACK).tree.get("src/lib/auth.ts") ?? "";
-    expect(auth).toMatch(/rateLimit: \{\s*enabled: process\.env\.NODE_ENV === "production",\s*storage: "database",/);
-    // The resend rule first: Better Auth applies the first key that matches.
-    expect(auth).toContain(
-      `customRules: {
-        "/sign-up/email": { window: 600, max: 5 },
-        "/send-verification-email": { window: 600, max: 3 },
-        "/request-password-reset": { window: 600, max: 3 },
-        "/**": countAuthEndpoints,
-      },`,
-    );
-    expect(auth).toContain("requireEmailVerification: true");
-    // The link alone must not verify: whoever registered the address first would get a verified account.
-    expect(auth).toContain('disabledPaths: ["/verify-email"]');
-    expect(auth).toContain("sendOnSignIn: false");
-    expect(auth).toContain("endpoints = auth.api;");
-    expect(auth).toContain("encryptOAuthTokens: true");
-    expect(auth).toContain("hooks: { before: beforeRequest }");
+  it("both schemas have the table of Better Auth's rate-limit counters", () => {
     expect(generateProject(DEFAULT_STACK).tree.get("src/db/auth-schema.ts")).toMatch(/pgTable\(\s*"rate_limit"/);
     expect(generateProject({ ...DEFAULT_STACK, database: "sqlite-drizzle" }).tree.get("src/db/auth-schema.ts")).toMatch(
       /sqliteTable\(\s*"rate_limit"/,

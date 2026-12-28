@@ -18,13 +18,12 @@ const ORIGIN = "http://localhost:3000";
 export const SECRET = "harness-secret-0123456789-abcdefghij";
 
 /** What the tests use of the generated src/lib/auth.ts (written at run time: no types to import). */
-type AuthModule = {
-  getAuth: () => { handler: (request: Request) => Promise<Response> };
-  workingLinkToken: (token: unknown) => Promise<string | undefined>;
-};
+type AuthModule = { getAuth: () => unknown; workingLinkToken: (token: unknown) => Promise<string | undefined> };
+/** The generated src/app/api/auth/[...all]/route.ts. */
+type AuthRoute = Record<"GET" | "POST", (request: Request) => Promise<Response>>;
 
 /**
- * The generated project's Better Auth on a real SQLite file, called through its HTTP handler as Next's route does.
+ * The generated project's Better Auth on a real SQLite file, called over HTTP through the project's own route.
  * Emails land in `mails`: without RESEND_API_KEY they go to the log; its warnings and errors land in `problems`. Rate
  * limiting is off, and so are the production checks, unless `env` says NODE_ENV=production.
  */
@@ -54,13 +53,15 @@ export async function startAuthApp(env: Readonly<Record<string, string>> = {}) {
   // A new instance per app: auth.ts keeps its own in a module variable, src/db one per process.
   vi.resetModules();
   Reflect.deleteProperty(globalThis, "forgeDb");
-  const authModule = "@/lib/auth";
+  const [authModule, routeModule] = ["@/lib/auth", "@/app/api/auth/[...all]/route"];
   const { getAuth, workingLinkToken } = (await import(authModule)) as AuthModule;
+  const route = (await import(routeModule)) as AuthRoute;
 
   const request = async (path: string, init: RequestInit = {}) => {
     const headers = new Headers({ origin, "x-forwarded-for": "198.18.0.1" });
     for (const [name, value] of new Headers(init.headers)) headers.set(name, value);
-    const response = await getAuth().handler(new Request(new URL(path, origin), { ...init, headers }));
+    const handler = init.method === "POST" ? route.POST : route.GET;
+    const response = await handler(new Request(new URL(path, origin), { ...init, headers }));
     await (await import("next/server" as string)).settled();
     return response;
   };
@@ -68,6 +69,8 @@ export async function startAuthApp(env: Readonly<Record<string, string>> = {}) {
   return {
     mails,
     problems,
+    /** Creates Better Auth, as any page that reads the session does. */
+    getAuth,
     /** What the sign-in page asks about its ?verify= token. */
     workingLinkToken,
     /** POSTs JSON to /api/auth/<path>; resolves once the work left for after the response is done too. */

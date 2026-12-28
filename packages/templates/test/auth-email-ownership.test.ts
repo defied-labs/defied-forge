@@ -1,6 +1,7 @@
 import { signJWT } from "better-auth/crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type AuthApp, SECRET, startAuthApp } from "./auth-harness/app.ts";
+import { signInWithGitHub, stubGitHub } from "./auth-harness/github.ts";
 
 /**
  * Pre-account-takeover (red team, 26/12): someone registers your address with a password of their own, you open the
@@ -129,25 +130,6 @@ describe("verifying an email takes the link and the account's password", () => {
   });
 });
 
-/** GitHub's three endpoints, for one user whose email it says is verified. */
-function stubGitHub(email: string) {
-  vi.stubGlobal("fetch", async (input: string | URL | Request) => {
-    const { pathname } = new URL(input instanceof Request ? input.url : input);
-    if (pathname === "/login/oauth/access_token") return Response.json({ access_token: "t", token_type: "bearer" });
-    if (pathname === "/user") return Response.json({ id: 7, login: "owner", name: "Owner", email });
-    if (pathname === "/user/emails") return Response.json([{ email, primary: true, verified: true }]);
-    throw new Error(`Unexpected request to ${pathname}`);
-  });
-}
-
-/** The GitHub flow as a browser runs it; where it lands. */
-async function signInWithGitHub() {
-  const start = await app.post("sign-in/social", { provider: "github", callbackURL: "/" });
-  const state = new URL(((await start.json()) as { url: string }).url).searchParams.get("state");
-  const cookie = start.headers.getSetCookie().map((each) => each.split(";")[0]);
-  return app.get(`/api/auth/callback/github?code=c&state=${state}`, { cookie: cookie.join("; ") });
-}
-
 describe("an account nobody verified is deleted after 24 hours", () => {
   it("its address can sign up again: a new account, with a link and password of its own", async () => {
     await signUp(INTRUDER);
@@ -159,12 +141,12 @@ describe("an account nobody verified is deleted after 24 hours", () => {
   });
 
   it("GitHub creates its owner's account instead of being refused", async () => {
-    stubGitHub(EMAIL);
+    stubGitHub({ email: EMAIL });
     await signUp(INTRUDER);
     await age(23);
-    expect((await signInWithGitHub()).headers.get("location")).toMatch(/error=/);
+    expect((await signInWithGitHub(app)).headers.get("location")).toMatch(/error=/);
     await age(24);
-    const landed = await signInWithGitHub();
+    const landed = await signInWithGitHub(app);
     expect(landed.headers.get("location")).toBe("/");
     expect(landed.headers.get("set-cookie")).toContain("session_token=");
     expect(await app.sql("select provider_id as p from account")).toMatchObject([{ p: "github" }]);
