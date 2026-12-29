@@ -218,19 +218,19 @@ describe("golden: the default stack with shadcn/ui", () => {
     const biome = tree.get("biome.json") ?? "";
     for (const path of UI_GENERATED_PATHS.shadcn) {
       expect(eslintConfig, path).toContain(`"${path}/**",`);
-      expect(prettierIgnore, path).toContain(`**/${path}`);
-      expect(biome, path).toContain(`"!**/${path}",`);
+      expect(prettierIgnore, path).toMatch(new RegExp(`^/${path.replaceAll(".", "\\.")}$`, "m"));
+      expect(biome, path).toContain(`"!${path}",`);
     }
   });
 
   it("lint skips the hook `shadcn add sidebar` writes, but not the rest of src/hooks (the user's own hooks)", () => {
     const eslint = generateProject({ ...config, lint: "eslint" }).tree;
     const biome = tree.get("biome.json") ?? "";
-    expect(biome).toContain('"!**/src/hooks/use-mobile.ts",');
-    expect(eslint.get(".prettierignore")).toMatch(/^\*\*\/src\/hooks\/use-mobile\.ts$/m);
+    expect(biome).toContain('"!src/hooks/use-mobile.ts",');
+    expect(eslint.get(".prettierignore")).toMatch(/^\/src\/hooks\/use-mobile\.ts$/m);
     expect(eslint.get("eslint.config.mjs")).toContain('"src/hooks/use-mobile.ts",');
-    expect(biome).not.toMatch(/"!\*\*\/src\/hooks"/);
-    expect(eslint.get(".prettierignore")).not.toMatch(/^\*\*\/src\/hooks\/?$/m);
+    expect(biome).not.toMatch(/"![^"]*src\/hooks"/);
+    expect(eslint.get(".prettierignore")).not.toMatch(/src\/hooks\/?$/m);
   });
 
   it("the README tells Turborepo users to run the shadcn CLI in apps/web", () => {

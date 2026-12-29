@@ -78,9 +78,12 @@ export function findSlots(path: string, content: string): string[] {
   return names;
 }
 
-/** True when `text` contains anything that looks like a slot marker, in any syntax. */
+/**
+ * True when `text` contains anything that reads like a slot marker: any case, separator or comment syntax
+ * (`forge-slot`, `Forge: Slot`). Only for a template's own text: a project may be called "forge-slot".
+ */
 export function containsMarker(text: string): boolean {
-  return /forge:slot[ \t]+[a-z]/.test(text);
+  return /forge[^a-z0-9\n]*slot/i.test(text);
 }
 
 /**

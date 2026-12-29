@@ -50,6 +50,10 @@ describe("generate", () => {
     });
   });
 
+  it("accepts a project whose own name reads like a marker", () => {
+    expect(run([base], { ...config, name: "forge-slot" }).tree.get("README.md")).toBe("# forge-slot\n");
+  });
+
   it("fills slots at the marker's indentation, in module order", () => {
     const providers: Module = {
       id: "a",
@@ -445,6 +449,23 @@ describe("generate: conflicts are errors, never silent", () => {
     fails([extra({ files: { web: { "README.md": "# forge:slot install\n" } } })], /malformed forge:slot marker/));
   it("a marker with the wrong closer", () =>
     fails([extra({ files: { web: { "a.ts": "// forge:slot x -->\n" } } })], /malformed forge:slot marker/));
+  // A marker the engine doesn't recognise isn't filled: it must stop generation, not reach the project as a comment.
+  const MISSPELT = [
+    "forge:Slot x",
+    "FORGE:SLOT x",
+    "forge-slot x",
+    "forge_slot x",
+    "forge: slot x",
+    "forge slot x",
+    "forge::slot x",
+    "forge/slot x",
+  ];
+  it.each([...MISSPELT, "forge:slot X", "forge:slot"])("a marker written %j", (marker) =>
+    fails([extra({ files: { web: { "a.ts": `// ${marker}\n` } } })], /malformed forge:slot marker/),
+  );
+  it.each(MISSPELT)("a fill that contains %j", (marker) =>
+    fails([base, extra({ slots: { imports: `// ${marker}` } })], /contains a forge:slot marker/),
+  );
   it("an integer-like package.json field", () =>
     fails([extra({ packageJson: { root: { fields: { "10": 1 } } } })], /"10" is not a valid field name/));
 });

@@ -225,9 +225,11 @@ exports[`golden: the default stack > every generated file's contents (except Pri
   ".dockerignore": "**/node_modules
 **/.next
 **/.turbo
-**/dist
+/dist/
 # Local databases hold real accounts and sessions.
 **/local.db*
+!**/local.db*.ts
+!**/local.db*.tsx
 .git
 # Secrets never go into the image (Next copies .env* into .next/standalone): pass them at runtime.
 **/.env*
@@ -321,15 +323,15 @@ jobs:
   ".gitignore": "# dependencies
 node_modules/
 
-# Next.js and compiled servers
+# Next.js
 .next/
-out/
-dist/
 next-env.d.ts
 *.tsbuildinfo
 
-# test coverage
-coverage/
+# builds and test coverage (only there: a folder of yours may have the same name)
+/out/
+/dist/
+/coverage/
 
 # env files hold secrets (.env, .env.local, .env.production...); .env.example is the committed template
 .env*
@@ -648,11 +650,10 @@ The generated code belongs to you, with no restrictions (MIT-0). Defied Forge cl
       "**",
       "!**/.next",
       "!**/.turbo",
-      "!**/dist",
       "!**/next-env.d.ts",
       "!**/drizzle/meta",
-      "!**/src/components/ui",
-      "!**/prism.json",
+      "!src/components/ui",
+      "!prism.json",
       "!forge.json"
     ]
   },
@@ -4524,9 +4525,11 @@ exports[`golden: the default stack with shadcn/ui > every generated file's conte
   ".dockerignore": "**/node_modules
 **/.next
 **/.turbo
-**/dist
+/dist/
 # Local databases hold real accounts and sessions.
 **/local.db*
+!**/local.db*.ts
+!**/local.db*.tsx
 .git
 # Secrets never go into the image (Next copies .env* into .next/standalone): pass them at runtime.
 **/.env*
@@ -4620,15 +4623,15 @@ jobs:
   ".gitignore": "# dependencies
 node_modules/
 
-# Next.js and compiled servers
+# Next.js
 .next/
-out/
-dist/
 next-env.d.ts
 *.tsbuildinfo
 
-# test coverage
-coverage/
+# builds and test coverage (only there: a folder of yours may have the same name)
+/out/
+/dist/
+/coverage/
 
 # env files hold secrets (.env, .env.local, .env.production...); .env.example is the committed template
 .env*
@@ -4947,14 +4950,13 @@ The generated code belongs to you, with no restrictions (MIT-0). Defied Forge cl
       "**",
       "!**/.next",
       "!**/.turbo",
-      "!**/dist",
       "!**/next-env.d.ts",
       "!**/drizzle/meta",
-      "!**/src/components/ui",
-      "!**/components.json",
-      "!**/src/lib/utils.ts",
-      "!**/src/app/globals.css",
-      "!**/src/hooks/use-mobile.ts",
+      "!src/components/ui",
+      "!components.json",
+      "!src/lib/utils.ts",
+      "!src/app/globals.css",
+      "!src/hooks/use-mobile.ts",
       "!forge.json"
     ]
   },

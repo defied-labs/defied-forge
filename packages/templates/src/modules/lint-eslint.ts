@@ -3,7 +3,7 @@ import type { ProjectConfig } from "@defied-forge/stack-config";
 import { TEMPLATE_FILES } from "../generated/files";
 import { readmeEslint } from "../readme";
 import { hasApiServer } from "../stack-facts";
-import { UI_GENERATED_PATHS } from "../ui";
+import { UI_GENERATED_PATHS, uiGeneratedPaths } from "../ui";
 
 const ESLINT_PACKAGES = ["eslint", "eslint-config-next", "eslint-config-prettier", "@eslint/config-helpers"];
 
@@ -56,6 +56,8 @@ export const lintEslint: Module = {
     "eslint-gitignore": `includeIgnoreFile(fileURLToPath(new URL("${config.layout === "turborepo" ? "../../" : "./"}.gitignore", import.meta.url)), { gitignoreResolution: true }),`,
     // Relative to the web app's eslint.config.mjs; each path as a file and as a folder.
     "eslint-ui-ignores": UI_GENERATED_PATHS[config.ui].map((path) => `"${path}",\n"${path}/**",`).join("\n"),
-    "prettier-ui-ignores": UI_GENERATED_PATHS[config.ui].map((path) => `**/${path}`).join("\n"),
+    "prettier-ui-ignores": uiGeneratedPaths(config)
+      .map((path) => `/${path}`)
+      .join("\n"),
   }),
 };

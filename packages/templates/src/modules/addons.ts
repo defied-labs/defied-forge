@@ -4,6 +4,7 @@ import { agentsSlots } from "../agent-rules";
 import { TEMPLATE_FILES } from "../generated/files";
 import { PACKAGE_MANAGERS } from "../package-managers";
 import { README_AGENTS, readmeCi, readmeDocker, readmeTests } from "../readme";
+import { outputFolders } from "../stack-facts";
 
 const STANDALONE = '// Self-contained server in .next/standalone, used by the Dockerfile.\noutput: "standalone",';
 
@@ -14,6 +15,7 @@ function dockerSlots(config: ProjectConfig): Record<string, string> {
   return {
     "home-included": '"Dockerfile and compose.yaml",',
     "readme-sections": readmeDocker(config),
+    "dockerignore-output": outputFolders(config, ["dist"]),
     ...(pm.dockerSetup ? { "docker-setup": pm.dockerSetup } : {}),
     "docker-install": monorepo
       ? `RUN ${pm.installCommand}`

@@ -34,7 +34,7 @@ function slots(config: ProjectConfig): Record<string, string> {
       ? '"Drizzle ORM on SQLite (libSQL, packages/db)",'
       : '"Drizzle ORM on SQLite (libSQL, src/db)",',
     "readme-sections": readmeSqlite(config),
-    gitignore: "# Local SQLite database\nlocal.db*",
+    gitignore: "# Local SQLite database and its copies (not source files)\nlocal.db*\n!local.db*.ts\n!local.db*.tsx",
   };
   if (!authBetterAuth.when(config)) fills["schema-exports"] = "export {};";
   const compose = composeDatabase(config);

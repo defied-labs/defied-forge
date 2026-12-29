@@ -23,7 +23,7 @@ export const UI_LAYERS: Readonly<Record<UiLibrary, Readonly<{ app: Files; auth: 
 
 /**
  * Paths in the web app each library's CLI writes (prism sync, shadcn add/init): lint and format tools skip them, so
- * a CLI update never fails your checks. Directories without a trailing slash; any depth (apps/web/... too).
+ * a CLI update never fails your checks. Directories without a trailing slash; relative to the web app's folder.
  */
 export const UI_GENERATED_PATHS: Readonly<Record<UiLibrary, readonly string[]>> = {
   prism: ["src/components/ui", "prism.json"],
@@ -37,6 +37,10 @@ export const UI_GENERATED_PATHS: Readonly<Record<UiLibrary, readonly string[]>> 
     "src/hooks/use-mobile.ts",
   ],
 };
+
+/** The same from the repository's root, for the tools that run there. */
+export const uiGeneratedPaths = (config: ProjectConfig) =>
+  UI_GENERATED_PATHS[config.ui].map((path) => `${webPrefix(config)}${path}`);
 
 /** "Prism's components in `src/components/ui` are excluded (...)": the lint READMEs' last sentence. */
 export function uiLintNote(config: ProjectConfig): string {
