@@ -113,6 +113,19 @@ describe("profileProblem (/sign-up/email, /update-user)", () => {
     expect(profileProblem("/update-user", { name: "n".repeat(100) })).toBeUndefined();
   });
 
+  // Better Auth checks no type on /update-user: an object or a number reached the database (a 500, or stored as text).
+  it("refuses a name or image that isn't text; an image can be null (removed), a name can't", () => {
+    for (const path of ["/sign-up/email", "/update-user"])
+      for (const value of [42, true, { a: 1 }, ["n"]]) {
+        expect(profileProblem(path, { name: value })).toBe("name must be text.");
+        expect(profileProblem(path, { image: value })).toBe("image must be text.");
+      }
+    expect(profileProblem("/update-user", { name: null })).toBe("name must be text.");
+    expect(profileProblem("/update-user", { image: null })).toBeUndefined();
+    expect(profileProblem("/update-user", { name: "Ada", image: "https://x/a.png" })).toBeUndefined();
+    expect(profileProblem("/update-user", {})).toBeUndefined();
+  });
+
   it("leaves every other endpoint alone", () => {
     expect(profileProblem("/sign-in/email", { email: email(5000) })).toBeUndefined();
   });

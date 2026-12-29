@@ -1,13 +1,50 @@
 import { randomBytes } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { authPost, waitForPage } from "./http.js";
 import { portIsFree } from "./processes.js";
-import { apiEntry, app, config, exec, expectedApiHealth, hasAuth, MINUTES } from "./stack.js";
+import { apiEntry, app, config, exec, expectedApiHealth, hasAuth, MINUTES, root } from "./stack.js";
 
 /** The Docker image and compose file, as the README says to run them. */
 export function dockerTests(): void {
+  // What the README tells whoever clones the repository: .env isn't in it, and .env.example has no passwords.
+  it.runIf(config.database === "postgres-drizzle")(
+    "a clone's `.env.example`, copied to .env, says which passwords to fill in, and compose then takes them",
+    () => {
+      const clone = mkdtempSync(join(root, "clone-"));
+      copyFileSync(join(app, "compose.yaml"), join(clone, "compose.yaml"));
+      const example = readFileSync(join(app, ".env.example"), "utf8");
+      const compose = (env: string) => {
+        writeFileSync(join(clone, ".env"), env);
+        return exec("docker", ["compose", "config", "--format", "json"], {}, clone);
+      };
+      const fill = (env: string, key: string, value: string) =>
+        env.replace(new RegExp(`^${key}=$`, "m"), `${key}=${value}`);
+      expect(compose(example).output).toMatch(/set POSTGRES_(APP_)?PASSWORD in \.env/);
+      const half = fill(example, "POSTGRES_PASSWORD", "admin1");
+      expect(compose(half).output).toContain("set POSTGRES_APP_PASSWORD in .env");
+      const filled = compose(fill(half, "POSTGRES_APP_PASSWORD", "role1").replace("<POSTGRES_APP_PASSWORD>", "role1"));
+      expect(filled.code, filled.output).toBe(0);
+      const { services, configs } = JSON.parse(filled.output);
+      expect(services.db.environment.POSTGRES_PASSWORD).toBe("admin1");
+      expect(configs["postgres-app-role"].content).toContain("CREATE ROLE app LOGIN PASSWORD 'role1' ");
+      for (const service of ["migrate", "app", ...(apiEntry === undefined ? [] : ["api"])])
+        expect(services[service].environment.DATABASE_URL, service).toBe("postgres://app:role1@db:5432/app");
+    },
+  );
+
+  // Next copies the .env in the app's own folder: the README warns about it for a single app. A monorepo's is at the root.
+  it("a standalone server built on this machine holds a copy of .env only where the README says so", () => {
+    const standalone = join(app, config.layout === "turborepo" ? "apps/web" : ".", ".next/standalone");
+    expect(existsSync(standalone)).toBe(true);
+    const copies = readdirSync(standalone, { recursive: true, encoding: "utf8" }).filter((path) =>
+      /(^|[\\/])\.env$/.test(path),
+    );
+    const warned = readFileSync(join(app, "README.md"), "utf8").includes("Next copies your `.env` into it");
+    expect({ copies: copies.length > 0, warned }).toEqual({ copies: warned, warned: config.layout === "single" });
+  });
+
   it(
     "`docker compose up --build` from a cold start serves the app on :3000, with no secret in the image",
     async () => {

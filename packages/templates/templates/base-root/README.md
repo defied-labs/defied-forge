@@ -16,8 +16,9 @@ Install dependencies with the package manager you chose, then:
 The dev server listens on this machine only (`-H localhost`): it runs without the production checks. To open it from a
 phone on a network you trust, start it from the Next.js app's folder with `npx next dev -H <this computer's address>`
 (such as 192.168.1.20) and browse to that address on port 3000. Not `-H 0.0.0.0`: Next.js then blocks part of what the
-page loads, and its buttons do nothing. If the project has authentication, read "From a phone or a remote machine"
-below first: rate limiting is off under `dev`. A separate API server listens on localhost outside production.
+page loads, and its buttons do nothing.
+<!-- forge:slot readme-dev -->
+<!-- forge:slot readme-clone -->
 
 ## UI
 

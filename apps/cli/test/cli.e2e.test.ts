@@ -362,6 +362,10 @@ describe("project generation (built CLI)", () => {
     const run = defied("create", "shop", "--yes", "--addons", "vitest", "--no-git");
     expect(run.code).toBe(0);
     expect(run.stdout).toContain("Point DATABASE_URL in .env at your Postgres");
+    // Your own Postgres: there is no compose password to put in the URL.
+    expect(readFileSync(join(cwd, "shop", ".env"), "utf8")).toMatch(
+      /^DATABASE_URL=postgres:\/\/app:app@localhost:5432\/app$/m,
+    );
   });
 
   it("writes a local .env with a fresh random secret per project, never committed, never printed", () => {
@@ -370,11 +374,13 @@ describe("project generation (built CLI)", () => {
     expect(defied("create", "two", "--yes", "--no-git").code).toBe(0);
     const secret = (name: string) =>
       /^BETTER_AUTH_SECRET=(.*)$/m.exec(readFileSync(join(cwd, name, ".env"), "utf8"))?.[1] ?? "";
-    expect(secret("one")).toMatch(/^[A-Za-z0-9+/]{43}=$/); // 32 random bytes, base64
+    expect(secret("one")).toMatch(/^[A-Za-z0-9_-]{43}$/); // 32 random bytes, base64url
     expect(first.stdout + first.stderr).not.toContain(secret("one"));
-    expect(readFileSync(join(cwd, "one", ".env"), "utf8")).toMatch(
-      /^DATABASE_URL=postgres:\/\/app:app@localhost:5432\/app$/m,
-    );
+    // The app's database role: its own random password, the same in DATABASE_URL and for compose.
+    const env = readFileSync(join(cwd, "one", ".env"), "utf8");
+    const password = /^POSTGRES_APP_PASSWORD=([A-Za-z0-9_-]{43})$/m.exec(env)?.[1];
+    expect(env).toContain(`\nDATABASE_URL=postgres://app:${password}@localhost:5432/app\n`);
+    expect(env).not.toMatch(new RegExp(`^POSTGRES_PASSWORD=${password}$`, "m"));
     expect(secret("one")).not.toBe(secret("two"));
     expect(readFileSync(join(cwd, "one", ".env.example"), "utf8")).toMatch(/^BETTER_AUTH_SECRET=$/m);
     const committed = git(join(cwd, "one"), "ls-files").stdout.split("\n");
@@ -450,7 +456,7 @@ describe("forge generate (built CLI)", () => {
     expect(original).not.toContain(".github/workflows/ci.yml"); // no github-actions addon
     expect(original).toContain("compose.yaml");
     expect(original).toContain(".env");
-    // No auth here: the only random values are compose's superuser password and project name, each copy's own.
+    // No auth here: the only random values are compose's two passwords and project name, each copy's own.
     const read = (project: string, file: string) => readFileSync(join(cwd, project, file), "utf8");
     const password = /^POSTGRES_PASSWORD=(\S+)$/m;
     expect(password.exec(read("copy", ".env"))?.[1]).not.toBe(password.exec(read("shop", ".env"))?.[1]);
@@ -460,7 +466,11 @@ describe("forge generate (built CLI)", () => {
     expect(composeName.exec(read("copy", ".env"))?.[1]).toMatch(/^shop-[0-9a-f]{8}$/);
     expect(composeName.exec(read("copy", ".env"))?.[1]).not.toBe(composeName.exec(read("shop", ".env"))?.[1]);
     const masked = (text: string) =>
-      text.replace(password, "POSTGRES_PASSWORD=<random>").replace(composeName, "COMPOSE_PROJECT_NAME=<random>");
+      text
+        .replace(password, "POSTGRES_PASSWORD=<random>")
+        .replace(/^POSTGRES_APP_PASSWORD=\S+$/m, "POSTGRES_APP_PASSWORD=<random>")
+        .replace(/(postgres:\/\/app:)[A-Za-z0-9_-]{43}@/, "$1<random>@")
+        .replace(composeName, "COMPOSE_PROJECT_NAME=<random>");
     for (const file of original) {
       expect(masked(read("copy", file)), file).toBe(masked(read("shop", file)));
     }

@@ -1,7 +1,7 @@
 import type { Module } from "@defied-forge/generator";
 import type { ProjectConfig } from "@defied-forge/stack-config";
 import { TEMPLATE_FILES } from "../generated/files";
-import { README_AUTH } from "../readme";
+import { readmeAuth } from "../readme";
 import { UI_LAYERS } from "../ui";
 import { inDatabase, usesDbPackage } from "./db-package";
 
@@ -115,7 +115,7 @@ export const authBetterAuth: Module = {
     "home-imports": 'import { AuthStatus } from "@/components/auth/auth-status";',
     "home-actions": "<AuthStatus />",
     "home-included": '"Better Auth: email and password, GitHub and Google when configured",',
-    "readme-sections": README_AUTH,
+    "readme-sections": readmeAuth(config),
   }),
 };
 

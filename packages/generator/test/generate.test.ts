@@ -94,11 +94,10 @@ describe("generate", () => {
     );
   });
 
-  // Machine-only variables (compose's superuser password, its project name) are not part of a deployment: the README
-  // says to pass every .env.example variable to production.
+  // A value for this copy only (compose's project name): another clone doesn't need it.
   it("keeps localOnly variables out of .env.example, and writes none when every variable is local", () => {
     const password: EnvVar = {
-      key: "POSTGRES_PASSWORD",
+      key: "COPY_ID",
       example: "",
       description: "local",
       local: "secret",
@@ -117,7 +116,7 @@ describe("generate", () => {
     expect(result.tree.get(".env.example")).toBe(
       "# Postgres connection\nDATABASE_URL=postgres://localhost:5432/shop\n",
     );
-    expect(result.env.map((variable) => variable.key)).toEqual(["DATABASE_URL", "POSTGRES_PASSWORD"]);
+    expect(result.env.map((variable) => variable.key)).toEqual(["DATABASE_URL", "COPY_ID"]);
     const onlyLocal: Module = { ...local, env: [password] };
     expect(run([base, onlyLocal]).tree.has(".env.example")).toBe(false);
   });

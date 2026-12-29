@@ -29,7 +29,7 @@ let providerIds: () => Promise<string[]> = async () => [];
 const countAuthEndpoints = onlyAuthEndpoints(() => endpoints, { basePath: BASE_PATH, providers: () => providerIds() });
 
 // Better Auth stores what these requests send (auth-hooks.ts): refused above the limits (422), before any write.
-// Sign-up and profile updates: name, image URL and email. Starting an OAuth flow, stored for 10 minutes: no
+// Sign-up and profile updates: name and image URL (text only) and email. Starting an OAuth flow, stored for 10 minutes: no
 // additionalData, a small body.
 function requestLimits(path: string, body: unknown) {
   const problem = profileProblem(path, body) ?? oauthStartProblem(path, body);

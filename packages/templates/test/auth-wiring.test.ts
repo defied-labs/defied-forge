@@ -228,6 +228,19 @@ describe("requests larger than the app sends", () => {
     expect(await app.sql("select id from user union all select id from verification")).toEqual([]);
   });
 
+  it("a profile update with a name or image that isn't text is refused (422) and changes nothing", async () => {
+    await signUp();
+    await verify();
+    const cookie = cookieOf(await signIn(PASSWORD));
+    const update = async (body: object) => (await app.post("update-user", body, { cookie })).status;
+    for (const body of [{ name: { a: 1 } }, { name: 42 }, { name: null }, { image: ["x"] }, { image: true }])
+      expect(await update(body), JSON.stringify(body)).toBe(422);
+    expect(await app.sql("select name, image from user")).toMatchObject([{ name: "N", image: null }]);
+    expect(await update({ name: "Ada", image: "https://x/a.png" })).toBe(200);
+    expect(await update({ image: null })).toBe(200);
+    expect(await app.sql("select name, image from user")).toMatchObject([{ name: "Ada", image: null }]);
+  });
+
   it("a session keeps at most 512 characters of the User-Agent", async () => {
     await signUp();
     await verify();

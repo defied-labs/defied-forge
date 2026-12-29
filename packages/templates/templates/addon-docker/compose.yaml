@@ -1,5 +1,5 @@
 # Local stack. `docker compose up --build` runs everything; data lives in named volumes
-# (`docker compose down -v` wipes it). The credentials below are for local development only.
+# (`docker compose down -v` wipes it). For this machine only, not a deployment.
 
 # Rotated logs for the services the internet reaches: a stream of refused requests, each one logged, can't fill
 # the disk. `docker compose logs` still works.

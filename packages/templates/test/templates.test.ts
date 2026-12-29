@@ -5,16 +5,12 @@ import { fileURLToPath } from "node:url";
 import { requiredSelections } from "@defied-forge/generator";
 import {
   ADDONS,
-  type Addon,
-  AUTHS,
   BACKENDS,
-  DATABASES,
   DEFAULTS,
   LAYOUTS,
   LINTERS,
   PACKAGE_MANAGERS,
   type ProjectConfig,
-  projectConfigSchema,
   projectNameSchema,
   UI_LIBRARIES,
   type UiLibrary,
@@ -36,6 +32,7 @@ import MIGRATIONS_LOCK from "../src/migrations.lock.json";
 import { UI_GENERATED_PATHS } from "../src/ui";
 import UI_LOCK from "../src/ui.lock.json";
 import { uiHash } from "../src/ui-lock";
+import { allConfigs } from "./stacks";
 
 /** `forge create shop --yes`. */
 const DEFAULT_STACK: ProjectConfig = { name: "shop", ...DEFAULTS, addons: [...DEFAULTS.addons] };
@@ -237,7 +234,7 @@ describe("golden: the default stack with shadcn/ui", () => {
   });
 
   it("the README tells Turborepo users to run the shadcn CLI in apps/web", () => {
-    const note = "run these commands from there (`cd apps/web`)";
+    const note = "run these commands from `apps/web` (`cd apps/web`)";
     expect(tree.get("README.md")).not.toContain(note);
     const turbo = generateProject({ ...config, layout: "turborepo" }).tree;
     expect(turbo.get("README.md")).toContain(note);
@@ -450,25 +447,6 @@ function joinPosix(directory: string, relativePath: string): string {
   return segments.join("/");
 }
 
-function allConfigs(): ProjectConfig[] {
-  const addonSets: Addon[][] = Array.from({ length: 2 ** ADDONS.length }, (_, mask) =>
-    ADDONS.filter((_a, bit) => (mask >> bit) & 1),
-  );
-  const configs: ProjectConfig[] = [];
-  for (const layout of LAYOUTS)
-    for (const backend of BACKENDS)
-      for (const ui of UI_LIBRARIES)
-        for (const database of DATABASES)
-          for (const auth of AUTHS)
-            for (const addons of addonSets)
-              for (const lint of LINTERS)
-                for (const packageManager of PACKAGE_MANAGERS) {
-                  const config = { name: "shop", layout, backend, ui, database, auth, addons, lint, packageManager };
-                  if (projectConfigSchema.safeParse(config).success) configs.push(config);
-                }
-  return configs;
-}
-
 // The app and its migrations used to connect as the image's superuser: SQL injection or a leaked URL then meant
 // `COPY ... TO PROGRAM` (commands in the container). They use an `app` role that owns the database and nothing more.
 describe("compose Postgres: the app connects without superuser", () => {
@@ -477,17 +455,24 @@ describe("compose Postgres: the app connects without superuser", () => {
     const compose = tree.get("compose.yaml") ?? "";
     const urls = [...compose.matchAll(/DATABASE_URL: (\S+)/g)].map((match) => match[1]);
     expect(urls.length).toBeGreaterThan(1);
-    for (const url of urls) expect(url).toBe("postgres://app:app@db:5432/app");
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: compose's interpolation, not a JS template.
+    for (const url of urls) expect(url).toBe("postgres://app:${POSTGRES_APP_PASSWORD}@db:5432/app");
     expect(compose).toContain("target: /docker-entrypoint-initdb.d/app-role.sql");
-    expect(compose).toMatch(/CREATE ROLE app LOGIN PASSWORD 'app' NOSUPERUSER NOCREATEDB NOCREATEROLE;/);
+    expect(compose).toContain(
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: compose's interpolation, not a JS template.
+      "CREATE ROLE app LOGIN PASSWORD '${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD in .env}' NOSUPERUSER NOCREATEDB NOCREATEROLE;",
+    );
     expect(compose).toMatch(/ALTER DATABASE app OWNER TO app;/);
-    expect(tree.get(".env.example")).toMatch(/^DATABASE_URL=postgres:\/\/app:app@localhost:5432\/app$/m);
+    expect(tree.get(".env.example")).toMatch(
+      /^DATABASE_URL=postgres:\/\/app:<POSTGRES_APP_PASSWORD>@localhost:5432\/app$/m,
+    );
   });
 });
 
 // The superuser password was "postgres" in every generated compose.yaml: anyone reaching the port (another container
 // on the host, a forwarded port) could log in with it. Now each project gets its own, in the gitignored .env.
-describe("compose Postgres: a random superuser password from .env", () => {
+// The app role's was "app" in every project until 29/12.
+describe("compose Postgres: random passwords from .env", () => {
   it.each(["single", "turborepo"] as const)("%s", (layout) => {
     const { tree, env } = generateProject({
       ...DEFAULT_STACK,
@@ -500,11 +485,14 @@ describe("compose Postgres: a random superuser password from .env", () => {
     // Compose stops with this message when .env doesn't set it, instead of starting with an empty password.
     // biome-ignore lint/suspicious/noTemplateCurlyInString: compose's interpolation, not a JS template.
     expect(compose).toContain("POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}");
-    const password = env.find((variable) => variable.key === "POSTGRES_PASSWORD");
-    expect(password?.local).toBe("secret");
-    // Not a deployment variable: the README says to pass every .env.example variable to production.
-    expect(password?.localOnly).toBe(true);
-    expect(tree.get(".env.example")).not.toContain("POSTGRES_PASSWORD");
+    for (const key of ["POSTGRES_PASSWORD", "POSTGRES_APP_PASSWORD"]) {
+      expect(env.find((variable) => variable.key === key)?.local, key).toBe("secret");
+      // Listed, empty: without them a fresh clone's `docker compose` stops and nothing says which variables to add. They
+      // aren't for a deployment, which the comment and the README say.
+      expect(tree.get(".env.example"), key).toMatch(
+        new RegExp(`^# .*this machine's Docker.*openssl rand -hex 24.*\\n${key}=$`, "m"),
+      );
+    }
     // The app and the API load .env through env_file: the superuser's password is blanked for them.
     const services = compose.split(/^ {2}(?=[a-z]+:$)/m);
     for (const name of layout === "turborepo" ? ["app", "api"] : ["app"]) {
@@ -521,8 +509,8 @@ describe("compose Postgres: a random superuser password from .env", () => {
       { ...DEFAULT_STACK, database: "sqlite-drizzle" as const, addons: ["docker" as const] },
     ]) {
       const { tree, env } = generateProject(config);
-      expect(env.map((variable) => variable.key)).not.toContain("POSTGRES_PASSWORD");
-      expect(tree.get(".env.example") ?? "").not.toContain("POSTGRES_PASSWORD");
+      expect(env.map((variable) => variable.key).filter((key) => key.startsWith("POSTGRES_"))).toEqual([]);
+      expect(tree.get(".env.example") ?? "").not.toContain("POSTGRES_");
     }
   });
 });
@@ -795,7 +783,7 @@ describe("Turborepo: web, API and the shared database", () => {
     const compose = generateProject(turbo).tree.get("compose.yaml") ?? "";
     expect(compose).toMatchSnapshot();
     expect(compose).toContain("API_URL: http://api:4000");
-    expect(compose.match(/DATABASE_URL: postgres:\/\/app:app@db:5432\/app/g)?.length).toBe(3); // app, api, migrate
+    expect(compose.match(/DATABASE_URL: postgres:\/\/app:\S+@db:5432\/app/g)?.length).toBe(3); // app, api, migrate
     expect(compose).toContain("working_dir: /app/packages/db");
     expect(compose).toContain('- "127.0.0.1:4000:4000"');
     expect(compose).not.toMatch(/- "\d+:\d+"/);

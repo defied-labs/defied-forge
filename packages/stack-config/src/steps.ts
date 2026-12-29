@@ -46,7 +46,7 @@ const authLabels: Labels<(typeof AUTHS)[number]> = {
 const addonLabels: Labels<Addon> = {
   docker: { label: "Docker", hint: "Dockerfile + docker-compose" },
   "github-actions": { label: "GitHub Actions", hint: "CI: lint, type check, test, build" },
-  vitest: { label: "Vitest", hint: "Test runner with example tests" },
+  vitest: { label: "Vitest", hint: "Test runner, plus tests for the auth and API code" },
   "agent-rules": { label: "Agent rules", hint: "AGENTS.md for AI coding agents (+ CLAUDE.md)" },
 };
 const uiLabels: Labels<(typeof UI_LIBRARIES)[number]> = {

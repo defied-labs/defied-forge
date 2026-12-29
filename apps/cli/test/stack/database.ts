@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { POSTGRES_APP_ROLE_SQL } from "@defied-forge/templates";
+import { postgresAppRoleSql } from "@defied-forge/templates";
 import { app, config, env, exec, hasDocker, postgresContainer } from "./stack.js";
 
 /** Postgres from the project's own compose file when it has one, otherwise a plain container matching .env. */
@@ -40,7 +40,7 @@ export async function startDatabase(): Promise<void> {
     if (Date.now() > deadline) throw new Error("Postgres did not become ready");
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
-  // What compose's init script does: the CLI's .env connects as `app`, not as the superuser.
+  // What compose's init script does. Without compose the CLI's .env connects as `app` with the password `app`.
   const role = exec("docker", [
     "exec",
     postgresContainer,
@@ -50,7 +50,7 @@ export async function startDatabase(): Promise<void> {
     "-d",
     "app",
     "-c",
-    POSTGRES_APP_ROLE_SQL,
+    postgresAppRoleSql("app"),
   ]);
   if (role.code !== 0) throw new Error(`creating the app role failed:\n${role.output}`);
 }

@@ -6,7 +6,7 @@ import { assertAuthEnv, authEnvProblems, isDevelopmentBuild } from "../templates
 
 const base = {
   BETTER_AUTH_URL: "https://app.example.com",
-  BETTER_AUTH_SECRET: "q3T9vZ1mK8pR2xW7nB4cY6hJ0sL5dF3gA9eU1iO7tMw=", // what the CLI writes: 32 random bytes, base64
+  BETTER_AUTH_SECRET: "q3T9vZ1mK8pR2xW7nB4cY6hJ0sL5dF3gA9eU1iO7tMw", // what the CLI writes: 32 random bytes, base64url
 };
 
 describe("authEnvProblems (generated src/lib/auth-env.ts)", () => {

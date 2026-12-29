@@ -1,5 +1,6 @@
 import type { Module } from "@defied-forge/generator";
 import { TEMPLATE_FILES } from "../generated/files";
+import { readmeClone, readmeDev } from "../readme";
 
 /**
  * Node versions generated projects run on: 22.13+ (not 23, end of life) or 24+, as ESLint's own packages
@@ -14,6 +15,13 @@ export const base: Module = {
   // The API comes from the backend modules (backends.ts).
   implements: () => ["layout:single"],
   files: { root: TEMPLATE_FILES["base-root"], web: TEMPLATE_FILES.base },
+  // A slot with nothing to say stays unfilled: an empty fill would leave a blank line.
+  slots: (config) =>
+    Object.fromEntries(
+      Object.entries({ "readme-dev": readmeDev(config), "readme-clone": readmeClone(config) }).filter(
+        ([, text]) => text,
+      ),
+    ),
   packageJson: {
     web: {
       fields: { type: "module", engines: { node: NODE_ENGINES } },

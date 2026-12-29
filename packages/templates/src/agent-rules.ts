@@ -1,5 +1,6 @@
 import type { ProjectConfig } from "@defied-forge/stack-config";
 import { PACKAGE_MANAGERS } from "./package-managers";
+import { hasApiServer, hasAuth, hasDatabase, webPrefix } from "./stack-facts";
 import { PRISM_CLI_VERSION } from "./versions";
 
 /**
@@ -24,12 +25,12 @@ function facts(config: ProjectConfig): Facts {
   const monorepo = config.layout === "turborepo";
   return {
     config,
-    web: monorepo ? "apps/web/" : "",
+    web: webPrefix(config),
     fromWeb: monorepo ? " from `apps/web`" : "",
     run: (script) => `\`${PACKAGE_MANAGERS[config.packageManager].run} ${script}\``,
-    hasDb: config.database !== "none",
-    hasAuth: config.auth !== "none",
-    apiServer: monorepo && config.backend !== "next",
+    hasDb: hasDatabase(config),
+    hasAuth: hasAuth(config),
+    apiServer: hasApiServer(config),
   };
 }
 
@@ -46,6 +47,8 @@ function commands(f: Facts): string {
   const tests = config.addons.includes("vitest");
   const list = bullets([
     `\`${pm.install}\` installs the dependencies.`,
+    (f.hasDb || f.hasAuth || f.apiServer) &&
+      'A fresh clone has no `.env`: README.md, "In a fresh clone", says how to make it from `.env.example`.',
     `${run("dev")} starts the app on http://localhost:3000${f.apiServer ? " and the API server next to it" : ""}.`,
     `${run("build")} builds for production; ${run("start")} serves the build.`,
     config.layout === "turborepo"
@@ -146,7 +149,7 @@ function rules(f: Facts): string {
     config.addons.includes("docker") &&
       "`compose.yaml` is for local runs: its ports listen on 127.0.0.1 only. Secrets never go in `Dockerfile` or the image; they are passed at runtime.",
     config.addons.includes("github-actions") &&
-      "`.github/workflows/ci.yml` runs the checks above on every push and pull request. Keep it in step with the scripts, and pin any new action to a full commit SHA like the existing ones.",
+      "`.github/workflows/ci.yml` runs the checks above on every push to `main` and every pull request. Keep it in step with the scripts, and pin any new action to a full commit SHA like the existing ones.",
   ]);
 }
 

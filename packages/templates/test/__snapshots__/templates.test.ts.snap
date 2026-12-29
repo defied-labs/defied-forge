@@ -2,7 +2,7 @@
 
 exports[`Turborepo: web, API and the shared database > compose: the API reaches the database by service name, the web app reaches the API 1`] = `
 "# Local stack. \`docker compose up --build\` runs everything; data lives in named volumes
-# (\`docker compose down -v\` wipes it). The credentials below are for local development only.
+# (\`docker compose down -v\` wipes it). For this machine only, not a deployment.
 
 # Rotated logs for the services the internet reaches: a stream of refused requests, each one logged, can't fill
 # the disk. \`docker compose logs\` still works.
@@ -28,7 +28,7 @@ services:
     environment:
       NODE_ENV: production
       API_URL: http://api:4000
-      DATABASE_URL: postgres://app:app@db:5432/app
+      DATABASE_URL: postgres://app:\${POSTGRES_APP_PASSWORD}@db:5432/app
       POSTGRES_PASSWORD: ""
     depends_on:
       db:
@@ -49,7 +49,7 @@ services:
       NODE_ENV: production
       # Over .env's API_PORT: the published port and API_URL below say 4000.
       API_PORT: "4000"
-      DATABASE_URL: postgres://app:app@db:5432/app
+      DATABASE_URL: postgres://app:\${POSTGRES_APP_PASSWORD}@db:5432/app
       POSTGRES_PASSWORD: ""
     depends_on:
       db:
@@ -80,7 +80,7 @@ services:
       retries: 15
       # First start initialises the data folder: slow hosts (WSL2) get this long before failures count.
       start_period: 30s
-  # One-shot: creates/updates the tables before the app starts (development schema sync).
+  # One-shot: applies the migrations before the app starts.
   migrate:
     build:
       context: .
@@ -88,7 +88,7 @@ services:
     working_dir: /app/packages/db
     command: ["pnpm", "db:migrate"]
     environment:
-      DATABASE_URL: postgres://app:app@db:5432/app
+      DATABASE_URL: postgres://app:\${POSTGRES_APP_PASSWORD}@db:5432/app
     depends_on:
       db:
         condition: service_healthy
@@ -97,14 +97,14 @@ volumes:
 configs:
   postgres-app-role:
     content: |
-      CREATE ROLE app LOGIN PASSWORD 'app' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+      CREATE ROLE app LOGIN PASSWORD '\${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD in .env}' NOSUPERUSER NOCREATEDB NOCREATEROLE;
       ALTER DATABASE app OWNER TO app;
 "
 `;
 
 exports[`cross-module slots > Postgres + Docker without auth: compose has db, migrate and app wired, README says how to start Postgres 1`] = `
 "# Local stack. \`docker compose up --build\` runs everything; data lives in named volumes
-# (\`docker compose down -v\` wipes it). The credentials below are for local development only.
+# (\`docker compose down -v\` wipes it). For this machine only, not a deployment.
 
 # Rotated logs for the services the internet reaches: a stream of refused requests, each one logged, can't fill
 # the disk. \`docker compose logs\` still works.
@@ -129,7 +129,7 @@ services:
     # Inside the stack, services reach each other by name (db, api), not localhost.
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgres://app:app@db:5432/app
+      DATABASE_URL: postgres://app:\${POSTGRES_APP_PASSWORD}@db:5432/app
       POSTGRES_PASSWORD: ""
     depends_on:
       db:
@@ -160,14 +160,14 @@ services:
       retries: 15
       # First start initialises the data folder: slow hosts (WSL2) get this long before failures count.
       start_period: 30s
-  # One-shot: creates/updates the tables before the app starts (development schema sync).
+  # One-shot: applies the migrations before the app starts.
   migrate:
     build:
       context: .
       target: build
     command: ["pnpm", "db:migrate"]
     environment:
-      DATABASE_URL: postgres://app:app@db:5432/app
+      DATABASE_URL: postgres://app:\${POSTGRES_APP_PASSWORD}@db:5432/app
     depends_on:
       db:
         condition: service_healthy
@@ -176,7 +176,7 @@ volumes:
 configs:
   postgres-app-role:
     content: |
-      CREATE ROLE app LOGIN PASSWORD 'app' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+      CREATE ROLE app LOGIN PASSWORD '\${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD in .env}' NOSUPERUSER NOCREATEDB NOCREATEROLE;
       ALTER DATABASE app OWNER TO app;
 "
 `;
@@ -235,8 +235,14 @@ exports[`golden: the default stack > every generated file's contents (except Pri
 npm-debug.log*
 pnpm-debug.log*
 ",
-  ".env.example": "# Postgres connection string.
-DATABASE_URL=postgres://app:app@localhost:5432/app
+  ".env.example": "# Postgres connection string. Locally, with POSTGRES_APP_PASSWORD's value in it.
+DATABASE_URL=postgres://app:<POSTGRES_APP_PASSWORD>@localhost:5432/app
+
+# Password of the local Postgres superuser (administration only): only for this machine's Docker (compose's db service), never for a deployment. Only letters, digits, - and _, e.g. from \`openssl rand -hex 24\`. Taken when the database volume is first created: after changing it, recreate the volume (compose down -v).
+POSTGRES_PASSWORD=
+
+# Password of the role the app connects as, the same as in DATABASE_URL: only for this machine's Docker (compose's db service), never for a deployment. Only letters, digits, - and _, e.g. from \`openssl rand -hex 24\`. Taken when the database volume is first created: after changing it, recreate the volume (compose down -v).
+POSTGRES_APP_PASSWORD=
 
 # Signs sessions and cookies, at least 32 characters. Generate one with \`openssl rand -base64 32\`; never commit the real value.
 BETTER_AUTH_SECRET=
@@ -284,7 +290,7 @@ permissions:
 
 jobs:
   ci:
-    name: Lint, type check, test, build
+    name: Checks
     runs-on: ubuntu-latest
     steps:
       # Actions are pinned to commit SHAs (a tag can be moved). Dependabot, if you enable it, updates SHA and comment together.
@@ -322,6 +328,9 @@ dist/
 next-env.d.ts
 *.tsbuildinfo
 
+# test coverage
+coverage/
+
 # env files hold secrets (.env, .env.local, .env.production...); .env.example is the committed template
 .env*
 !.env.example
@@ -342,6 +351,7 @@ change how the project is built, tested or laid out: the next agent reads it bef
 Run these from the repository root.
 
 - \`pnpm install\` installs the dependencies.
+- A fresh clone has no \`.env\`: README.md, "In a fresh clone", says how to make it from \`.env.example\`.
 - \`pnpm dev\` starts the app on http://localhost:3000.
 - \`pnpm build\` builds for production; \`pnpm start\` serves the build.
 - \`pnpm check-types\` generates the route types and runs the type checker.
@@ -379,7 +389,7 @@ Before you call a change done, run \`pnpm lint\`, \`pnpm check-types\`, \`pnpm t
 - Keep \`requireEmailVerification: true\` and \`disabledPaths: ["/verify-email"]\` in \`src/lib/auth.ts\`: an email is verified only by its link together with the account's password (\`src/lib/verify-on-sign-in.ts\`). With the link alone, someone who registered another person's address would get a verified account when its owner opens the email. An account nobody verified is deleted after 24 hours (\`src/lib/unverified-accounts.ts\`): give every table that references \`user\` \`onDelete: "cascade"\`, and set \`emailVerified\` on users you import. Keep \`revokeSessionsOnPasswordReset: true\` too: a new password must sign out whoever had the old one.
 - The rate and size limits (\`src/lib/auth-rate-limit.ts\`, \`src/lib/auth-hooks.ts\`, \`src/lib/body-limit.ts\`, \`src/lib/email/email-limits.ts\`) are deliberate. Keep them, and give new public endpoints limits of their own.
 - \`compose.yaml\` is for local runs: its ports listen on 127.0.0.1 only. Secrets never go in \`Dockerfile\` or the image; they are passed at runtime.
-- \`.github/workflows/ci.yml\` runs the checks above on every push and pull request. Keep it in step with the scripts, and pin any new action to a full commit SHA like the existing ones.
+- \`.github/workflows/ci.yml\` runs the checks above on every push to \`main\` and every pull request. Keep it in step with the scripts, and pin any new action to a full commit SHA like the existing ones.
 ",
   "CLAUDE.md": "@AGENTS.md
 ",
@@ -431,8 +441,19 @@ Install dependencies with the package manager you chose, then:
 The dev server listens on this machine only (\`-H localhost\`): it runs without the production checks. To open it from a
 phone on a network you trust, start it from the Next.js app's folder with \`npx next dev -H <this computer's address>\`
 (such as 192.168.1.20) and browse to that address on port 3000. Not \`-H 0.0.0.0\`: Next.js then blocks part of what the
-page loads, and its buttons do nothing. If the project has authentication, read "From a phone or a remote machine"
-below first: rate limiting is off under \`dev\`. A separate API server listens on localhost outside production.
+page loads, and its buttons do nothing.
+With another address, read "From a phone or a remote machine" below first: rate limiting is off under \`dev\`, and
+sign-in works only on \`http://localhost\`.
+
+### In a fresh clone
+
+\`.env\` stays out of the repository, so a clone has none: copy \`.env.example\` to \`.env\` and fill in:
+
+- \`POSTGRES_PASSWORD\` and \`POSTGRES_APP_PASSWORD\`: a different password each, from \`openssl rand -hex 24\`.
+- \`DATABASE_URL\`: put the value of the second one in place of its name.
+- \`BETTER_AUTH_SECRET\`: from \`openssl rand -base64 32\`. Never leave it empty: under \`dev\` Better Auth then signs with
+  a value anyone can read in its source code.
+- \`AUTH_IP_HEADER\`: \`x-forwarded-for\`, on your own machine only (see Deploying).
 
 ## UI
 
@@ -446,10 +467,10 @@ Components live in \`src/components/ui\` as source: they are yours to edit. They
 PostgreSQL through Drizzle ORM. Tables live in \`src/db\`: export new ones from \`src/db/schema.ts\`.
 
 Start a local Postgres that matches \`DATABASE_URL\` in the web app's \`.env\` with \`docker compose up -d --wait db\` (it
-returns once Postgres accepts connections).
+returns once Postgres accepts connections). Its passwords are random and only in your \`.env\`.
 
 - \`db:migrate\` applies the migrations in \`drizzle/\` (the first one ships with the project). In production run it
-  before starting a new version; with Docker, compose's \`migrate\` service runs it before the app starts.
+  before starting a new version; compose's \`migrate\` service runs it before the app starts.
 - \`db:generate\` writes a new migration to \`drizzle/\` after you change the schema; commit it.
 - \`db:push\` applies the schema directly, without migrations: for prototyping on a throwaway database only. Don't mix
   it with \`db:migrate\` on the same database (the migration then finds its tables already there).
@@ -566,7 +587,7 @@ sign-ups.
     header (with \`TRUSTED_PROXIES\`, its own \`x-forwarded-for\`) and picks a new IP on every request. Keep the port
     private: \`next start -H 127.0.0.1\` (or \`HOSTNAME=127.0.0.1\` for \`.next/standalone\`'s \`server.js\`) when the
     proxy runs on the same machine; with Docker, publish the port to the proxy only (\`-p 127.0.0.1:3000:3000\`, or no
-    \`-p\` and the proxy on the same Docker network) and firewall it everywhere else.
+    \`-p\` and the proxy on the same Docker network), and firewall it everywhere else.
   - If Better Auth can't find one client IP (a hop missing from \`TRUSTED_PROXIES\`, or \`x-forwarded-for\` with several
     addresses and no \`TRUSTED_PROXIES\`), it logs a warning once and every visitor shares one limit: 3 sign-ins per 10
     seconds for everyone. Check the logs after deploying.
@@ -593,21 +614,22 @@ Biome: \`lint\` checks, \`format\` fixes. Prism's components in \`src/components
 
 ## Docker
 
-\`docker compose up --build\` runs everything locally: the app, its services and a one-shot step that creates the
-tables. Its ports listen on 127.0.0.1 only: it is a local stack, not a deployment. \`docker build .\` produces the
-production image (Next.js standalone output, non-root user). Secrets are never baked in: pass the variables listed in
-\`.env.example\` at runtime. Don't deploy a \`.next/standalone\` built on your machine: Next copies your \`.env\` into it.
+\`docker compose up --build\` runs the app, Postgres and a one-shot step that creates the tables on this machine.
+Its ports listen on 127.0.0.1 only: it is a local stack, not a deployment. \`docker build .\` produces the production
+image (Next.js standalone output, non-root user).
+Secrets are never baked in: pass the variables listed in \`.env.example\` at runtime, except \`POSTGRES_PASSWORD\` and
+\`POSTGRES_APP_PASSWORD\` (they are for compose's own Postgres: point \`DATABASE_URL\` at yours).
+Don't deploy \`.next/standalone\` built on your machine: Next copies your \`.env\` into it.
 
 ## CI
 
-\`.github/workflows/ci.yml\` runs lint, type check, tests and build on every push to \`main\` and every pull request.
+\`.github/workflows/ci.yml\` checks every push to \`main\` and every pull request: lint, type check, tests and build.
 Commit \`pnpm-lock.yaml\` so CI installs exactly what you tested.
 
 ## Tests
 
 Vitest: \`test\` runs the suite once, \`test:watch\` reruns on change.
-Tests live next to the code as \`*.test.ts\`. The project ships tests only for code worth testing (auth's production
-checks, the API client): with none, \`test\` passes (\`passWithNoTests\`) until you add one.
+Tests live next to the code as \`*.test.ts\`. The project ships tests for authentication's production checks and its emails.
 
 ## AI coding agents
 
@@ -641,7 +663,7 @@ The generated code belongs to you, with no restrictions (MIT-0). Defied Forge cl
 }
 ",
   "compose.yaml": "# Local stack. \`docker compose up --build\` runs everything; data lives in named volumes
-# (\`docker compose down -v\` wipes it). The credentials below are for local development only.
+# (\`docker compose down -v\` wipes it). For this machine only, not a deployment.
 
 # Rotated logs for the services the internet reaches: a stream of refused requests, each one logged, can't fill
 # the disk. \`docker compose logs\` still works.
@@ -666,7 +688,7 @@ services:
     # Inside the stack, services reach each other by name (db, api), not localhost.
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgres://app:app@db:5432/app
+      DATABASE_URL: postgres://app:\${POSTGRES_APP_PASSWORD}@db:5432/app
       POSTGRES_PASSWORD: ""
     depends_on:
       db:
@@ -697,14 +719,14 @@ services:
       retries: 15
       # First start initialises the data folder: slow hosts (WSL2) get this long before failures count.
       start_period: 30s
-  # One-shot: creates/updates the tables before the app starts (development schema sync).
+  # One-shot: applies the migrations before the app starts.
   migrate:
     build:
       context: .
       target: build
     command: ["pnpm", "db:migrate"]
     environment:
-      DATABASE_URL: postgres://app:app@db:5432/app
+      DATABASE_URL: postgres://app:\${POSTGRES_APP_PASSWORD}@db:5432/app
     depends_on:
       db:
         condition: service_healthy
@@ -713,7 +735,7 @@ volumes:
 configs:
   postgres-app-role:
     content: |
-      CREATE ROLE app LOGIN PASSWORD 'app' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+      CREATE ROLE app LOGIN PASSWORD '\${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD in .env}' NOSUPERUSER NOCREATEDB NOCREATEROLE;
       ALTER DATABASE app OWNER TO app;
 ",
   "drizzle.config.ts": "import { defineConfig } from "drizzle-kit";
@@ -2919,10 +2941,16 @@ export function cappedSession(session: SessionData): { data: { userAgent?: strin
   return { data: { userAgent: cut(userAgent, USER_AGENT_MAX) } };
 }
 
-/** Sign-up and update-user: the first field over its limit, as the 422 message, or undefined. */
+/**
+ * Sign-up and update-user: the first field that isn't text or is over its limit, as the 422 message, or undefined.
+ * Better Auth checks no type on update-user: an object would reach the database. \`image: null\` removes the image.
+ */
 export function profileProblem(path: string, body: unknown): string | undefined {
   if (!PROFILE_PATHS.has(path) || typeof body !== "object" || body === null) return undefined;
   const fields = body as Record<string, unknown>;
+  if (fields.name !== undefined && typeof fields.name !== "string") return "name must be text.";
+  if (fields.image !== undefined && fields.image !== null && typeof fields.image !== "string")
+    return "image must be text.";
   for (const [field, max] of Object.entries(PROFILE_LIMITS)) {
     const value = fields[field];
     if (typeof value === "string" && value.length > max) return \`\${field} is longer than \${max} characters.\`;
@@ -3055,7 +3083,7 @@ let providerIds: () => Promise<string[]> = async () => [];
 const countAuthEndpoints = onlyAuthEndpoints(() => endpoints, { basePath: BASE_PATH, providers: () => providerIds() });
 
 // Better Auth stores what these requests send (auth-hooks.ts): refused above the limits (422), before any write.
-// Sign-up and profile updates: name, image URL and email. Starting an OAuth flow, stored for 10 minutes: no
+// Sign-up and profile updates: name and image URL (text only) and email. Starting an OAuth flow, stored for 10 minutes: no
 // additionalData, a small body.
 function requestLimits(path: string, body: unknown) {
   const problem = profileProblem(path, body) ?? oauthStartProblem(path, body);
@@ -4096,8 +4124,14 @@ export default defineConfig({
 `;
 
 exports[`golden: the default stack > key files > .env.example 1`] = `
-"# Postgres connection string.
-DATABASE_URL=postgres://app:app@localhost:5432/app
+"# Postgres connection string. Locally, with POSTGRES_APP_PASSWORD's value in it.
+DATABASE_URL=postgres://app:<POSTGRES_APP_PASSWORD>@localhost:5432/app
+
+# Password of the local Postgres superuser (administration only): only for this machine's Docker (compose's db service), never for a deployment. Only letters, digits, - and _, e.g. from \`openssl rand -hex 24\`. Taken when the database volume is first created: after changing it, recreate the volume (compose down -v).
+POSTGRES_PASSWORD=
+
+# Password of the role the app connects as, the same as in DATABASE_URL: only for this machine's Docker (compose's db service), never for a deployment. Only letters, digits, - and _, e.g. from \`openssl rand -hex 24\`. Taken when the database volume is first created: after changing it, recreate the volume (compose down -v).
+POSTGRES_APP_PASSWORD=
 
 # Signs sessions and cookies, at least 32 characters. Generate one with \`openssl rand -base64 32\`; never commit the real value.
 BETTER_AUTH_SECRET=
@@ -4145,7 +4179,7 @@ permissions:
 
 jobs:
   ci:
-    name: Lint, type check, test, build
+    name: Checks
     runs-on: ubuntu-latest
     steps:
       # Actions are pinned to commit SHAs (a tag can be moved). Dependabot, if you enable it, updates SHA and comment together.
@@ -4177,7 +4211,7 @@ jobs:
 
 exports[`golden: the default stack > key files > compose.yaml 1`] = `
 "# Local stack. \`docker compose up --build\` runs everything; data lives in named volumes
-# (\`docker compose down -v\` wipes it). The credentials below are for local development only.
+# (\`docker compose down -v\` wipes it). For this machine only, not a deployment.
 
 # Rotated logs for the services the internet reaches: a stream of refused requests, each one logged, can't fill
 # the disk. \`docker compose logs\` still works.
@@ -4202,7 +4236,7 @@ services:
     # Inside the stack, services reach each other by name (db, api), not localhost.
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgres://app:app@db:5432/app
+      DATABASE_URL: postgres://app:\${POSTGRES_APP_PASSWORD}@db:5432/app
       POSTGRES_PASSWORD: ""
     depends_on:
       db:
@@ -4233,14 +4267,14 @@ services:
       retries: 15
       # First start initialises the data folder: slow hosts (WSL2) get this long before failures count.
       start_period: 30s
-  # One-shot: creates/updates the tables before the app starts (development schema sync).
+  # One-shot: applies the migrations before the app starts.
   migrate:
     build:
       context: .
       target: build
     command: ["pnpm", "db:migrate"]
     environment:
-      DATABASE_URL: postgres://app:app@db:5432/app
+      DATABASE_URL: postgres://app:\${POSTGRES_APP_PASSWORD}@db:5432/app
     depends_on:
       db:
         condition: service_healthy
@@ -4249,7 +4283,7 @@ volumes:
 configs:
   postgres-app-role:
     content: |
-      CREATE ROLE app LOGIN PASSWORD 'app' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+      CREATE ROLE app LOGIN PASSWORD '\${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD in .env}' NOSUPERUSER NOCREATEDB NOCREATEROLE;
       ALTER DATABASE app OWNER TO app;
 "
 `;
@@ -4500,8 +4534,14 @@ exports[`golden: the default stack with shadcn/ui > every generated file's conte
 npm-debug.log*
 pnpm-debug.log*
 ",
-  ".env.example": "# Postgres connection string.
-DATABASE_URL=postgres://app:app@localhost:5432/app
+  ".env.example": "# Postgres connection string. Locally, with POSTGRES_APP_PASSWORD's value in it.
+DATABASE_URL=postgres://app:<POSTGRES_APP_PASSWORD>@localhost:5432/app
+
+# Password of the local Postgres superuser (administration only): only for this machine's Docker (compose's db service), never for a deployment. Only letters, digits, - and _, e.g. from \`openssl rand -hex 24\`. Taken when the database volume is first created: after changing it, recreate the volume (compose down -v).
+POSTGRES_PASSWORD=
+
+# Password of the role the app connects as, the same as in DATABASE_URL: only for this machine's Docker (compose's db service), never for a deployment. Only letters, digits, - and _, e.g. from \`openssl rand -hex 24\`. Taken when the database volume is first created: after changing it, recreate the volume (compose down -v).
+POSTGRES_APP_PASSWORD=
 
 # Signs sessions and cookies, at least 32 characters. Generate one with \`openssl rand -base64 32\`; never commit the real value.
 BETTER_AUTH_SECRET=
@@ -4549,7 +4589,7 @@ permissions:
 
 jobs:
   ci:
-    name: Lint, type check, test, build
+    name: Checks
     runs-on: ubuntu-latest
     steps:
       # Actions are pinned to commit SHAs (a tag can be moved). Dependabot, if you enable it, updates SHA and comment together.
@@ -4587,6 +4627,9 @@ dist/
 next-env.d.ts
 *.tsbuildinfo
 
+# test coverage
+coverage/
+
 # env files hold secrets (.env, .env.local, .env.production...); .env.example is the committed template
 .env*
 !.env.example
@@ -4607,6 +4650,7 @@ change how the project is built, tested or laid out: the next agent reads it bef
 Run these from the repository root.
 
 - \`pnpm install\` installs the dependencies.
+- A fresh clone has no \`.env\`: README.md, "In a fresh clone", says how to make it from \`.env.example\`.
 - \`pnpm dev\` starts the app on http://localhost:3000.
 - \`pnpm build\` builds for production; \`pnpm start\` serves the build.
 - \`pnpm check-types\` generates the route types and runs the type checker.
@@ -4644,7 +4688,7 @@ Before you call a change done, run \`pnpm lint\`, \`pnpm check-types\`, \`pnpm t
 - Keep \`requireEmailVerification: true\` and \`disabledPaths: ["/verify-email"]\` in \`src/lib/auth.ts\`: an email is verified only by its link together with the account's password (\`src/lib/verify-on-sign-in.ts\`). With the link alone, someone who registered another person's address would get a verified account when its owner opens the email. An account nobody verified is deleted after 24 hours (\`src/lib/unverified-accounts.ts\`): give every table that references \`user\` \`onDelete: "cascade"\`, and set \`emailVerified\` on users you import. Keep \`revokeSessionsOnPasswordReset: true\` too: a new password must sign out whoever had the old one.
 - The rate and size limits (\`src/lib/auth-rate-limit.ts\`, \`src/lib/auth-hooks.ts\`, \`src/lib/body-limit.ts\`, \`src/lib/email/email-limits.ts\`) are deliberate. Keep them, and give new public endpoints limits of their own.
 - \`compose.yaml\` is for local runs: its ports listen on 127.0.0.1 only. Secrets never go in \`Dockerfile\` or the image; they are passed at runtime.
-- \`.github/workflows/ci.yml\` runs the checks above on every push and pull request. Keep it in step with the scripts, and pin any new action to a full commit SHA like the existing ones.
+- \`.github/workflows/ci.yml\` runs the checks above on every push to \`main\` and every pull request. Keep it in step with the scripts, and pin any new action to a full commit SHA like the existing ones.
 ",
   "CLAUDE.md": "@AGENTS.md
 ",
@@ -4696,13 +4740,24 @@ Install dependencies with the package manager you chose, then:
 The dev server listens on this machine only (\`-H localhost\`): it runs without the production checks. To open it from a
 phone on a network you trust, start it from the Next.js app's folder with \`npx next dev -H <this computer's address>\`
 (such as 192.168.1.20) and browse to that address on port 3000. Not \`-H 0.0.0.0\`: Next.js then blocks part of what the
-page loads, and its buttons do nothing. If the project has authentication, read "From a phone or a remote machine"
-below first: rate limiting is off under \`dev\`. A separate API server listens on localhost outside production.
+page loads, and its buttons do nothing.
+With another address, read "From a phone or a remote machine" below first: rate limiting is off under \`dev\`, and
+sign-in works only on \`http://localhost\`.
+
+### In a fresh clone
+
+\`.env\` stays out of the repository, so a clone has none: copy \`.env.example\` to \`.env\` and fill in:
+
+- \`POSTGRES_PASSWORD\` and \`POSTGRES_APP_PASSWORD\`: a different password each, from \`openssl rand -hex 24\`.
+- \`DATABASE_URL\`: put the value of the second one in place of its name.
+- \`BETTER_AUTH_SECRET\`: from \`openssl rand -base64 32\`. Never leave it empty: under \`dev\` Better Auth then signs with
+  a value anyone can read in its source code.
+- \`AUTH_IP_HEADER\`: \`x-forwarded-for\`, on your own machine only (see Deploying).
 
 ## UI
 
 Components live in \`src/components/ui\` as source: they are yours to edit. They come from
-[shadcn/ui](https://ui.shadcn.com) (Radix primitives); add more with \`npx shadcn add <name>\`, which also updates
+[shadcn/ui](https://ui.shadcn.com) (Radix primitives); add more with \`pnpm exec shadcn add <name>\`, which also updates
 \`src/app/globals.css\` (the theme) and \`components.json\`. Import each from its file, e.g. \`@/components/ui/button\`.
 
 ## Database
@@ -4710,10 +4765,10 @@ Components live in \`src/components/ui\` as source: they are yours to edit. They
 PostgreSQL through Drizzle ORM. Tables live in \`src/db\`: export new ones from \`src/db/schema.ts\`.
 
 Start a local Postgres that matches \`DATABASE_URL\` in the web app's \`.env\` with \`docker compose up -d --wait db\` (it
-returns once Postgres accepts connections).
+returns once Postgres accepts connections). Its passwords are random and only in your \`.env\`.
 
 - \`db:migrate\` applies the migrations in \`drizzle/\` (the first one ships with the project). In production run it
-  before starting a new version; with Docker, compose's \`migrate\` service runs it before the app starts.
+  before starting a new version; compose's \`migrate\` service runs it before the app starts.
 - \`db:generate\` writes a new migration to \`drizzle/\` after you change the schema; commit it.
 - \`db:push\` applies the schema directly, without migrations: for prototyping on a throwaway database only. Don't mix
   it with \`db:migrate\` on the same database (the migration then finds its tables already there).
@@ -4830,7 +4885,7 @@ sign-ups.
     header (with \`TRUSTED_PROXIES\`, its own \`x-forwarded-for\`) and picks a new IP on every request. Keep the port
     private: \`next start -H 127.0.0.1\` (or \`HOSTNAME=127.0.0.1\` for \`.next/standalone\`'s \`server.js\`) when the
     proxy runs on the same machine; with Docker, publish the port to the proxy only (\`-p 127.0.0.1:3000:3000\`, or no
-    \`-p\` and the proxy on the same Docker network) and firewall it everywhere else.
+    \`-p\` and the proxy on the same Docker network), and firewall it everywhere else.
   - If Better Auth can't find one client IP (a hop missing from \`TRUSTED_PROXIES\`, or \`x-forwarded-for\` with several
     addresses and no \`TRUSTED_PROXIES\`), it logs a warning once and every visitor shares one limit: 3 sign-ins per 10
     seconds for everyone. Check the logs after deploying.
@@ -4853,26 +4908,27 @@ sign-ups.
 
 ## Lint and format
 
-Biome: \`lint\` checks, \`format\` fixes. shadcn/ui's files (\`src/components/ui\`, \`src/lib/utils.ts\`, \`src/app/globals.css\`, \`components.json\`,
-\`src/hooks/use-mobile.ts\`) are excluded: \`shadcn add\` writes them in its own style.
+Biome: \`lint\` checks, \`format\` fixes. shadcn/ui's files (\`src/components/ui\`, \`src/lib/utils.ts\`, \`src/app/globals.css\`,
+\`components.json\`, \`src/hooks/use-mobile.ts\`) are excluded: \`shadcn add\` writes them in its own style.
 
 ## Docker
 
-\`docker compose up --build\` runs everything locally: the app, its services and a one-shot step that creates the
-tables. Its ports listen on 127.0.0.1 only: it is a local stack, not a deployment. \`docker build .\` produces the
-production image (Next.js standalone output, non-root user). Secrets are never baked in: pass the variables listed in
-\`.env.example\` at runtime. Don't deploy a \`.next/standalone\` built on your machine: Next copies your \`.env\` into it.
+\`docker compose up --build\` runs the app, Postgres and a one-shot step that creates the tables on this machine.
+Its ports listen on 127.0.0.1 only: it is a local stack, not a deployment. \`docker build .\` produces the production
+image (Next.js standalone output, non-root user).
+Secrets are never baked in: pass the variables listed in \`.env.example\` at runtime, except \`POSTGRES_PASSWORD\` and
+\`POSTGRES_APP_PASSWORD\` (they are for compose's own Postgres: point \`DATABASE_URL\` at yours).
+Don't deploy \`.next/standalone\` built on your machine: Next copies your \`.env\` into it.
 
 ## CI
 
-\`.github/workflows/ci.yml\` runs lint, type check, tests and build on every push to \`main\` and every pull request.
+\`.github/workflows/ci.yml\` checks every push to \`main\` and every pull request: lint, type check, tests and build.
 Commit \`pnpm-lock.yaml\` so CI installs exactly what you tested.
 
 ## Tests
 
 Vitest: \`test\` runs the suite once, \`test:watch\` reruns on change.
-Tests live next to the code as \`*.test.ts\`. The project ships tests only for code worth testing (auth's production
-checks, the API client): with none, \`test\` passes (\`passWithNoTests\`) until you add one.
+Tests live next to the code as \`*.test.ts\`. The project ships tests for authentication's production checks and its emails.
 
 ## AI coding agents
 
@@ -4933,7 +4989,7 @@ The generated code belongs to you, with no restrictions (MIT-0). Defied Forge cl
 }
 ",
   "compose.yaml": "# Local stack. \`docker compose up --build\` runs everything; data lives in named volumes
-# (\`docker compose down -v\` wipes it). The credentials below are for local development only.
+# (\`docker compose down -v\` wipes it). For this machine only, not a deployment.
 
 # Rotated logs for the services the internet reaches: a stream of refused requests, each one logged, can't fill
 # the disk. \`docker compose logs\` still works.
@@ -4958,7 +5014,7 @@ services:
     # Inside the stack, services reach each other by name (db, api), not localhost.
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgres://app:app@db:5432/app
+      DATABASE_URL: postgres://app:\${POSTGRES_APP_PASSWORD}@db:5432/app
       POSTGRES_PASSWORD: ""
     depends_on:
       db:
@@ -4989,14 +5045,14 @@ services:
       retries: 15
       # First start initialises the data folder: slow hosts (WSL2) get this long before failures count.
       start_period: 30s
-  # One-shot: creates/updates the tables before the app starts (development schema sync).
+  # One-shot: applies the migrations before the app starts.
   migrate:
     build:
       context: .
       target: build
     command: ["pnpm", "db:migrate"]
     environment:
-      DATABASE_URL: postgres://app:app@db:5432/app
+      DATABASE_URL: postgres://app:\${POSTGRES_APP_PASSWORD}@db:5432/app
     depends_on:
       db:
         condition: service_healthy
@@ -5005,7 +5061,7 @@ volumes:
 configs:
   postgres-app-role:
     content: |
-      CREATE ROLE app LOGIN PASSWORD 'app' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+      CREATE ROLE app LOGIN PASSWORD '\${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD in .env}' NOSUPERUSER NOCREATEDB NOCREATEROLE;
       ALTER DATABASE app OWNER TO app;
 ",
   "drizzle.config.ts": "import { defineConfig } from "drizzle-kit";
@@ -7386,10 +7442,16 @@ export function cappedSession(session: SessionData): { data: { userAgent?: strin
   return { data: { userAgent: cut(userAgent, USER_AGENT_MAX) } };
 }
 
-/** Sign-up and update-user: the first field over its limit, as the 422 message, or undefined. */
+/**
+ * Sign-up and update-user: the first field that isn't text or is over its limit, as the 422 message, or undefined.
+ * Better Auth checks no type on update-user: an object would reach the database. \`image: null\` removes the image.
+ */
 export function profileProblem(path: string, body: unknown): string | undefined {
   if (!PROFILE_PATHS.has(path) || typeof body !== "object" || body === null) return undefined;
   const fields = body as Record<string, unknown>;
+  if (fields.name !== undefined && typeof fields.name !== "string") return "name must be text.";
+  if (fields.image !== undefined && fields.image !== null && typeof fields.image !== "string")
+    return "image must be text.";
   for (const [field, max] of Object.entries(PROFILE_LIMITS)) {
     const value = fields[field];
     if (typeof value === "string" && value.length > max) return \`\${field} is longer than \${max} characters.\`;
@@ -7522,7 +7584,7 @@ let providerIds: () => Promise<string[]> = async () => [];
 const countAuthEndpoints = onlyAuthEndpoints(() => endpoints, { basePath: BASE_PATH, providers: () => providerIds() });
 
 // Better Auth stores what these requests send (auth-hooks.ts): refused above the limits (422), before any write.
-// Sign-up and profile updates: name, image URL and email. Starting an OAuth flow, stored for 10 minutes: no
+// Sign-up and profile updates: name and image URL (text only) and email. Starting an OAuth flow, stored for 10 minutes: no
 // additionalData, a small body.
 function requestLimits(path: string, body: unknown) {
   const problem = profileProblem(path, body) ?? oauthStartProblem(path, body);

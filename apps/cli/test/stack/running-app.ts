@@ -10,41 +10,28 @@ import { apiEntry, app, config, env, exec, expectedApiHealth, hasAuth, hasDocker
 
 /** The production build as served: database login, headers, pages, the API. */
 export function runningAppTests(): void {
-  // compose's superuser used to be postgres/postgres in every project: anyone who reached the port could log in.
-  it.runIf(hasDocker && config.database === "postgres-drizzle")(
-    "the compose superuser takes the random password the CLI wrote to .env, not 'postgres'",
-    () => {
-      const password = /^POSTGRES_PASSWORD=(\S+)$/m.exec(readFileSync(join(app, ".env"), "utf8"))?.[1] ?? "";
-      expect(password.length).toBeGreaterThanOrEqual(40);
-      // From another container, as the published port is reached: inside the db container the image trusts its own
-      // socket and loopback without a password.
-      const login = (candidate: string) =>
-        exec("docker", [
-          "compose",
-          "run",
-          "--rm",
-          "--no-deps",
-          "-T",
-          "-e",
-          `PGPASSWORD=${candidate}`,
-          "db",
-          "psql",
-          "-h",
-          "db",
-          "-U",
-          "postgres",
-          "-d",
-          "app",
-          "-tAc",
-          "select 1",
-        ]);
-      const refused = login("postgres");
-      expect(refused.code, refused.output).not.toBe(0);
-      expect(refused.output).toContain("password authentication failed");
-      const allowed = login(password);
-      expect(allowed.code, allowed.output).toBe(0);
-    },
-  );
+  // These used to be postgres/postgres and app/app in every project: anyone who reached the port could log in.
+  for (const [role, key] of [
+    ["postgres", "POSTGRES_PASSWORD"],
+    ["app", "POSTGRES_APP_PASSWORD"],
+  ] as const)
+    it.runIf(hasDocker && config.database === "postgres-drizzle")(
+      `compose's Postgres role ${role} takes the random password the CLI wrote to .env, not its own name`,
+      () => {
+        const password = new RegExp(`^${key}=(\\S+)$`, "m").exec(readFileSync(join(app, ".env"), "utf8"))?.[1] ?? "";
+        expect(password.length).toBeGreaterThanOrEqual(40);
+        // From another container, as the published port is reached: inside the db container the image trusts its own
+        // socket and loopback without a password.
+        const psql = ["psql", "-h", "db", "-U", role, "-d", "app", "-tAc", "select 1"];
+        const login = (candidate: string) =>
+          exec("docker", ["compose", "run", "--rm", "--no-deps", "-T", "-e", `PGPASSWORD=${candidate}`, "db", ...psql]);
+        const refused = login(role);
+        expect(refused.code, refused.output).not.toBe(0);
+        expect(refused.output).toContain("password authentication failed");
+        const allowed = login(password);
+        expect(allowed.code, allowed.output).toBe(0);
+      },
+    );
 
   it("sends the security headers and no X-Powered-By", async () => {
     const response = await fetch(`${base}/`);
