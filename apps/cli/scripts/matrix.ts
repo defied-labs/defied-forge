@@ -1,22 +1,22 @@
 /**
- * Build matrix: which stacks the scheduled workflows generate and build, and the runner for one shard.
+ * Build matrix: which stacks the nightly workflow generates and builds, and the runner for one shard.
  *
- *   node dist-matrix/matrix.js list --set nightly             -> JSON array of shard indexes (GitHub matrix)
- *   node dist-matrix/matrix.js run --set weekly --shard 3     -> builds every stack of shard 3, sequentially
- *   node dist-matrix/matrix.js stacks --set nightly           -> one line of `forge create` flags per stack
+ *   node dist-matrix/matrix.js list            -> JSON array of shard indexes (GitHub matrix)
+ *   node dist-matrix/matrix.js run --shard 3   -> builds every stack of shard 3, one after the other
+ *   node dist-matrix/matrix.js stacks          -> one line of `forge create` flags per stack
  *
- * The stack list comes from @defied-forge/stack-config, the same source as the CLI and the builder,
- * so a new option can't skip the matrix. Each stack runs test/build.e2e.test.ts with FORGE_BUILD_ARGS.
+ * The options come from @defied-forge/stack-config, the same source as the CLI and the builder,
+ * so a new one can't skip the matrix. Each stack runs test/build.e2e.test.ts with FORGE_BUILD_ARGS.
  */
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
   ADDONS,
-  type Addon,
   AUTHS,
   BACKENDS,
   createArgs,
   DATABASES,
+  DEFAULTS,
   LAYOUTS,
   LINTERS,
   PACKAGE_MANAGERS,
@@ -25,73 +25,105 @@ import {
   UI_LIBRARIES,
 } from "@defied-forge/stack-config";
 
-type MatrixSet = "nightly" | "weekly";
+/** Jobs per night: two stacks each. */
+export const SHARDS = 31;
 
-/** Jobs per set: nightly 100 stacks -> 2 per job; weekly 7200 -> 30 per job (GitHub allows 256 jobs per matrix). */
-export const SHARDS: Readonly<Record<MatrixSet, number>> = { nightly: 50, weekly: 240 };
+/** Every config the CLI accepts, in a fixed order. */
+function acceptedConfigs(): ProjectConfig[] {
+  const addonSets = Array.from({ length: 2 ** ADDONS.length }, (_, mask) =>
+    ADDONS.filter((_addon, bit) => (mask >> bit) & 1),
+  );
+  const candidates = LAYOUTS.flatMap((layout) =>
+    BACKENDS.flatMap((backend) =>
+      DATABASES.flatMap((database) => AUTHS.map((auth) => ({ name: "app", layout, backend, database, auth }))),
+    ),
+  ).flatMap((stack) =>
+    UI_LIBRARIES.flatMap((ui) =>
+      addonSets.flatMap((addons) =>
+        LINTERS.flatMap((lint) =>
+          PACKAGE_MANAGERS.map((packageManager) => ({ ...stack, ui, addons, lint, packageManager })),
+        ),
+      ),
+    ),
+  );
+  return candidates.filter((candidate) => projectConfigSchema.safeParse(candidate).success);
+}
 
-const ADDON_SETS: readonly Addon[][] = Array.from({ length: 2 ** ADDONS.length }, (_, mask) =>
-  ADDONS.filter((_addon, bit) => (mask >> bit) & 1),
-);
-
-/** The 25 valid layout/backend/database/auth stacks, in a fixed order. */
-function stacks(): Pick<ProjectConfig, "layout" | "backend" | "database" | "auth">[] {
-  const result: Pick<ProjectConfig, "layout" | "backend" | "database" | "auth">[] = [];
-  for (const layout of LAYOUTS)
-    for (const backend of BACKENDS)
-      for (const database of DATABASES)
-        for (const auth of AUTHS) {
-          const probe = {
-            name: "app",
-            layout,
-            backend,
-            ui: "prism" as const,
-            database,
-            auth,
-            addons: [],
-            lint: "biome" as const,
-            packageManager: "pnpm" as const,
-          };
-          if (projectConfigSchema.safeParse(probe).success) result.push({ layout, backend, database, auth });
-        }
-  return result;
+/** The stack's choices, in one field order for every config: "layout=single", ..., "docker=true". */
+function choices({ layout, backend, database, auth, ui, lint, packageManager, addons }: ProjectConfig): string[] {
+  const has = ADDONS.map((addon) => [addon, addons.includes(addon)]);
+  return [...Object.entries({ layout, backend, database, auth, ui, lint, packageManager }), ...has].map(
+    ([field, value]) => `${field}=${value}`,
+  );
 }
 
 /**
- * nightly (100): every stack x every package manager with all addons, linters and UI libraries cycled so each
- * stack sees every linter and both libraries; plus every stack with no addons on pnpm. weekly (7200): every combination.
+ * What building this stack proves: each three of its choices (options and addons, on or off) work together. Most
+ * generated files depend on three choices at most. These depend on more, so each version of them counts too:
+ * the Docker files (layout, backend, database, package manager), the CI workflow (linter, package manager, Vitest)
+ * and .env.example (layout, backend, database, auth). A test compares the night's stacks with the generated files.
  */
-export function matrixConfigs(set: MatrixSet): ProjectConfig[] {
-  const all = stacks();
-  if (set === "weekly") {
-    return all.flatMap((stack) =>
-      UI_LIBRARIES.flatMap((ui) =>
-        ADDON_SETS.flatMap((addons) =>
-          LINTERS.flatMap((lint) =>
-            PACKAGE_MANAGERS.map((packageManager) => ({ name: "app", ...stack, ui, addons, lint, packageManager })),
-          ),
-        ),
-      ),
+function goals(config: ProjectConfig): string[] {
+  const { layout, backend, database, auth, lint, packageManager, addons } = config;
+  const all = choices(config);
+  const triples = all.flatMap((a, i) =>
+    all.slice(i + 1).flatMap((b, j) => all.slice(i + j + 2).map((c) => `${a} ${b} ${c}`)),
+  );
+  return [
+    ...triples,
+    `env: ${layout} ${backend} ${database} ${auth}`,
+    ...(addons.includes("docker") ? [`docker: ${layout} ${backend} ${database} ${packageManager}`] : []),
+    ...(addons.includes("github-actions") ? [`ci: ${lint} ${packageManager} ${addons.includes("vitest")}`] : []),
+  ];
+}
+
+/** Built every night whatever they add: the default stack, and the other one CI builds on every PR. */
+const ALWAYS: readonly ProjectConfig[] = [
+  { name: "app", ...DEFAULTS, addons: [...DEFAULTS.addons] },
+  {
+    name: "app",
+    layout: "turborepo",
+    backend: "nestjs",
+    ui: "shadcn",
+    database: "postgres-drizzle",
+    auth: "better-auth",
+    addons: [...ADDONS],
+    lint: "biome",
+    packageManager: "npm",
+  },
+];
+
+/** The items with the highest score, in their order. */
+function highest<T>(items: readonly T[], score: (item: T) => number): T[] {
+  const scores = items.map(score);
+  const top = Math.max(...scores);
+  return items.filter((_item, index) => scores[index] === top);
+}
+
+/**
+ * The night's stacks: ALWAYS, then whichever stack reaches the most goals not reached yet, until none is left. In a tie,
+ * the one whose choices were used least, then the first: always the same list, as each shard's job works it out alone.
+ */
+export function matrixConfigs(): ProjectConfig[] {
+  const candidates = acceptedConfigs().map((config) => ({ config, goals: goals(config) }));
+  const open = new Set(candidates.flatMap((candidate) => candidate.goals));
+  const uses = new Map<string, number>();
+  const picked: ProjectConfig[] = [];
+  const pick = (config: ProjectConfig) => {
+    picked.push(config);
+    for (const goal of goals(config)) open.delete(goal);
+    for (const choice of choices(config)) uses.set(choice, (uses.get(choice) ?? 0) + 1);
+  };
+  for (const config of ALWAYS) pick(config);
+  while (open.size > 0) {
+    const tied = highest(candidates, (candidate) => candidate.goals.filter((goal) => open.has(goal)).length);
+    const [best] = highest(tied, ({ config }) =>
+      choices(config).reduce((score, choice) => score - (uses.get(choice) ?? 0), 0),
     );
+    if (best === undefined) throw new Error("no stack reaches the goals left");
+    pick(best.config);
   }
-  return all.flatMap((stack, index) => [
-    ...PACKAGE_MANAGERS.map((packageManager, pm) => ({
-      name: "app",
-      ...stack,
-      ui: UI_LIBRARIES[(index + pm) % UI_LIBRARIES.length] ?? "prism",
-      addons: [...ADDONS],
-      lint: LINTERS[(index + pm) % LINTERS.length] ?? "biome",
-      packageManager,
-    })),
-    {
-      name: "app",
-      ...stack,
-      ui: UI_LIBRARIES[(index + 1) % UI_LIBRARIES.length] ?? "prism",
-      addons: [],
-      lint: LINTERS[index % LINTERS.length] ?? "biome",
-      packageManager: "pnpm" as const,
-    },
-  ]);
+  return picked;
 }
 
 /** `forge create` flags for a stack, without the command and name. */
@@ -115,8 +147,8 @@ export const STACK_TEST_ARGS = [
 /** The auth pages in a browser depend only on the UI library, and CI's two builds have one each: not once per stack. */
 export const STACK_TEST_ENV = { FORGE_SKIP_BROWSER: "1" } as const;
 
-function shardOf(set: MatrixSet, shard: number): ProjectConfig[] {
-  return matrixConfigs(set).filter((_config, index) => index % SHARDS[set] === shard);
+export function shardOf(stacks: readonly ProjectConfig[], shard: number): ProjectConfig[] {
+  return stacks.filter((_config, index) => index % SHARDS === shard);
 }
 
 function option(args: readonly string[], name: string): string | undefined {
@@ -124,18 +156,13 @@ function option(args: readonly string[], name: string): string | undefined {
   return index >= 0 ? args[index + 1] : undefined;
 }
 
-function parseSet(value: string | undefined): MatrixSet {
-  if (value === "nightly" || value === "weekly") return value;
-  throw new Error(`--set must be "nightly" or "weekly" (got ${JSON.stringify(value)})`);
-}
-
 /** Builds each stack of the shard through the build test; returns the failed stacks' flags. */
-function runShard(set: MatrixSet, shard: number): string[] {
+function runShard(shard: number): string[] {
   const cliDir = fileURLToPath(new URL("..", import.meta.url));
   const failed: string[] = [];
-  for (const config of shardOf(set, shard)) {
+  for (const config of shardOf(matrixConfigs(), shard)) {
     const flags = stackFlags(config);
-    console.log(`\n=== ${set} shard ${shard}: forge create app ${flags}`);
+    console.log(`\n=== shard ${shard}: forge create app ${flags}`);
     const result = spawnSync("pnpm", STACK_TEST_ARGS, {
       cwd: cliDir,
       stdio: "inherit",
@@ -143,7 +170,7 @@ function runShard(set: MatrixSet, shard: number): string[] {
       shell: process.platform === "win32",
     });
     if (result.status !== 0) failed.push(flags);
-    // A shard builds up to 9 stacks with Docker: drop images and build cache between them so the runner's disk lasts.
+    // Drop images and build cache between stacks so the runner's disk lasts.
     if (process.env.CI) {
       spawnSync("docker", ["image", "prune", "--all", "--force"], { cwd: cliDir, stdio: "ignore" });
       spawnSync("docker", ["builder", "prune", "--all", "--force"], { cwd: cliDir, stdio: "ignore" });
@@ -154,31 +181,27 @@ function runShard(set: MatrixSet, shard: number): string[] {
 
 function main(argv: readonly string[]): number {
   const [command, ...args] = argv;
-  const set = parseSet(option(args, "set"));
   if (command === "list") {
-    const shards = Array.from({ length: SHARDS[set] }, (_, shard) => shard).filter(
-      (shard) => shardOf(set, shard).length > 0,
-    );
-    console.log(JSON.stringify(shards));
+    console.log(JSON.stringify(Array.from({ length: SHARDS }, (_, shard) => shard)));
     return 0;
   }
   if (command === "stacks") {
-    for (const config of matrixConfigs(set)) console.log(stackFlags(config));
+    for (const config of matrixConfigs()) console.log(stackFlags(config));
     return 0;
   }
   if (command === "run") {
-    const shard = Number(option(args, "shard"));
-    if (!Number.isInteger(shard) || shard < 0 || shard >= SHARDS[set])
-      throw new Error(`--shard must be 0..${SHARDS[set] - 1}`);
-    const failed = runShard(set, shard);
+    // `||`: an empty value would be shard 0.
+    const shard = Number(option(args, "shard") || Number.NaN);
+    if (!Number.isInteger(shard) || shard < 0 || shard >= SHARDS) throw new Error(`--shard must be 0..${SHARDS - 1}`);
+    const failed = runShard(shard);
     console.log(
       failed.length === 0
-        ? `\nAll stacks of ${set} shard ${shard} passed.`
+        ? `\nAll stacks of shard ${shard} passed.`
         : `\nFailed stacks:\n${failed.map((flags) => `  ${flags}`).join("\n")}`,
     );
     return failed.length === 0 ? 0 : 1;
   }
-  throw new Error("Usage: matrix.js <list|stacks|run> --set <nightly|weekly> [--shard N]");
+  throw new Error("Usage: matrix.js <list|stacks|run --shard N>");
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

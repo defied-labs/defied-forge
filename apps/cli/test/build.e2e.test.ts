@@ -29,7 +29,7 @@ import {
  * Generate & build, for one stack: `forge create app --yes --install $FORGE_BUILD_ARGS`, then
  * every exit criterion that applies to it, for real: lint, types, tests, the CI workflow's own
  * commands in a fresh clone without secrets, the database + sign-up/sign-in, and the Docker
- * image via `docker compose up --build`. The matrix workflows run this once per stack.
+ * image via `docker compose up --build`. The matrix workflow runs this once per stack.
  *   pnpm --filter @defied/forge-cli test:build                       # the default stack
  *   FORGE_BUILD_ARGS="--pm bun --lint none" pnpm ... test:build      # any other stack
  * Needs the network and Docker. FORGE_SKIP_DOCKER=1 skips only the parts that need Docker.

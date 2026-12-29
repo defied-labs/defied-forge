@@ -332,16 +332,21 @@ describe.skipIf(!hasJq)("tag: Tag the published version", () => {
     ["the version's commit", { npm: () => ["\n"] }],
     ["its attestations", { npm: (commit: string) => [commit], served: [null] }],
     ["a provenance attestation", { npm: (commit: string) => [commit], served: ['{"attestations":[]}'] }],
-  ])("fails, visibly, when npm never shows %s", (_case, options) => {
-    const { code, output, log, tags } = runStep(options);
-    expect(code, output).toBe(1);
-    expect(commandsIn(output)).toEqual([expect.stringMatching(/^::error::/)]);
-    // The 10 minutes the step's comment promises.
-    const waited = [...log.matchAll(/^sleep (\d+)$/gm)].reduce((total, match) => total + Number(match[1]), 0);
-    expect(waited).toBeGreaterThanOrEqual(540);
-    expect(waited).toBeLessThanOrEqual(660);
-    expect(tags).toBe("");
-  });
+  ])(
+    "fails, visibly, when npm never shows %s",
+    (_case, options) => {
+      const { code, output, log, tags } = runStep(options);
+      expect(code, output).toBe(1);
+      expect(commandsIn(output)).toEqual([expect.stringMatching(/^::error::/)]);
+      // The 10 minutes the step's comment promises.
+      const waited = [...log.matchAll(/^sleep (\d+)$/gm)].reduce((total, match) => total + Number(match[1]), 0);
+      expect(waited).toBeGreaterThanOrEqual(540);
+      expect(waited).toBeLessThanOrEqual(660);
+      expect(tags).toBe("");
+      // 40 rounds of a few processes each: 26 s on Windows.
+    },
+    90_000,
+  );
 
   it("tags nothing when npm published the version from another commit, whose provenance it checks too", () => {
     const { code, output, log, tags } = runStep({ npm: () => [OTHER] });

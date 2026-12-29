@@ -1,8 +1,9 @@
 # @defied/forge-cli
 
-Generate a production-ready Next.js application from a short menu of options that are proven to work together:
-every combination is generated, installed, linted, type-checked, tested, built and served by a CI build matrix
-every week, and the ones with the Docker addon also run with `docker compose up`.
+Generate a production-ready Next.js application from a short menu of options that work together. CI generates every
+combination on each change. Every night a build matrix also installs, lints, type-checks, tests, builds and serves a
+set of them that covers every three options that can go together, and starts those with the Docker addon with
+`docker compose up`.
 
 ```bash
 npx @defied/forge-cli create my-app
