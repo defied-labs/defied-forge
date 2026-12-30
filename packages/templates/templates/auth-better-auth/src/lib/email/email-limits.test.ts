@@ -42,7 +42,9 @@ describe("emailCaps", () => {
     for (let i = 0; i < 5; i++) sent.push(await caps.allow("verification", "ada@example.com"));
     expect(sent).toEqual([true, true, true, false, false]);
     expect(await caps.allow("verification", "bob@example.com")).toBe(true);
-    now += 10 * 60_000;
+    now += 10 * 60_000 - 1;
+    expect(await caps.allow("verification", "ada@example.com")).toBe(false);
+    now += 1;
     expect(await caps.allow("verification", "ada@example.com")).toBe(true);
   });
 
@@ -72,6 +74,17 @@ describe("emailCaps", () => {
     expect(await caps.allow("password-reset", "user0@example.com")).toBe(true);
   });
 
+  it("starts over every 10 minutes: steady sign-ups never add up to the limit", async () => {
+    let now = 1_000_000;
+    const caps = emailCaps(memoryAdapter(), () => now);
+    const sent = [];
+    for (let i = 0; i < 90; i++) {
+      sent.push(await caps.allow("verification", `user${i}@example.com`));
+      now += 60_000; // One a minute: 10 in any 10 minutes.
+    }
+    expect(sent.every(Boolean)).toBe(true);
+  });
+
   // A total here would let anyone stop everyone's resets, by asking for some for accounts of their own.
   it("has no total for password resets: only the limit per address", async () => {
     const caps = emailCaps(memoryAdapter(), () => 0);
@@ -79,6 +92,29 @@ describe("emailCaps", () => {
     for (let i = 0; i < 40; i++) sent.push(await caps.allow("password-reset", `user${i}@example.com`));
     expect(sent.every(Boolean)).toBe(true);
     expect(await caps.allow("verification", "ada@example.com")).toBe(true);
+  });
+});
+
+describe("emailCaps under load", () => {
+  it("holds the limit for requests that arrive together, in a new window and after one", async () => {
+    let now = 0;
+    const caps = emailCaps(memoryAdapter(), () => now);
+    const burst = async () => {
+      const all = Array.from({ length: 6 }, () => caps.allow("password-reset", "ada@example.com"));
+      return (await Promise.all(all)).filter(Boolean).length;
+    };
+    expect(await burst()).toBe(3);
+    now = 10 * 60_000;
+    expect(await burst()).toBe(3);
+  });
+
+  it("refuses when the counter keeps changing under it", async () => {
+    const contended: CapAdapter = {
+      ...memoryAdapter(),
+      findMany: async () => [{ key: "k", count: 0, lastRequest: 0 }],
+      incrementOne: async () => null,
+    };
+    expect(await emailCaps(contended, () => 10 * 60_000).allow("password-reset", "ada@example.com")).toBe(false);
   });
 });
 

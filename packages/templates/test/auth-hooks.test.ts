@@ -145,3 +145,12 @@ describe("cappedSession (session rows)", () => {
     expect(cappedSession({ userAgent: null })).toEqual({ data: {} });
   });
 });
+
+describe("the OAuth body limit, at its edge", () => {
+  it("accepts 4096 bytes and refuses 4097", () => {
+    const empty = JSON.stringify({ provider: "github", callbackURL: "" }).length;
+    const body = (bytes: number) => ({ provider: "github", callbackURL: "a".repeat(bytes - empty) });
+    expect(oauthStartProblem("/sign-in/social", body(4096))).toBeUndefined();
+    expect(oauthStartProblem("/sign-in/social", body(4097))).toMatch(/too large/);
+  });
+});

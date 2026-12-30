@@ -130,6 +130,26 @@ describe("verifying an email takes the link and the account's password", () => {
   });
 });
 
+// Red team, 30/12: such an account stayed attached to the address, and its GitHub sign-in outlived the owner's reset.
+describe("a GitHub account whose email GitHub hasn't verified", () => {
+  it("gets no account here, so the address stays free for its owner", async () => {
+    stubGitHub({ email: EMAIL, verified: false });
+    const refused = await signInWithGitHub(app);
+    expect(refused.headers.get("location")).toMatch(/error=email_not_verified/);
+    expect(refused.headers.get("set-cookie") ?? "").not.toContain("session_token=");
+    expect(await users()).toEqual([]);
+    await signUp(OWNER);
+    expect((await signIn(OWNER, lastToken())).status).toBe(200);
+  });
+
+  it("still signs in to the account it already has", async () => {
+    stubGitHub({ email: EMAIL });
+    await signInWithGitHub(app);
+    stubGitHub({ email: EMAIL, verified: false });
+    expect((await signInWithGitHub(app)).headers.get("location")).toBe("/");
+  });
+});
+
 describe("an account nobody verified is deleted after 24 hours", () => {
   it("its address can sign up again: a new account, with a link and password of its own", async () => {
     await signUp(INTRUDER);
@@ -236,5 +256,30 @@ describe("an account nobody verified is deleted after 24 hours", () => {
     await signIn("wrong password");
     await signUp(INTRUDER, "other@example.com");
     expect(await users()).toHaveLength(2);
+  });
+});
+
+describe("an address in capitals, and accounts that can't be deleted", () => {
+  it("takes the link with the address typed in capitals", async () => {
+    await signUp(OWNER);
+    expect((await signIn(OWNER, lastToken(), "Owner@Example.com")).status).toBe(200);
+  });
+
+  it("accounts that can't be deleted don't keep the others from the sweep", async () => {
+    await app.sql("create table profile (user_id text not null references user(id))");
+    for (let index = 0; index < 21; index++) {
+      const created = Date.now() - (index < 20 ? 72 : 48) * HOUR;
+      await app.sql(
+        "insert into user (id, name, email, email_verified, created_at, updated_at) values (?, 'n', ?, 0, ?, 0)",
+        [`u${index}`, `old-${index}@example.com`, created],
+      );
+      await app.sql(
+        "insert into account (id, account_id, provider_id, user_id, created_at, updated_at) values (?, ?, 'credential', ?, 0, 0)",
+        [`a${index}`, `u${index}`, `u${index}`],
+      );
+    }
+    await app.sql("insert into profile select id from user where id <> 'u20'");
+    for (const n of [1, 2, 3]) await signUp(OWNER, `s${n}@example.com`);
+    expect(await app.sql("select id from user where id = 'u20'")).toEqual([]);
   });
 });

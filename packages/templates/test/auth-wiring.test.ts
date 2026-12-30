@@ -119,6 +119,18 @@ describe("a password reset", () => {
     expect(await app.sql("select id from verification")).toHaveLength(1);
   });
 
+  // Red team, 30/12: anyone could use up an address's 3 links with ones that open an error page, or another page.
+  it.each([[undefined], ["/"], ["/sign-up"]])(
+    "is mailed a link to the reset page even when asked for with redirectTo %s",
+    async (redirectTo) => {
+      await app.post("request-password-reset", { email: EMAIL, redirectTo });
+      const [link = ""] = /http:\S+reset-password\S+/.exec(app.mails.at(-1) ?? "") ?? [];
+      const landed = new URL((await app.get(link)).headers.get("location") ?? "", "http://localhost:3000");
+      expect(landed.pathname).toBe("/reset-password");
+      expect((await reset(landed.searchParams.get("token") ?? "")).status).toBe(200);
+    },
+  );
+
   it("stores no working token: a database dump gives no way in", async () => {
     const token = await resetToken();
     expect(token.length).toBeGreaterThan(10);
@@ -156,7 +168,7 @@ describe("limits in production", () => {
     };
     expect(await tries(Array(4).fill("198.18.0.5"))).toEqual([401, 401, 401, 429]);
     expect(await tries(["198.18.0.6"])).toEqual([401]);
-    expect(await tries([1, 2, 3, 4].map((subnet) => `2001:db8:1:${subnet}::1`))).toEqual([401, 401, 401, 429]);
+    expect(await tries([1, 2, 3, 4].map((subnet) => `2001:db8:1:${subnet}00::1`))).toEqual([401, 401, 401, 429]);
     expect(await tries(["2001:db8:2:1::1"])).toEqual([401]);
   });
 
@@ -321,5 +333,107 @@ describe("the server's start (src/instrumentation.ts)", () => {
     app = await startAuthApp({ ...GITHUB, ...dev });
     expect(await startServer()).toBeUndefined();
     expect(app.mails.join("\n")).toContain("http://localhost:3101/api/auth/callback/github");
+  });
+});
+
+type Instance = {
+  options: { plugins?: { id: string }[] };
+  $context: Promise<{ internalAdapter: { updateUser: (id: string, data: object) => Promise<unknown> } }>;
+};
+
+describe("options nothing else reaches", () => {
+  it("caps the name on every later write too, not only when the account is created", async () => {
+    app = await startAuthApp();
+    await signUp();
+    const { internalAdapter } = await (app.getAuth() as Instance).$context;
+    const [user] = await app.sql("select id from user");
+    await internalAdapter.updateUser(String(user?.id), { name: "n".repeat(500) });
+    expect(await app.sql("select length(name) as n from user")).toMatchObject([{ n: 100 }]);
+  });
+
+  it("in production, trusts no localhost origin, whatever PORT says", async () => {
+    app = await startAuthApp({ ...PRODUCTION, PORT: "3101" });
+    expect((await signUp(EMAIL, { origin: "http://localhost:3101", cookie: "a=b" })).status).toBe(403);
+  });
+
+  it("in development, trusts the port being served, also when BETTER_AUTH_URL names another", async () => {
+    app = await startAuthApp({ NODE_ENV: "development", PORT: "3101", BETTER_AUTH_URL: "http://localhost:8080" });
+    const page = (port: number) => ({ origin: `http://localhost:${port}`, cookie: "a=b" });
+    expect((await signUp(EMAIL, page(3101))).status).toBe(200);
+    expect((await signUp(EMAIL, page(3102))).status).toBe(403);
+  });
+
+  it("keeps nextCookies() last, for Server Actions", async () => {
+    app = await startAuthApp();
+    expect((app.getAuth() as Instance).options.plugins?.at(-1)?.id).toBe("next-cookies");
+  });
+
+  it("says at startup when a deployed app can send no email", async () => {
+    const deployed = { BETTER_AUTH_URL: "https://app.example.com", AUTH_IP_HEADER: "x-real-ip" };
+    app = await startAuthApp({ ...PRODUCTION, ...deployed, NEXT_RUNTIME: "nodejs" });
+    const instrumentation = "@/instrumentation";
+    await ((await import(instrumentation)) as { register: () => Promise<void> }).register();
+    expect(app.problems.join("\n")).toMatch(/no email is sent/);
+  });
+});
+
+describe("the mail provider is slow", () => {
+  const open: (() => void)[] = [];
+  let hold = false;
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  beforeEach(async () => {
+    open.length = 0;
+    hold = false;
+    app = await startAuthApp({ RESEND_API_KEY: "re_test", EMAIL_FROM: "a@example.com" });
+    vi.stubGlobal("fetch", () =>
+      hold
+        ? new Promise<Response>((resolve) => open.push(() => resolve(Response.json({}))))
+        : Promise.resolve(Response.json({})),
+    );
+  });
+  /** The route itself: app.post also waits for what runs after the response. */
+  async function answer(path: string, body: object): Promise<number | string> {
+    const module = "@/app/api/auth/[...all]/route";
+    const { POST } = (await import(module)) as { POST: (request: Request) => Promise<Response> };
+    const headers = { origin: "http://localhost:3000", "content-type": "application/json" };
+    const request = new Request(`http://localhost:3000/api/auth/${path}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    });
+    return Promise.race([POST(request).then((response) => response.status), pause(5_000).then(() => "waiting")]);
+  }
+  const drain = async () => {
+    for (let quiet = 0; quiet < 3; quiet = open.length ? 0 : quiet + 1) {
+      open.shift()?.();
+      await pause(50);
+    }
+  };
+
+  it.each([
+    ["sign-up/email", { name: "N", email: "new@example.com", password: PASSWORD }],
+    ["request-password-reset", { email: EMAIL }],
+  ])("%s answers while the email is still being sent", async (path, body) => {
+    await signUp();
+    hold = true;
+    try {
+      expect(await answer(path, body)).toBe(200);
+    } finally {
+      await pause(200);
+      await drain();
+    }
+  });
+
+  it("sends at most 5 emails at once", async () => {
+    hold = true;
+    try {
+      for (let n = 0; n < 7; n++) {
+        await answer("sign-up/email", { name: "N", email: `q${n}@example.com`, password: PASSWORD });
+      }
+      await pause(500);
+      expect(open).toHaveLength(5);
+    } finally {
+      await drain();
+    }
   });
 });

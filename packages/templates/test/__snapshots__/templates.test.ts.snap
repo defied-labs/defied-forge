@@ -505,10 +505,12 @@ URLs; Google wants each one listed. This follows the port only while \`BETTER_AU
 
 A GitHub/Google sign-in is linked to an email and password account with the same email only once that account's
 email is verified: before that, linking would hand the account to whoever registered the address first. An account nobody
-verified is deleted after 24 hours (Email, below), and the sign-in then creates its own.
+verified is deleted after 24 hours (Email, below), and the sign-in then creates its own. A GitHub or Google account whose
+email isn't verified there gets no account here: anyone can put someone else's address in theirs.
 
 In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`). Other providers Better Auth supports
-(Discord, Microsoft...) follow the same pattern in \`src/lib/oauth.ts\`.
+(Discord, Microsoft...) follow the same pattern in \`src/lib/oauth.ts\`. Some never say that an email is verified, or not
+always (Spotify, Microsoft): \`unverifiedProfile\` there refuses their new users until you decide how far to trust them.
 
 ### From a phone or a remote machine
 
@@ -550,7 +552,7 @@ per 10 minutes per client IP. The answer is the same for an address without an a
 out everywhere, ends any other reset link they were sent, and marks the address verified, since the link proves the mailbox is theirs. That is also how someone takes
 back an account another person registered with their address.
 
-Whoever asks, per 10 minutes the app mails one address at most 3 verification and 3 reset links, and everyone together
+Whoever asks, in each 10-minute window the app mails one address at most 3 verification and 3 reset links, and everyone together
 at most 30 verification links, at most 5 at once (\`src/lib/email/email-limits.ts\`, counters in the \`rate_limit\`
 table): rotating IPs can't turn sign-up into a mail cannon. Reset links have no total, so nobody can use it up and stop
 everyone else's: they go only to accounts that exist. One client IP can sign
@@ -2064,9 +2066,6 @@ import { type FormEvent, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import { usePendingEmail } from "./use-pending-email";
 
-/** Where a reset link lands: this page with ?token=..., or ?error=INVALID_TOKEN when it is expired or used. */
-const RESET_URL = "/reset-password";
-
 /** Everything the "forgot your password" form does; forgot-password-form.tsx only draws it with your UI library. */
 export function useForgotPassword() {
   const [error, setError] = useState<string | null>(null);
@@ -2083,7 +2082,7 @@ export function useForgotPassword() {
     setBusy(true);
     setError(null);
     try {
-      const { error: failure } = await authClient.requestPasswordReset({ email, redirectTo: RESET_URL });
+      const { error: failure } = await authClient.requestPasswordReset({ email });
       // The same answer whether or not the address has an account.
       if (!failure) {
         waitFor({ email, reason: "password-reset" });
@@ -3064,10 +3063,10 @@ import { assertAuthEnv, devBaseURL, list, mayWriteLinks } from "./auth-env";
 import { cappedProfile, cappedSession, oauthStartProblem, profileProblem, withoutIdToken } from "./auth-hooks";
 import { onlyAuthEndpoints } from "./auth-rate-limit";
 import { type CapAdapter, type EmailKind, emailCaps, sendQueue } from "./email/email-limits";
-import { passwordResetEmail } from "./email/password-reset-email";
+import { passwordResetEmail, resetLink } from "./email/password-reset-email";
 import { type Email, sendEmail } from "./email/send-email";
 import { verificationEmail } from "./email/verification-email";
-import { socialProviders } from "./oauth";
+import { socialProviders, unverifiedProfile } from "./oauth";
 import { dropExpiredAccount, sweepExpiredAccounts } from "./unverified-accounts";
 import { VERIFICATION_HEADER, verificationLink } from "./verification-link";
 import { linkClaims, verifyOnSignIn } from "./verify-on-sign-in";
@@ -3184,7 +3183,7 @@ function createAuth() {
       requireEmailVerification: true,
       // Sent after the response, like the verification link below: the answer is the same for an unknown address.
       sendResetPassword: async ({ user, url }) => {
-        after(() => mail("password-reset", passwordResetEmail(user.email, url)));
+        after(() => mail("password-reset", passwordResetEmail(user.email, resetLink(url))));
       },
       // Whoever knew the old password is signed out everywhere.
       revokeSessionsOnPasswordReset: true,
@@ -3210,6 +3209,8 @@ function createAuth() {
     disabledPaths: ["/verify-email"],
     // GitHub/Google, each only when its client ID and secret are set (src/lib/oauth.ts).
     socialProviders: socialProviders(dropExpiredAccount),
+    // A new GitHub/Google account only with an email the provider verified (src/lib/oauth.ts).
+    user: { validateUserInfo: unverifiedProfile },
     // A GitHub/Google sign-in is linked to an email/password account only once that account's email is verified:
     // otherwise whoever registered someone else's email with a password would get their account. Better Auth's
     // default, pinned.
@@ -3375,7 +3376,9 @@ describe("emailCaps", () => {
     for (let i = 0; i < 5; i++) sent.push(await caps.allow("verification", "ada@example.com"));
     expect(sent).toEqual([true, true, true, false, false]);
     expect(await caps.allow("verification", "bob@example.com")).toBe(true);
-    now += 10 * 60_000;
+    now += 10 * 60_000 - 1;
+    expect(await caps.allow("verification", "ada@example.com")).toBe(false);
+    now += 1;
     expect(await caps.allow("verification", "ada@example.com")).toBe(true);
   });
 
@@ -3405,6 +3408,17 @@ describe("emailCaps", () => {
     expect(await caps.allow("password-reset", "user0@example.com")).toBe(true);
   });
 
+  it("starts over every 10 minutes: steady sign-ups never add up to the limit", async () => {
+    let now = 1_000_000;
+    const caps = emailCaps(memoryAdapter(), () => now);
+    const sent = [];
+    for (let i = 0; i < 90; i++) {
+      sent.push(await caps.allow("verification", \`user\${i}@example.com\`));
+      now += 60_000; // One a minute: 10 in any 10 minutes.
+    }
+    expect(sent.every(Boolean)).toBe(true);
+  });
+
   // A total here would let anyone stop everyone's resets, by asking for some for accounts of their own.
   it("has no total for password resets: only the limit per address", async () => {
     const caps = emailCaps(memoryAdapter(), () => 0);
@@ -3412,6 +3426,29 @@ describe("emailCaps", () => {
     for (let i = 0; i < 40; i++) sent.push(await caps.allow("password-reset", \`user\${i}@example.com\`));
     expect(sent.every(Boolean)).toBe(true);
     expect(await caps.allow("verification", "ada@example.com")).toBe(true);
+  });
+});
+
+describe("emailCaps under load", () => {
+  it("holds the limit for requests that arrive together, in a new window and after one", async () => {
+    let now = 0;
+    const caps = emailCaps(memoryAdapter(), () => now);
+    const burst = async () => {
+      const all = Array.from({ length: 6 }, () => caps.allow("password-reset", "ada@example.com"));
+      return (await Promise.all(all)).filter(Boolean).length;
+    };
+    expect(await burst()).toBe(3);
+    now = 10 * 60_000;
+    expect(await burst()).toBe(3);
+  });
+
+  it("refuses when the counter keeps changing under it", async () => {
+    const contended: CapAdapter = {
+      ...memoryAdapter(),
+      findMany: async () => [{ key: "k", count: 0, lastRequest: 0 }],
+      incrementOne: async () => null,
+    };
+    expect(await emailCaps(contended, () => 10 * 60_000).allow("password-reset", "ada@example.com")).toBe(false);
   });
 });
 
@@ -3502,8 +3539,10 @@ const addressKey = (kind: EmailKind, email: string) =>
 const TOTAL_KEY = "email-cap:total:verification";
 
 /**
- * Counters in the rate_limit table, updated the way Better Auth's own limiter does (create, or reset after the
- * window, or add one while under the limit, each a single conditional write), so they hold across instances.
+ * Counters in the rate_limit table: create, or reset after the window, or add one while under the limit, each a single
+ * conditional write, so they hold across instances. \`lastRequest\` is when the window started, not the last email
+ * (Better Auth's own limiter moves it each time): otherwise 30 sign-ups an hour would reach a limit of 30 in 10 minutes.
+ * Windows are fixed, so around the end of one, the last emails of it and the first of the next can go out together.
  * Addresses are stored as hashes.
  */
 export function emailCaps(adapter: CapAdapter, clock: () => number = Date.now) {
@@ -3544,7 +3583,6 @@ export function emailCaps(adapter: CapAdapter, clock: () => number = Date.now) {
         { field: "count", operator: "lt", value: max },
       ],
       increment: { count: 1 },
-      set: { lastRequest: now },
     });
     return Boolean(counted);
   };
@@ -3622,6 +3660,20 @@ export function linkEmail({ to, subject, intro, url, outro }: LinkEmail): Email 
 ",
   "src/lib/email/password-reset-email.ts": "import { linkEmail } from "./link-email";
 import type { Email } from "./send-email";
+
+/** Where a reset link lands: this page with ?token=..., or ?error=INVALID_TOKEN when it is expired or used. */
+const RESET_PAGE = "/reset-password";
+
+/**
+ * Better Auth's reset link, always to the app's reset page. Whoever asks for a link can name another page of the app
+ * (redirectTo), or none (an error page): with the limit per address, 3 such requests would leave its owner without a
+ * link that works.
+ */
+export function resetLink(betterAuthUrl: string): string {
+  const link = new URL(betterAuthUrl);
+  link.searchParams.set("callbackURL", RESET_PAGE);
+  return link.href;
+}
 
 /** The "choose a new password" message, sent from /forgot-password. */
 export function passwordResetEmail(to: string, url: string): Email {
@@ -3915,6 +3967,23 @@ export function socialProviders(beforeLookup: (email: unknown) => Promise<void>)
     return {}; // Better Auth's own mapping, unchanged.
   };
   return Object.fromEntries(Object.entries(configured()).map(([id, base]) => [id, { ...base, mapProfileToUser }]));
+}
+
+/**
+ * Better Auth's \`user.validateUserInfo\`: no new account for a GitHub/Google profile whose email the provider hasn't
+ * verified. Anyone can put your address in theirs: the account would hold it, and their sign-in would still open it
+ * after you took it back with a password reset. Accounts that exist keep signing in; linking has its own check.
+ * A provider that never says "verified" (Spotify) gets no new users this way: exempt it only if you trust its emails.
+ */
+export function unverifiedProfile({
+  user,
+  source,
+}: Readonly<{ user: { emailVerified?: boolean }; source: { method: string; action: string } }>) {
+  if (source.method !== "oauth" || source.action !== "create-user" || user.emailVerified) return undefined;
+  return {
+    error: "email_not_verified",
+    errorDescription: "The account you chose has an unverified email address. Verify it there, then sign in again.",
+  };
 }
 
 /** The providers to offer on the sign-in and sign-up pages. */
@@ -4804,10 +4873,12 @@ URLs; Google wants each one listed. This follows the port only while \`BETTER_AU
 
 A GitHub/Google sign-in is linked to an email and password account with the same email only once that account's
 email is verified: before that, linking would hand the account to whoever registered the address first. An account nobody
-verified is deleted after 24 hours (Email, below), and the sign-in then creates its own.
+verified is deleted after 24 hours (Email, below), and the sign-in then creates its own. A GitHub or Google account whose
+email isn't verified there gets no account here: anyone can put someone else's address in theirs.
 
 In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`). Other providers Better Auth supports
-(Discord, Microsoft...) follow the same pattern in \`src/lib/oauth.ts\`.
+(Discord, Microsoft...) follow the same pattern in \`src/lib/oauth.ts\`. Some never say that an email is verified, or not
+always (Spotify, Microsoft): \`unverifiedProfile\` there refuses their new users until you decide how far to trust them.
 
 ### From a phone or a remote machine
 
@@ -4849,7 +4920,7 @@ per 10 minutes per client IP. The answer is the same for an address without an a
 out everywhere, ends any other reset link they were sent, and marks the address verified, since the link proves the mailbox is theirs. That is also how someone takes
 back an account another person registered with their address.
 
-Whoever asks, per 10 minutes the app mails one address at most 3 verification and 3 reset links, and everyone together
+Whoever asks, in each 10-minute window the app mails one address at most 3 verification and 3 reset links, and everyone together
 at most 30 verification links, at most 5 at once (\`src/lib/email/email-limits.ts\`, counters in the \`rate_limit\`
 table): rotating IPs can't turn sign-up into a mail cannon. Reset links have no total, so nobody can use it up and stop
 everyone else's: they go only to accounts that exist. One client IP can sign
@@ -6582,9 +6653,6 @@ import { type FormEvent, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import { usePendingEmail } from "./use-pending-email";
 
-/** Where a reset link lands: this page with ?token=..., or ?error=INVALID_TOKEN when it is expired or used. */
-const RESET_URL = "/reset-password";
-
 /** Everything the "forgot your password" form does; forgot-password-form.tsx only draws it with your UI library. */
 export function useForgotPassword() {
   const [error, setError] = useState<string | null>(null);
@@ -6601,7 +6669,7 @@ export function useForgotPassword() {
     setBusy(true);
     setError(null);
     try {
-      const { error: failure } = await authClient.requestPasswordReset({ email, redirectTo: RESET_URL });
+      const { error: failure } = await authClient.requestPasswordReset({ email });
       // The same answer whether or not the address has an account.
       if (!failure) {
         waitFor({ email, reason: "password-reset" });
@@ -7566,10 +7634,10 @@ import { assertAuthEnv, devBaseURL, list, mayWriteLinks } from "./auth-env";
 import { cappedProfile, cappedSession, oauthStartProblem, profileProblem, withoutIdToken } from "./auth-hooks";
 import { onlyAuthEndpoints } from "./auth-rate-limit";
 import { type CapAdapter, type EmailKind, emailCaps, sendQueue } from "./email/email-limits";
-import { passwordResetEmail } from "./email/password-reset-email";
+import { passwordResetEmail, resetLink } from "./email/password-reset-email";
 import { type Email, sendEmail } from "./email/send-email";
 import { verificationEmail } from "./email/verification-email";
-import { socialProviders } from "./oauth";
+import { socialProviders, unverifiedProfile } from "./oauth";
 import { dropExpiredAccount, sweepExpiredAccounts } from "./unverified-accounts";
 import { VERIFICATION_HEADER, verificationLink } from "./verification-link";
 import { linkClaims, verifyOnSignIn } from "./verify-on-sign-in";
@@ -7686,7 +7754,7 @@ function createAuth() {
       requireEmailVerification: true,
       // Sent after the response, like the verification link below: the answer is the same for an unknown address.
       sendResetPassword: async ({ user, url }) => {
-        after(() => mail("password-reset", passwordResetEmail(user.email, url)));
+        after(() => mail("password-reset", passwordResetEmail(user.email, resetLink(url))));
       },
       // Whoever knew the old password is signed out everywhere.
       revokeSessionsOnPasswordReset: true,
@@ -7712,6 +7780,8 @@ function createAuth() {
     disabledPaths: ["/verify-email"],
     // GitHub/Google, each only when its client ID and secret are set (src/lib/oauth.ts).
     socialProviders: socialProviders(dropExpiredAccount),
+    // A new GitHub/Google account only with an email the provider verified (src/lib/oauth.ts).
+    user: { validateUserInfo: unverifiedProfile },
     // A GitHub/Google sign-in is linked to an email/password account only once that account's email is verified:
     // otherwise whoever registered someone else's email with a password would get their account. Better Auth's
     // default, pinned.
@@ -7877,7 +7947,9 @@ describe("emailCaps", () => {
     for (let i = 0; i < 5; i++) sent.push(await caps.allow("verification", "ada@example.com"));
     expect(sent).toEqual([true, true, true, false, false]);
     expect(await caps.allow("verification", "bob@example.com")).toBe(true);
-    now += 10 * 60_000;
+    now += 10 * 60_000 - 1;
+    expect(await caps.allow("verification", "ada@example.com")).toBe(false);
+    now += 1;
     expect(await caps.allow("verification", "ada@example.com")).toBe(true);
   });
 
@@ -7907,6 +7979,17 @@ describe("emailCaps", () => {
     expect(await caps.allow("password-reset", "user0@example.com")).toBe(true);
   });
 
+  it("starts over every 10 minutes: steady sign-ups never add up to the limit", async () => {
+    let now = 1_000_000;
+    const caps = emailCaps(memoryAdapter(), () => now);
+    const sent = [];
+    for (let i = 0; i < 90; i++) {
+      sent.push(await caps.allow("verification", \`user\${i}@example.com\`));
+      now += 60_000; // One a minute: 10 in any 10 minutes.
+    }
+    expect(sent.every(Boolean)).toBe(true);
+  });
+
   // A total here would let anyone stop everyone's resets, by asking for some for accounts of their own.
   it("has no total for password resets: only the limit per address", async () => {
     const caps = emailCaps(memoryAdapter(), () => 0);
@@ -7914,6 +7997,29 @@ describe("emailCaps", () => {
     for (let i = 0; i < 40; i++) sent.push(await caps.allow("password-reset", \`user\${i}@example.com\`));
     expect(sent.every(Boolean)).toBe(true);
     expect(await caps.allow("verification", "ada@example.com")).toBe(true);
+  });
+});
+
+describe("emailCaps under load", () => {
+  it("holds the limit for requests that arrive together, in a new window and after one", async () => {
+    let now = 0;
+    const caps = emailCaps(memoryAdapter(), () => now);
+    const burst = async () => {
+      const all = Array.from({ length: 6 }, () => caps.allow("password-reset", "ada@example.com"));
+      return (await Promise.all(all)).filter(Boolean).length;
+    };
+    expect(await burst()).toBe(3);
+    now = 10 * 60_000;
+    expect(await burst()).toBe(3);
+  });
+
+  it("refuses when the counter keeps changing under it", async () => {
+    const contended: CapAdapter = {
+      ...memoryAdapter(),
+      findMany: async () => [{ key: "k", count: 0, lastRequest: 0 }],
+      incrementOne: async () => null,
+    };
+    expect(await emailCaps(contended, () => 10 * 60_000).allow("password-reset", "ada@example.com")).toBe(false);
   });
 });
 
@@ -8004,8 +8110,10 @@ const addressKey = (kind: EmailKind, email: string) =>
 const TOTAL_KEY = "email-cap:total:verification";
 
 /**
- * Counters in the rate_limit table, updated the way Better Auth's own limiter does (create, or reset after the
- * window, or add one while under the limit, each a single conditional write), so they hold across instances.
+ * Counters in the rate_limit table: create, or reset after the window, or add one while under the limit, each a single
+ * conditional write, so they hold across instances. \`lastRequest\` is when the window started, not the last email
+ * (Better Auth's own limiter moves it each time): otherwise 30 sign-ups an hour would reach a limit of 30 in 10 minutes.
+ * Windows are fixed, so around the end of one, the last emails of it and the first of the next can go out together.
  * Addresses are stored as hashes.
  */
 export function emailCaps(adapter: CapAdapter, clock: () => number = Date.now) {
@@ -8046,7 +8154,6 @@ export function emailCaps(adapter: CapAdapter, clock: () => number = Date.now) {
         { field: "count", operator: "lt", value: max },
       ],
       increment: { count: 1 },
-      set: { lastRequest: now },
     });
     return Boolean(counted);
   };
@@ -8124,6 +8231,20 @@ export function linkEmail({ to, subject, intro, url, outro }: LinkEmail): Email 
 ",
   "src/lib/email/password-reset-email.ts": "import { linkEmail } from "./link-email";
 import type { Email } from "./send-email";
+
+/** Where a reset link lands: this page with ?token=..., or ?error=INVALID_TOKEN when it is expired or used. */
+const RESET_PAGE = "/reset-password";
+
+/**
+ * Better Auth's reset link, always to the app's reset page. Whoever asks for a link can name another page of the app
+ * (redirectTo), or none (an error page): with the limit per address, 3 such requests would leave its owner without a
+ * link that works.
+ */
+export function resetLink(betterAuthUrl: string): string {
+  const link = new URL(betterAuthUrl);
+  link.searchParams.set("callbackURL", RESET_PAGE);
+  return link.href;
+}
 
 /** The "choose a new password" message, sent from /forgot-password. */
 export function passwordResetEmail(to: string, url: string): Email {
@@ -8417,6 +8538,23 @@ export function socialProviders(beforeLookup: (email: unknown) => Promise<void>)
     return {}; // Better Auth's own mapping, unchanged.
   };
   return Object.fromEntries(Object.entries(configured()).map(([id, base]) => [id, { ...base, mapProfileToUser }]));
+}
+
+/**
+ * Better Auth's \`user.validateUserInfo\`: no new account for a GitHub/Google profile whose email the provider hasn't
+ * verified. Anyone can put your address in theirs: the account would hold it, and their sign-in would still open it
+ * after you took it back with a password reset. Accounts that exist keep signing in; linking has its own check.
+ * A provider that never says "verified" (Spotify) gets no new users this way: exempt it only if you trust its emails.
+ */
+export function unverifiedProfile({
+  user,
+  source,
+}: Readonly<{ user: { emailVerified?: boolean }; source: { method: string; action: string } }>) {
+  if (source.method !== "oauth" || source.action !== "create-user" || user.emailVerified) return undefined;
+  return {
+    error: "email_not_verified",
+    errorDescription: "The account you chose has an unverified email address. Verify it there, then sign in again.",
+  };
 }
 
 /** The providers to offer on the sign-in and sign-up pages. */

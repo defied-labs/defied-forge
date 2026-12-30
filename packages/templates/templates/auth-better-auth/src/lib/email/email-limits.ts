@@ -42,8 +42,10 @@ const addressKey = (kind: EmailKind, email: string) =>
 const TOTAL_KEY = "email-cap:total:verification";
 
 /**
- * Counters in the rate_limit table, updated the way Better Auth's own limiter does (create, or reset after the
- * window, or add one while under the limit, each a single conditional write), so they hold across instances.
+ * Counters in the rate_limit table: create, or reset after the window, or add one while under the limit, each a single
+ * conditional write, so they hold across instances. `lastRequest` is when the window started, not the last email
+ * (Better Auth's own limiter moves it each time): otherwise 30 sign-ups an hour would reach a limit of 30 in 10 minutes.
+ * Windows are fixed, so around the end of one, the last emails of it and the first of the next can go out together.
  * Addresses are stored as hashes.
  */
 export function emailCaps(adapter: CapAdapter, clock: () => number = Date.now) {
@@ -84,7 +86,6 @@ export function emailCaps(adapter: CapAdapter, clock: () => number = Date.now) {
         { field: "count", operator: "lt", value: max },
       ],
       increment: { count: 1 },
-      set: { lastRequest: now },
     });
     return Boolean(counted);
   };

@@ -148,7 +148,9 @@ describe("a second submit while the first one is running sends nothing", () => {
     await run(() => form.current.onSocial("github"));
     await run(() => form.current.onSocial("github"));
     await submit();
-    expect(sent.map(({ path, body }) => [path, body.provider])).toEqual([["sign-in/social", "github"]]);
+    expect(sent.map(({ path, body }) => [path, body.provider, body.callbackURL])).toEqual([
+      ["sign-in/social", "github", "/"],
+    ]);
     expect(form.current.busy).toBe("github");
     await answer(refused("NOPE"));
     await submit();
@@ -248,7 +250,7 @@ describe("where each form leads", () => {
   it("a forgotten password: a link to the reset page, and the same answer for every address", async () => {
     const form = renderForm(() => useForgotPassword());
     await submit();
-    expect(sent[0]?.body).toEqual({ email: "ann@example.com", redirectTo: "/reset-password" });
+    expect(sent[0]?.body).toEqual({ email: "ann@example.com" });
     await answer(ok({ status: true }));
     expect(form.current.pendingEmail).toEqual({ email: "ann@example.com", reason: "password-reset" });
   });
@@ -275,5 +277,24 @@ describe("where each form leads", () => {
 
   it("no token at all: the link failed before anything is sent", () => {
     expect(renderForm(() => useResetPassword(undefined)).current.linkFailed).toBe(true);
+  });
+});
+
+describe("what a refused request says", () => {
+  it("too many reset links: wait", async () => {
+    const form = renderForm(() => useForgotPassword());
+    await submit();
+    await answer(Response.json({ message: "Too many requests." }, { status: 429 }));
+    expect(form.current.error).toBe("Too many links requested. Wait a few minutes, then try again.");
+  });
+
+  it.each([
+    ["EMAIL_ALREADY_VERIFIED", /already verified/],
+    ["EMAIL_MISMATCH", /another account/],
+  ])("a new link refused with %s: what to do", async (code, message) => {
+    const { result: panel } = renderHook(() => useInboxPanel({ email: "ann@example.com", reason: "unverified" }));
+    await run(() => panel.current.resend());
+    await answer(refused(code));
+    expect(panel.current.message).toMatch(message);
   });
 });

@@ -9,10 +9,10 @@ import { assertAuthEnv, devBaseURL, list, mayWriteLinks } from "./auth-env";
 import { cappedProfile, cappedSession, oauthStartProblem, profileProblem, withoutIdToken } from "./auth-hooks";
 import { onlyAuthEndpoints } from "./auth-rate-limit";
 import { type CapAdapter, type EmailKind, emailCaps, sendQueue } from "./email/email-limits";
-import { passwordResetEmail } from "./email/password-reset-email";
+import { passwordResetEmail, resetLink } from "./email/password-reset-email";
 import { type Email, sendEmail } from "./email/send-email";
 import { verificationEmail } from "./email/verification-email";
-import { socialProviders } from "./oauth";
+import { socialProviders, unverifiedProfile } from "./oauth";
 import { dropExpiredAccount, sweepExpiredAccounts } from "./unverified-accounts";
 import { VERIFICATION_HEADER, verificationLink } from "./verification-link";
 import { linkClaims, verifyOnSignIn } from "./verify-on-sign-in";
@@ -129,7 +129,7 @@ function createAuth() {
       requireEmailVerification: true,
       // Sent after the response, like the verification link below: the answer is the same for an unknown address.
       sendResetPassword: async ({ user, url }) => {
-        after(() => mail("password-reset", passwordResetEmail(user.email, url)));
+        after(() => mail("password-reset", passwordResetEmail(user.email, resetLink(url))));
       },
       // Whoever knew the old password is signed out everywhere.
       revokeSessionsOnPasswordReset: true,
@@ -155,6 +155,8 @@ function createAuth() {
     disabledPaths: ["/verify-email"],
     // GitHub/Google, each only when its client ID and secret are set (src/lib/oauth.ts).
     socialProviders: socialProviders(dropExpiredAccount),
+    // A new GitHub/Google account only with an email the provider verified (src/lib/oauth.ts).
+    user: { validateUserInfo: unverifiedProfile },
     // A GitHub/Google sign-in is linked to an email/password account only once that account's email is verified:
     // otherwise whoever registered someone else's email with a password would get their account. Better Auth's
     // default, pinned.

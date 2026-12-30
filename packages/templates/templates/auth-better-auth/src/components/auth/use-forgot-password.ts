@@ -4,9 +4,6 @@ import { type FormEvent, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import { usePendingEmail } from "./use-pending-email";
 
-/** Where a reset link lands: this page with ?token=..., or ?error=INVALID_TOKEN when it is expired or used. */
-const RESET_URL = "/reset-password";
-
 /** Everything the "forgot your password" form does; forgot-password-form.tsx only draws it with your UI library. */
 export function useForgotPassword() {
   const [error, setError] = useState<string | null>(null);
@@ -23,7 +20,7 @@ export function useForgotPassword() {
     setBusy(true);
     setError(null);
     try {
-      const { error: failure } = await authClient.requestPasswordReset({ email, redirectTo: RESET_URL });
+      const { error: failure } = await authClient.requestPasswordReset({ email });
       // The same answer whether or not the address has an account.
       if (!failure) {
         waitFor({ email, reason: "password-reset" });

@@ -56,3 +56,20 @@ describe("OAuth providers (generated src/lib/oauth.ts)", () => {
     expect(seen).toEqual(["github@example.com", "google@example.com"]);
   });
 });
+
+describe("the account lookup waits", () => {
+  it("until the expired account is gone", async () => {
+    vi.stubEnv("GITHUB_CLIENT_ID", "a");
+    vi.stubEnv("GITHUB_CLIENT_SECRET", "b");
+    let done = () => {};
+    const { github } = socialProviders(() => new Promise<void>((resolve) => (done = resolve)));
+    let mapped = false;
+    const mapping = github?.mapProfileToUser({ email: "a@example.com" }).then(() => (mapped = true));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mapped).toBe(false);
+    done();
+    await mapping;
+    expect(mapped).toBe(true);
+    vi.unstubAllEnvs();
+  });
+});

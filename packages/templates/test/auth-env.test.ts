@@ -184,6 +184,8 @@ describe("x-forwarded-for in AUTH_IP_HEADER (generated src/lib/auth-env.ts)", ()
   it.each([
     { AUTH_IP_HEADER: "x-forwarded-for" },
     { AUTH_IP_HEADER: "X-Forwarded-For" },
+    // A TLS proxy on this machine is still a proxy that appends.
+    { AUTH_IP_HEADER: "x-forwarded-for", BETTER_AUTH_URL: "https://localhost" },
     { AUTH_IP_HEADER: " x-forwarded-for , " },
     // Better Auth falls back to the next header whenever x-real-ip is missing.
     { AUTH_IP_HEADER: "x-real-ip, x-forwarded-for" },
@@ -232,6 +234,14 @@ describe("assertAuthEnv in a production build (generated src/lib/auth-env.ts)", 
     expect(() => assertAuthEnv({ ALLOW_DEVELOPMENT_BUILD: "1", BETTER_AUTH_URL: "http://localhost:3000" })).toThrow(
       /BETTER_AUTH_SECRET/,
     );
+  });
+
+  it.each(["0", "true"])("takes ALLOW_DEVELOPMENT_BUILD=%s for no opt-in", (value) => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("__NEXT_DEV_SERVER", "");
+    vi.stubEnv("NEXT_RUNTIME", "nodejs");
+    const env = { ALLOW_DEVELOPMENT_BUILD: value, BETTER_AUTH_URL: "http://localhost:3000" };
+    expect(() => assertAuthEnv(env)).toThrow(/development build/);
   });
 
   it("refuses ALLOW_DEVELOPMENT_BUILD=1 for a development build with a public BETTER_AUTH_URL", () => {

@@ -170,10 +170,12 @@ URLs; Google wants each one listed. This follows the port only while \`BETTER_AU
 
 A GitHub/Google sign-in is linked to an email and password account with the same email only once that account's
 email is verified: before that, linking would hand the account to whoever registered the address first. An account nobody
-verified is deleted after 24 hours (Email, below), and the sign-in then creates its own.
+verified is deleted after 24 hours (Email, below), and the sign-in then creates its own. A GitHub or Google account whose
+email isn't verified there gets no account here: anyone can put someone else's address in theirs.
 
 In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`). Other providers Better Auth supports
-(Discord, Microsoft...) follow the same pattern in \`${web}src/lib/oauth.ts\`.
+(Discord, Microsoft...) follow the same pattern in \`${web}src/lib/oauth.ts\`. Some never say that an email is verified, or not
+always (Spotify, Microsoft): \`unverifiedProfile\` there refuses their new users until you decide how far to trust them.
 
 ### From a phone or a remote machine
 
@@ -215,7 +217,7 @@ per 10 minutes per client IP. The answer is the same for an address without an a
 out everywhere, ends any other reset link they were sent, and marks the address verified, since the link proves the mailbox is theirs. That is also how someone takes
 back an account another person registered with their address.
 
-Whoever asks, per 10 minutes the app mails one address at most 3 verification and 3 reset links, and everyone together
+Whoever asks, in each 10-minute window the app mails one address at most 3 verification and 3 reset links, and everyone together
 at most 30 verification links, at most 5 at once (\`${web}src/lib/email/email-limits.ts\`, counters in the \`rate_limit\`
 table): rotating IPs can't turn sign-up into a mail cannon. Reset links have no total, so nobody can use it up and stop
 everyone else's: they go only to accounts that exist. One client IP can sign

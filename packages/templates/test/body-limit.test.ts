@@ -62,3 +62,17 @@ describe("withBodyLimit (generated src/lib/body-limit.ts)", () => {
     expect(await withBodyLimit(request, AUTH_MAX_BODY)).toBe(request);
   });
 });
+
+describe("the body limit, at its edge", () => {
+  it("accepts a body of exactly the limit", async () => {
+    const request = new Request(url, { method: "POST", body: "x".repeat(AUTH_MAX_BODY) });
+    expect(await withBodyLimit(request, AUTH_MAX_BODY)).toBeInstanceOf(Request);
+  });
+
+  it("refuses a declared length over the limit without reading the body", async () => {
+    const headers = { "content-length": String(AUTH_MAX_BODY + 1) };
+    const request = new Request(url, { method: "POST", body: "x", headers });
+    expect(((await withBodyLimit(request, AUTH_MAX_BODY)) as Response).status).toBe(413);
+    expect(request.bodyUsed).toBe(false);
+  });
+});
