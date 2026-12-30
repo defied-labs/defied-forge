@@ -64,7 +64,26 @@ export function CommandBox({ command, label = "Command", wrap = false, className
               commandSegments(command).map((segment, index) => (
                 <span key={segment}>
                   {index > 0 ? " " : null}
-                  <span className="inline-block max-w-full [overflow-wrap:anywhere]">{segment}</span>
+                  <span className="inline-block max-w-full wrap-anywhere">
+                    {wordsOf(segment).map(({ key, word }, wordIndex) => (
+                      <span key={key}>
+                        {wordIndex > 0 ? " " : null}
+                        <span className={canStayWhole(word) ? "whitespace-nowrap" : undefined}>
+                          {word.split(",").map((part, partIndex, parts) => (
+                            <span key={part}>
+                              {part}
+                              {partIndex < parts.length - 1 ? (
+                                <>
+                                  ,
+                                  <wbr />
+                                </>
+                              ) : null}
+                            </span>
+                          ))}
+                        </span>
+                      </span>
+                    ))}
+                  </span>
                 </span>
               ))
             : command}
@@ -79,7 +98,7 @@ export function CommandBox({ command, label = "Command", wrap = false, className
       >
         <ButtonIcon className="flex items-center">{copied ? <Check /> : <Copy />}</ButtonIcon>
         {/* The accessible name is the aria-label above, so hiding the text changes nothing for screen readers. */}
-        <span className={wrap ? "hidden @md:inline" : undefined}>{copied ? "Copied" : "Copy"}</span>
+        <span className={wrap ? "hidden @2xs:inline" : undefined}>{copied ? "Copied" : "Copy"}</span>
       </Button>
       <span role="status" className="sr-only">
         {copied ? "Copied to clipboard" : ""}
@@ -88,7 +107,16 @@ export function CommandBox({ command, label = "Command", wrap = false, className
   );
 }
 
-/** "npx @defied/forge-cli create a --db none --pm npm" -> ["npx @defied/forge-cli create a", "--db none", "--pm npm"]. */
+/** The words with a key each: a project can be named like another word of the command ("create create"). */
+const wordsOf = (segment: string) => segment.split(" ").map((word, position) => ({ key: `${position}-${word}`, word }));
+
+/** A word (or each part of a comma list) that fits the narrowest box; a longer one, a project name, may break anywhere. */
+const canStayWhole = (word: string) => word.split(",").every((part) => part.length <= 20);
+
+/**
+ * Splits before each flag, except npx's own "--yes", which would leave "npx" alone on its line.
+ * "npx @defied/forge-cli create a --db none --pm npm" -> ["npx @defied/forge-cli create a", "--db none", "--pm npm"].
+ */
 export function commandSegments(command: string): string[] {
-  return command.split(/ (?=--)/);
+  return command.split(/(?<!^npx) (?=--)/);
 }

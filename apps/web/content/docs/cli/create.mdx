@@ -54,6 +54,12 @@ with working values: a local database URL, a fresh random `BETTER_AUTH_SECRET` a
 secret is generated on your machine and never printed. CI and Docker builds don't need it: Better Auth is created on the
 first request, not at build time.
 
+<Callout type="warn" title="Resend">
+  Sign-up needs a verified email address and passwords are reset by email. Both use Resend, which requires an API key in `RESEND_API_KEY` and `EMAIL_FROM` (a sender on a domain verified in Resend). Without the key, in development the links are printed in the terminal. In production nothing is sent, so nobody who signs up with a password can sign in: the server warns about it when it starts.
+</Callout>
+
+With Postgres and Docker, the local `.env` also has a random `POSTGRES_PASSWORD` and `POSTGRES_APP_PASSWORD`.
+
 In production the server refuses to start until `BETTER_AUTH_URL` is an `https://` URL, `BETTER_AUTH_SECRET` is a random
 value of at least 32 characters, and `AUTH_IP_HEADER` or `TRUSTED_PROXIES` says where the client IP comes from: sign-in is rate limited per IP, and a bare `x-forwarded-for` can be faked by any client.
 The local `x-forwarded-for` works only while `BETTER_AUTH_URL` is on localhost (`pnpm start`, `docker compose up`); on a
@@ -64,7 +70,7 @@ After writing the project, Forge prints the steps in order, for your package man
 ```bash
 cd my-app
 pnpm install
-docker compose up -d db   # start Postgres
+docker compose up -d --wait db   # start Postgres
 pnpm db:migrate           # create the tables
 pnpm dev
 ```

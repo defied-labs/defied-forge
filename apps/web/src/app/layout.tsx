@@ -22,7 +22,7 @@ const mono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: { default: "Defied Forge", template: "%s · Defied Forge" },
-  description: "Pick your stack once. Defied Forge resolves a validated project config from the CLI or the browser.",
+  description: "Pick your stack once. Defied Forge generates a working Next.js project from the CLI or the browser.",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

@@ -38,7 +38,7 @@ const PLUMBING = [
   {
     icon: TestTube2,
     title: "Testing",
-    text: "A runner, the first tests, and the config nobody remembers.",
+    text: "A runner and its config, plus tests for the auth and API code we generate.",
   },
   {
     icon: GitBranch,
@@ -74,7 +74,11 @@ const STATUS = [
 ] as const;
 
 /** What `forge create my-app --yes` really produces today; the hero shows it instead of invented copy. */
-const HERO_RUN = generateProject({ name: "my-app", ...DEFAULTS, addons: [...DEFAULTS.addons] });
+const HERO_RUN = generateProject({
+  name: "my-app",
+  ...DEFAULTS,
+  addons: [...DEFAULTS.addons],
+});
 
 export default function Home() {
   return (
@@ -90,13 +94,14 @@ export default function Home() {
             </Display>
             <Lead className="max-w-xl">
               Pick a production stack once, from the terminal or the browser. Defied Forge checks every combination with
-              a single schema and generates the project. Every combination is built and served in CI every week.
+              a single schema and generates the project. A build matrix builds and serves stacks in the CI every night.
             </Lead>
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center lg:flex-col lg:items-start xl:flex-row xl:items-center">
               <CommandBox
-                command="npx @defied/forge-cli create my-app"
+                command="npx --yes @defied/forge-cli create my-app"
                 label="Create command"
-                className="sm:min-w-88"
+                className="sm:min-w-112"
+                wrap
               />
               <Link
                 href="/new"
@@ -119,7 +124,7 @@ export default function Home() {
         eyebrow="The problem"
         title={
           <>
-            Six things every project needs, <Accent italic>none</Accent> of them your product
+            Six things every project needs, <Accent italic>none</Accent> of them are your product
           </>
         }
         description="Teams lose their first weeks wiring the same infrastructure. It is never the part customers pay for."

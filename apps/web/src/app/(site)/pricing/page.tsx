@@ -29,7 +29,7 @@ const PLANS: readonly Plan[] = [
       "Forge CLI with the interactive wizard",
       "Web builder with the same rules",
       "Every stack option and combination",
-      "Validated forge.json config",
+      "A complete working project, with forge.json recording its stack",
     ],
     cta: { label: "Open the builder", href: "/new" },
   },
