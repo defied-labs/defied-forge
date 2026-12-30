@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -354,39 +353,37 @@ describe("every combination", () => {
   }, 60_000);
 
   it("every import resolves (files in the tree, packages in package.json) and every next-step script exists", () => {
-    const seen = new Set<string>();
     for (const config of configs) {
-      const { tree, nextSteps } = generateProject(config);
-      const hash = createHash("sha1");
-      for (const [path, content] of tree) hash.update(path).update("\0").update(content).update("\0");
-      const key = hash.digest("hex");
-      if (seen.has(key)) continue; // many configs produce identical trees
-      seen.add(key);
       const label = JSON.stringify(config);
-      const manifest = manifestAt(tree, "");
+      const { tree, nextSteps } = generateProject(config);
+      const broken: string[] = [];
+      const packagesOf = new Map<string, Set<string>>();
       for (const [path, content] of tree) {
         if (!/\.(ts|tsx|mts|mjs)$/.test(path)) continue;
         // Each file resolves against its own workspace: its package.json (pnpm is strict) and its "@/" root.
         const workspace = /^(apps|packages)\/[^/]+\//.exec(path)?.[0] ?? "";
-        const own = manifestAt(tree, workspace);
-        const packages = new Set([...Object.keys(own.dependencies ?? {}), ...Object.keys(own.devDependencies ?? {})]);
+        let packages = packagesOf.get(workspace);
+        if (!packages) {
+          const own = manifestAt(tree, workspace);
+          packages = new Set([...Object.keys(own.dependencies ?? {}), ...Object.keys(own.devDependencies ?? {})]);
+          packagesOf.set(workspace, packages);
+        }
         for (const specifier of importSpecifiers(content)) {
           if (specifier.startsWith("node:")) continue;
-          if (specifier.startsWith(".") || specifier.startsWith("@/")) {
-            expect(resolvesInTree(tree, path, specifier, workspace), `${label}\n${path} imports ${specifier}`).toBe(
-              true,
-            );
-          } else {
-            expect(packages, `${label}\n${path} imports ${specifier}`).toContain(packageName(specifier));
-          }
+          const found =
+            specifier.startsWith(".") || specifier.startsWith("@/")
+              ? resolvesInTree(tree, path, specifier, workspace)
+              : packages.has(packageName(specifier));
+          if (!found) broken.push(`${path} imports ${specifier}`);
         }
       }
+      // One assertion per config (not per import), listing every broken one.
+      expect(broken, label).toEqual([]);
+      const scripts = Object.keys(manifestAt(tree, "").scripts ?? {});
       for (const step of nextSteps) {
-        if ("script" in step)
-          expect(Object.keys(manifest.scripts ?? {}), `${label}: next step ${step.script}`).toContain(step.script);
+        if ("script" in step) expect(scripts, `${label}: next step ${step.script}`).toContain(step.script);
       }
     }
-    expect(seen.size).toBeGreaterThan(10);
   }, 60_000);
 
   it("every module claims only selections that exist in stack-config", () => {
@@ -402,13 +399,20 @@ describe("every combination", () => {
 });
 
 /** `import ... from "x"` (also multi-line and `import type`), `export ... from "x"`, and bare `import "x"`. */
-function importSpecifiers(content: string): string[] {
+function importSpecifiers(content: string): readonly string[] {
+  const known = SPECIFIERS.get(content);
+  if (known) return known;
   const fromClauses = [...content.matchAll(/\b(?:import|export)\b[^;]*?\bfrom\s*["']([^"']+)["']/g)].map(
     (match) => match[1] ?? "",
   );
   const sideEffects = [...content.matchAll(/^\s*import\s*["']([^"']+)["']/gm)].map((match) => match[1] ?? "");
-  return [...fromClauses, ...sideEffects];
+  const specifiers = [...fromClauses, ...sideEffects];
+  SPECIFIERS.set(content, specifiers);
+  return specifiers;
 }
+
+/** By file content: the 7200 projects share most of their files. */
+const SPECIFIERS = new Map<string, readonly string[]>();
 
 function packageName(specifier: string): string {
   const parts = specifier.split("/");

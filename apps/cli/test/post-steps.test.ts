@@ -1,10 +1,9 @@
-import { execFile, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join, parse, toNamespacedPath } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveCommand } from "../src/spawn.js";
 import { INITIAL_COMMIT, initGit, installDependencies } from "../src/writer/post-steps.js";
@@ -170,13 +169,6 @@ async function expectChildStopped() {
   await vi.waitFor(() => expect(isRunning(pid)).toBe(false), { timeout: 5_000 });
 }
 
-/** Pids of the running `sleep <seconds>` programs. Windows only: Git Bash's sleep has no living parent to find it by. */
-async function sleepPids(seconds: number): Promise<number[]> {
-  const query = `Get-CimInstance Win32_Process -Filter "Name='sleep.exe'" | Where-Object { $_.CommandLine -match ' ${seconds}$' } | ForEach-Object { $_.ProcessId }`;
-  const { stdout } = await promisify(execFile)("powershell.exe", ["-NoProfile", "-Command", query]);
-  return stdout.split(/\s+/).filter(Boolean).map(Number);
-}
-
 describe("initGit", () => {
   it("commits everything on main, whatever init.defaultBranch says", async () => {
     gitConfig(`${IDENTITY}[init]\n\tdefaultBranch = trunk\n`);
@@ -326,23 +318,18 @@ realGit();`);
   });
 
   // Git Bash starts a program from a process that exits: the program's Windows parent is gone, so taskkill can't reach it.
-  it.runIf(WINDOWS)(
-    "stops the program a hook is running",
-    async () => {
-      const seconds = 30_000 + (process.pid % 10_000); // Unique to this run, so no other sleep is counted.
-      globalHooks({ "post-commit": `sleep ${seconds}` });
-      const outcome = initGit(project, { timeoutMs: 10_000 });
-      try {
-        await vi.waitFor(async () => expect(await sleepPids(seconds)).toHaveLength(1), { timeout: 9_500 });
-        expect((await outcome).detail).toContain("post-commit hook didn't finish");
-        expect(await sleepPids(seconds)).toEqual([]);
-      } finally {
-        await outcome;
-        for (const pid of await sleepPids(seconds)) process.kill(pid, "SIGKILL");
-      }
-    },
-    60_000,
-  ); // Each look at the processes starts PowerShell: slow on a busy machine.
+  it.runIf(WINDOWS)("stops the program a hook is running", async () => {
+    // Its Windows pid, once /proc says `sleep`: before that it is the pid of the process that exits.
+    globalHooks({
+      "post-commit": `sleep 30 &
+until IFS= read -r -d '' name < /proc/$!/cmdline && [ "\${name##*/}" = sleep ]; do :; done
+read -r pid < /proc/$!/winpid
+echo "$pid" > "${slash(join(root, "pid"))}"
+wait`,
+    });
+    expect((await initGit(project, { timeoutMs: 3_000 })).detail).toContain("post-commit hook didn't finish");
+    await expectChildStopped();
+  });
 
   it("stops what a hook runs through another shell script (npx, pnpm)", async () => {
     const inner = script("inner.sh", `${nodeCommand("job.cjs", backgroundJob())}\n`);
