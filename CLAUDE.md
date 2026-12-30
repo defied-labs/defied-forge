@@ -73,6 +73,7 @@ defied-forge/
 - Docs: Fumadocs (fumadocs-ui is aliased to @fumadocs/base-ui). Pages live in `apps/web/content/docs`; option tables come from `<StackOptionsTable />` / `<CompatibilityRules />` (schema-generated, so not indexed by search). `--color-fd-*` are mapped to Prism tokens in index.css.
 - Fonts: next/font variables are set on `<html>` (index.css derives `--prism-font-*` on :root). Mono ligatures are disabled so `--flag` never renders as an em dash.
 - `/new` keeps its options in the URL with `history.replaceState` (Next's `useSearchParams` follows it; `router.replace` asks the server at every key) and re-reads a URL changed from outside the form. `index.css` makes room for its fixed mobile bar (`data-bottom-bar`).
+- SEO: `src/lib/seo.ts` has the host (`https://forge.defied.dev`, fixed) and the text of the pages outside /docs; every page exports `pageMetadata(...)` (canonical without the query, Open Graph, Twitter). Docs pages need `seoTitle` (search results; `title` is the menu and the heading) and `description` in their front matter, or the build fails. `sitePages()` (`src/lib/site-pages.ts`) feeds the sitemap and the social images (`/og/<path>.png`, drawn at build time): a new page outside /docs goes in `MARKETING_PAGES`, and `test/seo.test.tsx` fails without it.
 - Hero uses React Bits LaserFlow, vendored unmodified in `src/components/reactbits/`; re-fetch from reactbits.dev instead of editing.
 
 ## Common Commands

@@ -3,11 +3,9 @@ import { Suspense } from "react";
 import { Builder } from "@/components/builder/builder";
 import { Container } from "@/components/site/layout";
 import { Accent, Display, Lead } from "@/components/site/typography";
+import { BUILDER_SEO, pageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
-  title: "Builder",
-  description: "Configure your stack in the browser and copy one command for the Forge CLI.",
-};
+export const metadata: Metadata = pageMetadata(BUILDER_SEO);
 
 /** What the static page holds while the options, which depend on the URL, load: their place, so nothing jumps. */
 function BuilderPlaceholder() {

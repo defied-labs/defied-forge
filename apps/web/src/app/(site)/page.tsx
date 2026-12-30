@@ -12,12 +12,17 @@ import {
   TestTube2,
   Workflow,
 } from "lucide-react";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { CommandBox } from "@/components/site/command-box";
 import { HeroVisual } from "@/components/site/hero-visual";
+import { JsonLd } from "@/components/site/json-ld";
 import { Container, Section } from "@/components/site/layout";
 import { Accent, Display, Lead } from "@/components/site/typography";
 import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui";
+import { HOME_SEO, pageMetadata, softwareJsonLd } from "@/lib/seo";
+
+export const metadata: Metadata = pageMetadata(HOME_SEO);
 
 const PLUMBING = [
   {
@@ -83,6 +88,7 @@ const HERO_RUN = generateProject({
 export default function Home() {
   return (
     <>
+      <JsonLd data={softwareJsonLd()} />
       <section className="relative overflow-hidden">
         <Container className="grid grid-cols-[minmax(0,1fr)] items-center gap-10 py-16 sm:py-24 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
           <div className="flex flex-col gap-6">

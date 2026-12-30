@@ -4,11 +4,9 @@ import Link from "next/link";
 import { Container } from "@/components/site/layout";
 import { Accent, Display, Lead } from "@/components/site/typography";
 import { Badge, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui";
+import { PRICING_SEO, pageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
-  title: "Pricing",
-  description: "Defied Forge is free. Nothing is billed.",
-};
+export const metadata: Metadata = pageMetadata(PRICING_SEO);
 
 type Plan = Readonly<{
   name: string;
