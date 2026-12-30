@@ -1,7 +1,7 @@
 import type { Module, PackageFragment } from "@defied-forge/generator";
 import type { PackageManager, ProjectConfig } from "@defied-forge/stack-config";
 import { TEMPLATE_FILES } from "../generated/files";
-import { README_TURBOREPO } from "../readme";
+import { readmeTurborepo } from "../readme";
 import { BUN_VERSION, NPM_VERSION, PNPM_VERSION } from "../versions";
 
 /** Turborepo resolves workspaces through the package manager, so it requires "packageManager" for every one of them. */
@@ -56,12 +56,12 @@ export const layoutTurborepo: Module = {
   implements: () => ["layout:turborepo"],
   files: { root: TEMPLATE_FILES["layout-turborepo"] },
   packageJson: (config) => ({ root: rootPackage(config) }),
-  slots: {
+  slots: (config) => ({
     "next-config-preamble": ROOT_ENV,
     gitignore: "# Turborepo cache\n.turbo",
     "home-included": '"Turborepo monorepo (apps/*)",',
-    "readme-sections": README_TURBOREPO,
-  },
+    "readme-sections": readmeTurborepo(config),
+  }),
 };
 
 /** pnpm's workspace file (npm and bun use "workspaces" in package.json). */

@@ -88,14 +88,27 @@ function pinProblems(text: string, doc: ReturnType<typeof parseDocument>, lines:
   return problems;
 }
 
+/**
+ * The workflow's own permissions, which every job without a block inherits: declared (or the repository's default
+ * applies, which can be read-write) and without any write.
+ */
+function grantsNoWrite(permissions: unknown): boolean {
+  if (typeof permissions !== "object" || permissions === null) return permissions === "read-all";
+  return Object.values(permissions).every((level) => level === "read" || level === "none");
+}
+
 /** What breaks the rules in one workflow file, one line per problem; empty when it follows them all. */
 export function workflowProblems(text: string): string[] {
   const lines = new LineCounter();
   const doc = parseDocument(text, { lineCounter: lines });
   if (doc.errors.length > 0) return doc.errors.map((error) => error.message);
-  const jobs = Object.entries((doc.toJS() as { jobs?: Record<string, Job> } | null)?.jobs ?? {});
+  const workflow = doc.toJS() as { permissions?: unknown; jobs?: Record<string, Job> } | null;
+  const jobs = Object.entries(workflow?.jobs ?? {});
   if (jobs.length === 0) return ["no jobs"];
   return [
+    ...(grantsNoWrite(workflow?.permissions)
+      ? []
+      : ["the workflow needs a top-level permissions block that grants no write (a job adds its own)"]),
     ...pinProblems(text, doc, lines),
     ...jobs.flatMap(([id, job]) => stepsIn(job).flatMap((step) => stepProblems(id, job, step))),
   ];

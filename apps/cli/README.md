@@ -1,8 +1,9 @@
 # @defied/forge-cli
 
-Generate a production-ready Next.js application from a short menu of options that are proven to work together:
-every combination is generated, installed, linted, type-checked, tested, built and served by a CI build matrix
-every week, and the ones with the Docker addon also run with `docker compose up`.
+Generate a production-ready Next.js application from a short menu of options that work together. CI generates every
+combination on each change. Every night a build matrix also installs, lints, type-checks, tests, builds and serves a
+set of them that covers every three options that can go together, and starts those with the Docker addon with
+`docker compose up`.
 
 ```bash
 npx @defied/forge-cli create my-app
@@ -47,8 +48,8 @@ npx @defied/forge-cli create shop --yes --db sqlite-drizzle --pm bun
 
 ## forge.json
 
-Every project records its stack in `forge.json` (format version 1). `forge generate` rebuilds the same project from
-it into an empty folder:
+Every project records its stack in `forge.json` (format version 1). `forge generate` rebuilds the project from
+it into an empty folder. Another release of Forge may write some files differently, and says so:
 
 ```bash
 npx @defied/forge-cli generate copy --config shop/forge.json

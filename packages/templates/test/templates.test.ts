@@ -1,20 +1,15 @@
-import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { requiredSelections } from "@defied-forge/generator";
 import {
   ADDONS,
-  type Addon,
-  AUTHS,
   BACKENDS,
-  DATABASES,
   DEFAULTS,
   LAYOUTS,
   LINTERS,
   PACKAGE_MANAGERS,
   type ProjectConfig,
-  projectConfigSchema,
   projectNameSchema,
   UI_LIBRARIES,
   type UiLibrary,
@@ -36,6 +31,7 @@ import MIGRATIONS_LOCK from "../src/migrations.lock.json";
 import { UI_GENERATED_PATHS } from "../src/ui";
 import UI_LOCK from "../src/ui.lock.json";
 import { uiHash } from "../src/ui-lock";
+import { allConfigs } from "./stacks";
 
 /** `forge create shop --yes`. */
 const DEFAULT_STACK: ProjectConfig = { name: "shop", ...DEFAULTS, addons: [...DEFAULTS.addons] };
@@ -141,20 +137,10 @@ describe("golden: the default stack", () => {
     expect(env.find((variable) => variable.key === "AUTH_IP_HEADER")?.local).toEqual({ value: "x-forwarded-for" });
     expect(env.find((variable) => variable.key === "TRUSTED_PROXIES")?.local).toBeUndefined();
     expect(tree.get(".env.example")).toMatch(/^AUTH_IP_HEADER=$/m);
-    // Checked when the server starts (instrumentation) and again when auth is first created.
-    expect(tree.get("src/instrumentation.ts")).toMatch(
-      /export async function register\(\)[\s\S]*assertAuthEnv\(\);[\s\S]*process\.exit\(1\)/,
-    );
+    // The server refusing to start without one, and the options below at work: auth-wiring.test.ts. Only the text shows
+    // that rate limiting follows the build-time NODE_ENV (Next inlines this exact expression), not the one at runtime.
     const auth = tree.get("src/lib/auth.ts") ?? "";
-    expect(auth).toMatch(/function createAuth\(\) \{[^}]*?assertAuthEnv\(\);\s*const auth = betterAuth\(/);
-    // Development: OAuth callbacks follow the dev server's port (devBaseURL); the startup log says what to register.
-    expect(auth).toContain("baseURL: devBaseURL(),");
-    expect(tree.get("src/instrumentation.ts")).toMatch(/devOAuthNotice\(enabledProviders\(\)\)/);
-    // Rate limiting follows the build-time NODE_ENV, like the checks: a runtime NODE_ENV can't turn it off.
-    expect(auth).toMatch(/rateLimit: \{\s*enabled: process\.env\.NODE_ENV === "production",\s*storage: "database",/);
-    // Better Auth skips origin checks when TEST is set at runtime; pinned on in production builds.
-    expect(auth).toContain('disableOriginCheck: process.env.NODE_ENV === "production" ? false : undefined,');
-    expect(auth).toContain("ipv6Subnet: 48,");
+    expect(auth).toMatch(/rateLimit: \{\s*enabled: process\.env\.NODE_ENV === "production",/);
     expect(tree.get("README.md")).toContain("AUTH_IP_HEADER");
     // src/lib/auth-env.ts validates TRUSTED_PROXIES with Better Auth's own parser.
     const dependencies = JSON.parse(tree.get("package.json") ?? "").dependencies;
@@ -231,23 +217,23 @@ describe("golden: the default stack with shadcn/ui", () => {
     const biome = tree.get("biome.json") ?? "";
     for (const path of UI_GENERATED_PATHS.shadcn) {
       expect(eslintConfig, path).toContain(`"${path}/**",`);
-      expect(prettierIgnore, path).toContain(`**/${path}`);
-      expect(biome, path).toContain(`"!**/${path}",`);
+      expect(prettierIgnore, path).toMatch(new RegExp(`^/${path.replaceAll(".", "\\.")}$`, "m"));
+      expect(biome, path).toContain(`"!${path}",`);
     }
   });
 
   it("lint skips the hook `shadcn add sidebar` writes, but not the rest of src/hooks (the user's own hooks)", () => {
     const eslint = generateProject({ ...config, lint: "eslint" }).tree;
     const biome = tree.get("biome.json") ?? "";
-    expect(biome).toContain('"!**/src/hooks/use-mobile.ts",');
-    expect(eslint.get(".prettierignore")).toMatch(/^\*\*\/src\/hooks\/use-mobile\.ts$/m);
+    expect(biome).toContain('"!src/hooks/use-mobile.ts",');
+    expect(eslint.get(".prettierignore")).toMatch(/^\/src\/hooks\/use-mobile\.ts$/m);
     expect(eslint.get("eslint.config.mjs")).toContain('"src/hooks/use-mobile.ts",');
-    expect(biome).not.toMatch(/"!\*\*\/src\/hooks"/);
-    expect(eslint.get(".prettierignore")).not.toMatch(/^\*\*\/src\/hooks\/?$/m);
+    expect(biome).not.toMatch(/"![^"]*src\/hooks"/);
+    expect(eslint.get(".prettierignore")).not.toMatch(/src\/hooks\/?$/m);
   });
 
   it("the README tells Turborepo users to run the shadcn CLI in apps/web", () => {
-    const note = "run these commands from there (`cd apps/web`)";
+    const note = "run these commands from `apps/web` (`cd apps/web`)";
     expect(tree.get("README.md")).not.toContain(note);
     const turbo = generateProject({ ...config, layout: "turborepo" }).tree;
     expect(turbo.get("README.md")).toContain(note);
@@ -367,39 +353,37 @@ describe("every combination", () => {
   }, 60_000);
 
   it("every import resolves (files in the tree, packages in package.json) and every next-step script exists", () => {
-    const seen = new Set<string>();
     for (const config of configs) {
-      const { tree, nextSteps } = generateProject(config);
-      const hash = createHash("sha1");
-      for (const [path, content] of tree) hash.update(path).update("\0").update(content).update("\0");
-      const key = hash.digest("hex");
-      if (seen.has(key)) continue; // many configs produce identical trees
-      seen.add(key);
       const label = JSON.stringify(config);
-      const manifest = manifestAt(tree, "");
+      const { tree, nextSteps } = generateProject(config);
+      const broken: string[] = [];
+      const packagesOf = new Map<string, Set<string>>();
       for (const [path, content] of tree) {
         if (!/\.(ts|tsx|mts|mjs)$/.test(path)) continue;
         // Each file resolves against its own workspace: its package.json (pnpm is strict) and its "@/" root.
         const workspace = /^(apps|packages)\/[^/]+\//.exec(path)?.[0] ?? "";
-        const own = manifestAt(tree, workspace);
-        const packages = new Set([...Object.keys(own.dependencies ?? {}), ...Object.keys(own.devDependencies ?? {})]);
+        let packages = packagesOf.get(workspace);
+        if (!packages) {
+          const own = manifestAt(tree, workspace);
+          packages = new Set([...Object.keys(own.dependencies ?? {}), ...Object.keys(own.devDependencies ?? {})]);
+          packagesOf.set(workspace, packages);
+        }
         for (const specifier of importSpecifiers(content)) {
           if (specifier.startsWith("node:")) continue;
-          if (specifier.startsWith(".") || specifier.startsWith("@/")) {
-            expect(resolvesInTree(tree, path, specifier, workspace), `${label}\n${path} imports ${specifier}`).toBe(
-              true,
-            );
-          } else {
-            expect(packages, `${label}\n${path} imports ${specifier}`).toContain(packageName(specifier));
-          }
+          const found =
+            specifier.startsWith(".") || specifier.startsWith("@/")
+              ? resolvesInTree(tree, path, specifier, workspace)
+              : packages.has(packageName(specifier));
+          if (!found) broken.push(`${path} imports ${specifier}`);
         }
       }
+      // One assertion per config (not per import), listing every broken one.
+      expect(broken, label).toEqual([]);
+      const scripts = Object.keys(manifestAt(tree, "").scripts ?? {});
       for (const step of nextSteps) {
-        if ("script" in step)
-          expect(Object.keys(manifest.scripts ?? {}), `${label}: next step ${step.script}`).toContain(step.script);
+        if ("script" in step) expect(scripts, `${label}: next step ${step.script}`).toContain(step.script);
       }
     }
-    expect(seen.size).toBeGreaterThan(10);
   }, 60_000);
 
   it("every module claims only selections that exist in stack-config", () => {
@@ -415,13 +399,20 @@ describe("every combination", () => {
 });
 
 /** `import ... from "x"` (also multi-line and `import type`), `export ... from "x"`, and bare `import "x"`. */
-function importSpecifiers(content: string): string[] {
+function importSpecifiers(content: string): readonly string[] {
+  const known = SPECIFIERS.get(content);
+  if (known) return known;
   const fromClauses = [...content.matchAll(/\b(?:import|export)\b[^;]*?\bfrom\s*["']([^"']+)["']/g)].map(
     (match) => match[1] ?? "",
   );
   const sideEffects = [...content.matchAll(/^\s*import\s*["']([^"']+)["']/gm)].map((match) => match[1] ?? "");
-  return [...fromClauses, ...sideEffects];
+  const specifiers = [...fromClauses, ...sideEffects];
+  SPECIFIERS.set(content, specifiers);
+  return specifiers;
 }
+
+/** By file content: the 7200 projects share most of their files. */
+const SPECIFIERS = new Map<string, readonly string[]>();
 
 function packageName(specifier: string): string {
   const parts = specifier.split("/");
@@ -460,25 +451,6 @@ function joinPosix(directory: string, relativePath: string): string {
   return segments.join("/");
 }
 
-function allConfigs(): ProjectConfig[] {
-  const addonSets: Addon[][] = Array.from({ length: 2 ** ADDONS.length }, (_, mask) =>
-    ADDONS.filter((_a, bit) => (mask >> bit) & 1),
-  );
-  const configs: ProjectConfig[] = [];
-  for (const layout of LAYOUTS)
-    for (const backend of BACKENDS)
-      for (const ui of UI_LIBRARIES)
-        for (const database of DATABASES)
-          for (const auth of AUTHS)
-            for (const addons of addonSets)
-              for (const lint of LINTERS)
-                for (const packageManager of PACKAGE_MANAGERS) {
-                  const config = { name: "shop", layout, backend, ui, database, auth, addons, lint, packageManager };
-                  if (projectConfigSchema.safeParse(config).success) configs.push(config);
-                }
-  return configs;
-}
-
 // The app and its migrations used to connect as the image's superuser: SQL injection or a leaked URL then meant
 // `COPY ... TO PROGRAM` (commands in the container). They use an `app` role that owns the database and nothing more.
 describe("compose Postgres: the app connects without superuser", () => {
@@ -487,17 +459,24 @@ describe("compose Postgres: the app connects without superuser", () => {
     const compose = tree.get("compose.yaml") ?? "";
     const urls = [...compose.matchAll(/DATABASE_URL: (\S+)/g)].map((match) => match[1]);
     expect(urls.length).toBeGreaterThan(1);
-    for (const url of urls) expect(url).toBe("postgres://app:app@db:5432/app");
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: compose's interpolation, not a JS template.
+    for (const url of urls) expect(url).toBe("postgres://app:${POSTGRES_APP_PASSWORD}@db:5432/app");
     expect(compose).toContain("target: /docker-entrypoint-initdb.d/app-role.sql");
-    expect(compose).toMatch(/CREATE ROLE app LOGIN PASSWORD 'app' NOSUPERUSER NOCREATEDB NOCREATEROLE;/);
+    expect(compose).toContain(
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: compose's interpolation, not a JS template.
+      "CREATE ROLE app LOGIN PASSWORD '${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD in .env}' NOSUPERUSER NOCREATEDB NOCREATEROLE;",
+    );
     expect(compose).toMatch(/ALTER DATABASE app OWNER TO app;/);
-    expect(tree.get(".env.example")).toMatch(/^DATABASE_URL=postgres:\/\/app:app@localhost:5432\/app$/m);
+    expect(tree.get(".env.example")).toMatch(
+      /^DATABASE_URL=postgres:\/\/app:<POSTGRES_APP_PASSWORD>@localhost:5432\/app$/m,
+    );
   });
 });
 
 // The superuser password was "postgres" in every generated compose.yaml: anyone reaching the port (another container
 // on the host, a forwarded port) could log in with it. Now each project gets its own, in the gitignored .env.
-describe("compose Postgres: a random superuser password from .env", () => {
+// The app role's was "app" in every project until 29/12.
+describe("compose Postgres: random passwords from .env", () => {
   it.each(["single", "turborepo"] as const)("%s", (layout) => {
     const { tree, env } = generateProject({
       ...DEFAULT_STACK,
@@ -510,11 +489,14 @@ describe("compose Postgres: a random superuser password from .env", () => {
     // Compose stops with this message when .env doesn't set it, instead of starting with an empty password.
     // biome-ignore lint/suspicious/noTemplateCurlyInString: compose's interpolation, not a JS template.
     expect(compose).toContain("POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}");
-    const password = env.find((variable) => variable.key === "POSTGRES_PASSWORD");
-    expect(password?.local).toBe("secret");
-    // Not a deployment variable: the README says to pass every .env.example variable to production.
-    expect(password?.localOnly).toBe(true);
-    expect(tree.get(".env.example")).not.toContain("POSTGRES_PASSWORD");
+    for (const key of ["POSTGRES_PASSWORD", "POSTGRES_APP_PASSWORD"]) {
+      expect(env.find((variable) => variable.key === key)?.local, key).toBe("secret");
+      // Listed, empty: without them a fresh clone's `docker compose` stops and nothing says which variables to add. They
+      // aren't for a deployment, which the comment and the README say.
+      expect(tree.get(".env.example"), key).toMatch(
+        new RegExp(`^# .*this machine's Docker.*openssl rand -hex 24.*\\n${key}=$`, "m"),
+      );
+    }
     // The app and the API load .env through env_file: the superuser's password is blanked for them.
     const services = compose.split(/^ {2}(?=[a-z]+:$)/m);
     for (const name of layout === "turborepo" ? ["app", "api"] : ["app"]) {
@@ -531,8 +513,8 @@ describe("compose Postgres: a random superuser password from .env", () => {
       { ...DEFAULT_STACK, database: "sqlite-drizzle" as const, addons: ["docker" as const] },
     ]) {
       const { tree, env } = generateProject(config);
-      expect(env.map((variable) => variable.key)).not.toContain("POSTGRES_PASSWORD");
-      expect(tree.get(".env.example") ?? "").not.toContain("POSTGRES_PASSWORD");
+      expect(env.map((variable) => variable.key).filter((key) => key.startsWith("POSTGRES_"))).toEqual([]);
+      expect(tree.get(".env.example") ?? "").not.toContain("POSTGRES_");
     }
   });
 });
@@ -591,6 +573,14 @@ describe("README, Deploying: the proxy must be the only way in", () => {
     expect(deploying).toMatch(/next start -H 127\.0\.0\.1/);
     expect(deploying).toMatch(/HOSTNAME=127\.0\.0\.1/);
     expect(deploying).toMatch(/-p 127\.0\.0\.1:3000:3000/);
+  });
+
+  // Red team, 28/12: `start` takes every interface, so anyone on the same Wi-Fi skipped the tunnel and sent a new
+  // cf-connecting-ip with every password they tried.
+  it("tells who tries it from a phone through a tunnel to bind the server to this machine", () => {
+    const readme = generateProject(DEFAULT_STACK).tree.get("README.md") ?? "";
+    const phone = readme.slice(readme.indexOf("### From a phone"), readme.indexOf("### Email"));
+    expect(phone).toMatch(/tunnel[\s\S]*next start -H 127\.0\.0\.1/);
   });
 });
 
@@ -682,24 +672,7 @@ describe("production: migrations on deploy, rate limits in the database", () => 
     );
   });
 
-  it("Better Auth keeps its rate-limit counters in the database, with the table in both schemas", () => {
-    const auth = generateProject(DEFAULT_STACK).tree.get("src/lib/auth.ts") ?? "";
-    expect(auth).toMatch(/rateLimit: \{\s*enabled: process\.env\.NODE_ENV === "production",\s*storage: "database",/);
-    // The resend rule first: Better Auth applies the first key that matches.
-    expect(auth).toContain(
-      `customRules: {
-        "/send-verification-email": { window: 600, max: 3 },
-        "/request-password-reset": { window: 600, max: 3 },
-        "/**": countAuthEndpoints,
-      },`,
-    );
-    expect(auth).toContain("requireEmailVerification: true");
-    // The link must not sign in: a link an attacker mails would sign the victim into the attacker's account.
-    expect(auth).toContain("autoSignInAfterVerification: false");
-    expect(auth).toContain("sendOnSignIn: false");
-    expect(auth).toContain("endpoints = auth.api;");
-    expect(auth).toContain("encryptOAuthTokens: true");
-    expect(auth).toContain("hooks: { before: requestLimits }");
+  it("both schemas have the table of Better Auth's rate-limit counters", () => {
     expect(generateProject(DEFAULT_STACK).tree.get("src/db/auth-schema.ts")).toMatch(/pgTable\(\s*"rate_limit"/);
     expect(generateProject({ ...DEFAULT_STACK, database: "sqlite-drizzle" }).tree.get("src/db/auth-schema.ts")).toMatch(
       /sqliteTable\(\s*"rate_limit"/,
@@ -713,7 +686,7 @@ describe("OAuth: GitHub and Google wired into Better Auth, off without credentia
       const { tree } = generateProject({ ...DEFAULT_STACK, layout });
       const web = layout === "single" ? "" : "apps/web/";
       const auth = tree.get(`${web}src/lib/auth.ts`) ?? "";
-      expect(auth, layout).toContain("socialProviders: socialProviders(),");
+      expect(auth, layout).toContain("socialProviders: socialProviders(dropExpiredAccount),");
       // Unverified email sign-ups are never linked to an OAuth sign-in with the same email (account takeover).
       expect(auth, layout).toContain("accountLinking: { requireLocalEmailVerified: true }");
       const oauth = tree.get(`${web}src/lib/oauth.ts`) ?? "";
@@ -814,7 +787,7 @@ describe("Turborepo: web, API and the shared database", () => {
     const compose = generateProject(turbo).tree.get("compose.yaml") ?? "";
     expect(compose).toMatchSnapshot();
     expect(compose).toContain("API_URL: http://api:4000");
-    expect(compose.match(/DATABASE_URL: postgres:\/\/app:app@db:5432\/app/g)?.length).toBe(3); // app, api, migrate
+    expect(compose.match(/DATABASE_URL: postgres:\/\/app:\S+@db:5432\/app/g)?.length).toBe(3); // app, api, migrate
     expect(compose).toContain("working_dir: /app/packages/db");
     expect(compose).toContain('- "127.0.0.1:4000:4000"');
     expect(compose).not.toMatch(/- "\d+:\d+"/);

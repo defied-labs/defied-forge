@@ -16,6 +16,14 @@ type Env = Readonly<Record<string, string | undefined>>;
 
 type Platform = NodeJS.Platform;
 
+/** Folders a cloned repository may control; pathDirectories says what is refused in each. */
+export type RunFolders = Readonly<{
+  /** The folder the CLI runs in. */
+  cwd: string;
+  /** The project's folder. */
+  target: string;
+}>;
+
 /** Windows extensions we can start: executables directly, batch shims through cmd.exe. */
 const WINDOWS_RUNNABLE = new Set([".com", ".exe", ".bat", ".cmd"]);
 const WINDOWS_DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD";
@@ -55,41 +63,51 @@ function isExecutableFile(path: string): boolean {
 function isWithin(path: string, folder: string, platform: Platform): boolean {
   const paths = platform === "win32" ? win32 : posix;
   const relative = paths.relative(paths.resolve(folder), paths.resolve(path));
-  return relative === "" || (!relative.startsWith("..") && !paths.isAbsolute(relative));
+  const outside = relative === ".." || relative.startsWith(`..${paths.sep}`) || paths.isAbsolute(relative);
+  return !outside; // A name may start with two dots ("..tools"): only a whole ".." segment leads out.
 }
 
 /**
- * Whether `entry` is inside a node_modules folder that sits in an `untrusted` folder or
- * one of its parents: npx, pnpm dlx and bunx prepend <cwd>/node_modules/.bin and every
- * parent's, which a cloned repository (or whoever owns a parent folder) controls. A tool's
- * own install elsewhere (pnpm/action-setup's /home/runner/setup-pnpm/node_modules/.bin)
+ * Whether `entry` is inside a node_modules folder that sits in one of `folders`, at any
+ * depth, or in one of their parents: npx, pnpm dlx, bunx and package scripts prepend
+ * <package>/node_modules/.bin and every parent's, which a cloned repository (or whoever owns
+ * a parent folder) controls. A tool's own install elsewhere (pnpm/action-setup's /home/runner/setup-pnpm/node_modules/.bin)
  * stays usable.
  */
-function isRunFolderNodeModules(entry: string, platform: Platform, untrusted: readonly string[]): boolean {
+function isRunFolderNodeModules(entry: string, platform: Platform, folders: readonly string[]): boolean {
   const paths = platform === "win32" ? win32 : posix;
   const segments = paths.resolve(entry).split(/[\\/]/);
   return segments.some((segment, index) => {
     if (segment.toLowerCase() !== "node_modules") return false;
     const owner = segments.slice(0, index).join(paths.sep) || paths.sep;
-    return untrusted.some((folder) => isWithin(folder, owner, platform));
+    return folders.some((folder) => isWithin(folder, owner, platform) || isWithin(owner, folder, platform));
   });
+}
+
+/** Whether `a` and `b` are the same folder (case-insensitively on Windows). */
+function isSameFolder(a: string, b: string, platform: Platform): boolean {
+  const paths = platform === "win32" ? win32 : posix;
+  return paths.relative(paths.resolve(a), paths.resolve(b)) === "";
 }
 
 /**
  * PATH entries a command may come from. Dropped: relative entries ("." or "bin": the
- * current folder again), node_modules folders in an `untrusted` folder or any of its
- * parents (see isRunFolderNodeModules), and anything that is, or is inside, one of the
- * `untrusted` folders.
+ * current folder again), the run folder itself, the project's folder and anything in it,
+ * and node_modules folders below either or in their parents (see isRunFolderNodeModules).
+ * Other folders below the run folder stay: run from the home folder or the drive's root,
+ * that is where npm, bun, volta, nvm or everything else is installed.
  */
-function pathDirectories(env: Env, platform: Platform, untrusted: readonly string[]): string[] {
+function pathDirectories(env: Env, platform: Platform, run: RunFolders | undefined): string[] {
   const paths = platform === "win32" ? win32 : posix;
   const value = envValue(env, "PATH", platform) ?? "";
-  return value
+  const entries = value
     .split(platform === "win32" ? ";" : ":")
     .map((entry) => (platform === "win32" ? entry.trim().replace(/^"(.*)"$/, "$1") : entry))
-    .filter((entry) => entry !== "" && paths.isAbsolute(entry))
-    .filter((entry) => !isRunFolderNodeModules(entry, platform, untrusted))
-    .filter((entry) => !untrusted.some((folder) => isWithin(entry, folder, platform)));
+    .filter((entry) => entry !== "" && paths.isAbsolute(entry));
+  if (run === undefined) return entries;
+  return entries
+    .filter((entry) => !isRunFolderNodeModules(entry, platform, [run.cwd, run.target]))
+    .filter((entry) => !isSameFolder(entry, run.cwd, platform) && !isWithin(entry, run.target, platform));
 }
 
 function windowsExtensions(env: Env): string[] {
@@ -102,18 +120,18 @@ function windowsExtensions(env: Env): string[] {
 
 /**
  * The absolute path `name` runs as, searched in trusted PATH entries only (see
- * pathDirectories: never the current folder, the run folder's node_modules/.bin or an
- * `untrusted` folder), or undefined when it isn't installed. On Windows, PATHEXT order inside
- * each directory, limited to .com/.exe/.bat/.cmd.
+ * pathDirectories: never the run folder, its node_modules/.bin or the project's folder), or
+ * undefined when it isn't installed. On Windows, PATHEXT order inside each directory,
+ * limited to .com/.exe/.bat/.cmd.
  */
 export function resolveCommand(
   name: string,
   env: Env = process.env,
   platform: Platform = process.platform,
-  untrusted: readonly string[] = [],
+  run?: RunFolders,
 ) {
   if (name === "" || /[\\/]/.test(name)) throw new Error(`Expected a bare command name, got "${name}".`);
-  const directories = pathDirectories(env, platform, untrusted);
+  const directories = pathDirectories(env, platform, run);
   if (platform !== "win32") {
     return directories.map((dir) => posix.join(dir, name)).find(isExecutableFile);
   }
@@ -231,10 +249,10 @@ function linuxProcesses(): ProcessRow[] {
 }
 
 /** Linux reads /proc: slim images have no ps. macOS always has one. */
-function listProcesses(untrusted: readonly string[]): ProcessRow[] {
+function listProcesses(run: RunFolders): ProcessRow[] {
   try {
     if (process.platform === "linux") return linuxProcesses();
-    const ps = resolveCommand("ps", process.env, process.platform, untrusted);
+    const ps = resolveCommand("ps", process.env, process.platform, run);
     if (ps === undefined) return [];
     const output = execFileSync(ps, ["-A", "-o", "pid=,ppid="], {
       encoding: "utf8",
@@ -256,31 +274,90 @@ function signal(pid: number, name: NodeJS.Signals | 0): boolean {
   }
 }
 
+/** Set in git's environment, and so in everything it starts; its value names the run (see gitBashPids). */
+export const GIT_RUN_VARIABLE = "DEFIED_FORGE_GIT_RUN";
+
+/**
+ * Windows pids of the Git Bash programs that `git` (the file it was spawned as) started with
+ * GIT_RUN_VARIABLE set to `id`. Git Bash starts a program from a process that then exits, so
+ * what a hook runs has no living Windows parent to find it by; its environment still names
+ * the run. Git Bash's own /proc shows it, read by the shell git itself uses for hooks, with
+ * nothing but shell built-ins. Empty when git has no such shell or is a .cmd shim. A native
+ * program that a hook left behind, its own parent gone, isn't in Git Bash's /proc: it survives.
+ */
+function gitBashPids(git: string, id: string, env: Record<string, string>): number[] {
+  const script = `for p in /proc/[0-9]*; do
+  while IFS= read -r -d '' v; do
+    [ "$v" = "${GIT_RUN_VARIABLE}=${id}" ] && read -r w < "$p/winpid" && echo "$w" && break
+  done < "$p/environ"
+done 2>/dev/null; true`;
+  try {
+    const output = execFileSync(git, ["-c", `alias.forge-pids=!${script}`, "forge-pids"], {
+      cwd: system32(process.env, ""),
+      encoding: "utf8",
+      env,
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: HELPER_TIMEOUT_MS,
+      windowsHide: true,
+    });
+    return output
+      .split("\n")
+      .filter((line) => /^\d+$/.test(line))
+      .map(Number);
+  } catch {
+    return []; // Then only what taskkill finds is stopped.
+  }
+}
+
+/** Ends each process and its Windows children; false when taskkill refused one or it was already gone. */
+function taskkill(pids: readonly number[]): boolean {
+  try {
+    execFileSync(system32(process.env, "taskkill.exe"), [...pids.flatMap((pid) => ["/pid", String(pid)]), "/t", "/f"], {
+      stdio: "ignore",
+      timeout: HELPER_TIMEOUT_MS,
+      windowsHide: true,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Lists again after each kill: a hook's shell may have started its next program meanwhile. */
+const GIT_BASH_PASSES = 3;
+
+function stopWindowsTree(child: ChildProcess, pid: number, gitRun: GitRun | undefined) {
+  if (!taskkill([pid])) child.kill(); // Already gone, or taskkill refused: at least the child.
+  if (gitRun === undefined) return;
+  for (let pass = 0; pass < GIT_BASH_PASSES; pass++) {
+    const left = gitBashPids(child.spawnfile, gitRun.id, gitRun.env);
+    if (left.length === 0) return;
+    taskkill(left);
+  }
+}
+
+/** A git started with GIT_RUN_VARIABLE set to `id`; `env` is the same environment without it. */
+export type GitRun = Readonly<{ id: string; env: Record<string, string> }>;
+
+type StopOptions = Readonly<{ gitRun?: GitRun; graceMs?: number }>;
+
 /**
  * Stops `child` (which must not have exited: its pid could be another process's by then)
  * and every process it started: killing only the child would leave a package manager
  * behind its cmd.exe shim, or a hook behind git, running and holding the terminal.
- * Windows has no signals, so taskkill ends the tree; elsewhere SIGTERM comes first (git
- * removes its lock files), then SIGKILL for what is still there after `graceMs`.
- * Known gap on Windows: Git Bash starts a script's programs through a helper that exits,
- * so taskkill can't reach what a git hook runs through another shell script (npx, pnpm).
+ * Windows has no signals, so taskkill ends the tree, then what git's hooks run in Git Bash
+ * (`gitRun`, see gitBashPids); elsewhere SIGTERM comes first (git removes its lock files),
+ * then SIGKILL for what is still there after `graceMs`.
  */
-export async function stopTree(child: ChildProcess, untrusted: readonly string[], graceMs = 2_000): Promise<void> {
+export async function stopTree(
+  child: ChildProcess,
+  run: RunFolders,
+  { gitRun, graceMs = 2_000 }: StopOptions = {},
+): Promise<void> {
   const { pid } = child;
   if (pid === undefined) return;
-  if (process.platform === "win32") {
-    try {
-      execFileSync(system32(process.env, "taskkill.exe"), ["/pid", String(pid), "/t", "/f"], {
-        stdio: "ignore",
-        timeout: HELPER_TIMEOUT_MS,
-        windowsHide: true,
-      });
-    } catch {
-      child.kill(); // Already gone, or taskkill refused: at least the child.
-    }
-    return;
-  }
-  let alive = [pid, ...descendantPids(pid, listProcesses(untrusted))];
+  if (process.platform === "win32") return stopWindowsTree(child, pid, gitRun);
+  let alive = [pid, ...descendantPids(pid, listProcesses(run))];
   for (const each of alive) signal(each, "SIGTERM");
   const deadline = Date.now() + graceMs;
   while (alive.length > 0 && Date.now() < deadline) {
@@ -289,7 +366,7 @@ export async function stopTree(child: ChildProcess, untrusted: readonly string[]
   }
   if (alive.length === 0) return;
   // Listed again: a shell that traps SIGTERM goes on to its next command.
-  const processes = listProcesses(untrusted);
+  const processes = listProcesses(run);
   const rest = new Set(alive.flatMap((each) => [each, ...descendantPids(each, processes)]));
   for (const each of rest) signal(each, "SIGKILL");
 }

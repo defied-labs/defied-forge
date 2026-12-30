@@ -40,7 +40,7 @@ export function HeroVisual({ className = "", fileCount, pending }: HeroVisualPro
   const { resolvedTheme } = useTheme();
 
   return (
-    <div className={`relative h-[480px] w-full sm:h-[580px] ${className}`}>
+    <div className={`relative h-120 w-full sm:h-145 ${className}`}>
       <div
         aria-hidden="true"
         className="absolute inset-x-[15%] bottom-[18%] h-1/2 rounded-full bg-[radial-gradient(closest-side,rgb(90_209_161/0.28),transparent)] blur-2xl"
@@ -48,7 +48,7 @@ export function HeroVisual({ className = "", fileCount, pending }: HeroVisualPro
       <LaserFlow
         aria-hidden="true"
         // Fade the canvas out at the top and sides: LaserFlow's fog fills its box and would show hard edges.
-        className="absolute! inset-0 [mask-composite:intersect] [mask-image:linear-gradient(to_bottom,transparent,black_40%),linear-gradient(to_right,transparent,black_25%,black_75%,transparent)]"
+        className="absolute! inset-0 mask-intersect mask-[linear-gradient(to_bottom,transparent,black_40%),linear-gradient(to_right,transparent,black_25%,black_75%,transparent)]"
         surfaceRef={surfaceRef}
         color={BRAND_PRIMARY}
         beamPosition={0.5}
@@ -73,11 +73,13 @@ export function HeroVisual({ className = "", fileCount, pending }: HeroVisualPro
             forge create my-app --yes
             {"\n\n"}
             {RECAP.map((item) => (
-              <span key={item.label}>
-                <span className="text-prism-muted-fg">{item.label.padEnd(LABEL_WIDTH)}</span>
-                {"  "}
-                {item.value}
-                {"\n"}
+              <span
+                key={item.label}
+                className="grid"
+                style={{ gridTemplateColumns: `${LABEL_WIDTH + 2}ch minmax(0, 1fr)` }}
+              >
+                <span className="text-prism-muted-fg">{item.label}</span>
+                <span className="min-w-0">{item.value}</span>
               </span>
             ))}
             {"\n"}

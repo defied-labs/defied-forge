@@ -1,7 +1,7 @@
 import type { Module } from "@defied-forge/generator";
 import { TEMPLATE_FILES } from "../generated/files";
-import { README_LINT } from "../readme";
-import { UI_GENERATED_PATHS } from "../ui";
+import { readmeBiome } from "../readme";
+import { uiGeneratedPaths } from "../ui";
 
 /**
  * NestJS: parse parameter decorators (@Body, @Param), and keep injected classes as value imports in apps/api.
@@ -23,8 +23,10 @@ export const lintBiome: Module = {
   files: { root: TEMPLATE_FILES["lint-biome"] },
   slots: (config) => ({
     "home-included": '"Biome lint and format",',
-    "readme-sections": README_LINT(config.ui),
-    "biome-ui-ignores": UI_GENERATED_PATHS[config.ui].map((path) => `"!**/${path}",`).join("\n"),
+    "readme-sections": readmeBiome(config),
+    "biome-ui-ignores": uiGeneratedPaths(config)
+      .map((path) => `"!${path}",`)
+      .join("\n"),
     ...(config.backend === "nestjs" ? { "biome-extra": NEST_BIOME } : {}),
   }),
   packageJson: {

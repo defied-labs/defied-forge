@@ -1,10 +1,10 @@
 import { readFile, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
-import { DefiedProvider, detectThemeName, Summary } from "@defied-forge/cli-ui";
-import { type ProjectConfig, summarize, summarizeRun, withRunDefaults } from "@defied-forge/stack-config";
+import { DefiedProvider, detectThemeName, StatusMessage, Summary } from "@defied-forge/cli-ui";
+import { summarize, summarizeRun, withRunDefaults } from "@defied-forge/stack-config";
 import { renderToString } from "ink";
 import type { ReactNode } from "react";
-import { CONFIG_FILE, MAX_FORGE_JSON_BYTES, parseForgeJson } from "../forge-json.js";
+import { CONFIG_FILE, type ForgeFile, MAX_FORGE_JSON_BYTES, parseForgeJson, writerWarning } from "../forge-json.js";
 import type { Io } from "./create.js";
 import { ErrorList, EXIT, materialize, spinner } from "./materialize.js";
 
@@ -32,7 +32,7 @@ export async function runGenerate(target: string | undefined, options: GenerateO
 
   const loaded = await loadConfig(resolve(io.cwd, options.config ?? CONFIG_FILE));
   if (!loaded.ok) return fail(loaded.errors);
-  const config = loaded.value;
+  const { config, writer } = loaded.value;
   const run = withRunDefaults({ git: options.git, install: options.install });
 
   const destination = resolve(io.cwd, target ?? config.name);
@@ -43,6 +43,8 @@ export async function runGenerate(target: string | undefined, options: GenerateO
   }
 
   print(io.stdout, <Summary title="Your project" items={[...summarize(config), ...summarizeRun(run)]} />);
+  const warning = writerWarning(writer);
+  if (warning) print(io.stdout, <StatusMessage variant="warning">{warning}</StatusMessage>);
   return materialize(config, run, destination, {
     out: (node) => print(io.stdout, node),
     err: (node) => print(io.stderr, node),
@@ -50,7 +52,7 @@ export async function runGenerate(target: string | undefined, options: GenerateO
   });
 }
 
-async function loadConfig(path: string): Promise<{ ok: true; value: ProjectConfig } | { ok: false; errors: string[] }> {
+async function loadConfig(path: string): Promise<{ ok: true; value: ForgeFile } | { ok: false; errors: string[] }> {
   try {
     const stats = await stat(path);
     if (!stats.isFile()) return { ok: false, errors: [`${CONFIG_FILE} path is not a file.`] };

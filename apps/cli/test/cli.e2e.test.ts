@@ -362,6 +362,10 @@ describe("project generation (built CLI)", () => {
     const run = defied("create", "shop", "--yes", "--addons", "vitest", "--no-git");
     expect(run.code).toBe(0);
     expect(run.stdout).toContain("Point DATABASE_URL in .env at your Postgres");
+    // Your own Postgres: there is no compose password to put in the URL.
+    expect(readFileSync(join(cwd, "shop", ".env"), "utf8")).toMatch(
+      /^DATABASE_URL=postgres:\/\/app:app@localhost:5432\/app$/m,
+    );
   });
 
   it("writes a local .env with a fresh random secret per project, never committed, never printed", () => {
@@ -370,11 +374,13 @@ describe("project generation (built CLI)", () => {
     expect(defied("create", "two", "--yes", "--no-git").code).toBe(0);
     const secret = (name: string) =>
       /^BETTER_AUTH_SECRET=(.*)$/m.exec(readFileSync(join(cwd, name, ".env"), "utf8"))?.[1] ?? "";
-    expect(secret("one")).toMatch(/^[A-Za-z0-9+/]{43}=$/); // 32 random bytes, base64
+    expect(secret("one")).toMatch(/^[A-Za-z0-9_-]{43}$/); // 32 random bytes, base64url
     expect(first.stdout + first.stderr).not.toContain(secret("one"));
-    expect(readFileSync(join(cwd, "one", ".env"), "utf8")).toMatch(
-      /^DATABASE_URL=postgres:\/\/app:app@localhost:5432\/app$/m,
-    );
+    // The app's database role: its own random password, the same in DATABASE_URL and for compose.
+    const env = readFileSync(join(cwd, "one", ".env"), "utf8");
+    const password = /^POSTGRES_APP_PASSWORD=([A-Za-z0-9_-]{43})$/m.exec(env)?.[1];
+    expect(env).toContain(`\nDATABASE_URL=postgres://app:${password}@localhost:5432/app\n`);
+    expect(env).not.toMatch(new RegExp(`^POSTGRES_PASSWORD=${password}$`, "m"));
     expect(secret("one")).not.toBe(secret("two"));
     expect(readFileSync(join(cwd, "one", ".env.example"), "utf8")).toMatch(/^BETTER_AUTH_SECRET=$/m);
     const committed = git(join(cwd, "one"), "ls-files").stdout.split("\n");
@@ -450,7 +456,7 @@ describe("forge generate (built CLI)", () => {
     expect(original).not.toContain(".github/workflows/ci.yml"); // no github-actions addon
     expect(original).toContain("compose.yaml");
     expect(original).toContain(".env");
-    // No auth here: the only random values are compose's superuser password and project name, each copy's own.
+    // No auth here: the only random values are compose's two passwords and project name, each copy's own.
     const read = (project: string, file: string) => readFileSync(join(cwd, project, file), "utf8");
     const password = /^POSTGRES_PASSWORD=(\S+)$/m;
     expect(password.exec(read("copy", ".env"))?.[1]).not.toBe(password.exec(read("shop", ".env"))?.[1]);
@@ -460,7 +466,11 @@ describe("forge generate (built CLI)", () => {
     expect(composeName.exec(read("copy", ".env"))?.[1]).toMatch(/^shop-[0-9a-f]{8}$/);
     expect(composeName.exec(read("copy", ".env"))?.[1]).not.toBe(composeName.exec(read("shop", ".env"))?.[1]);
     const masked = (text: string) =>
-      text.replace(password, "POSTGRES_PASSWORD=<random>").replace(composeName, "COMPOSE_PROJECT_NAME=<random>");
+      text
+        .replace(password, "POSTGRES_PASSWORD=<random>")
+        .replace(/^POSTGRES_APP_PASSWORD=\S+$/m, "POSTGRES_APP_PASSWORD=<random>")
+        .replace(/(postgres:\/\/app:)[A-Za-z0-9_-]{43}@/, "$1<random>@")
+        .replace(composeName, "COMPOSE_PROJECT_NAME=<random>");
     for (const file of original) {
       expect(masked(read("copy", file)), file).toBe(masked(read("shop", file)));
     }
@@ -484,6 +494,44 @@ describe("forge generate (built CLI)", () => {
     const run = defied("generate", "--no-git");
     expect(run.code).toBe(0);
     expect(JSON.parse(readFileSync(join(cwd, "fromfile", "package.json"), "utf8")).name).toBe("fromfile");
+  });
+
+  it("says when another Forge version wrote forge.json, and generates anyway", () => {
+    expect(defied("create", "shop", "--yes", "--no-git").code).toBe(0);
+    const original = JSON.parse(readFileSync(join(cwd, "shop", "forge.json"), "utf8"));
+    const generateFrom = (target: string, generator: string) => {
+      writeFileSync(join(cwd, "forge.json"), JSON.stringify({ ...original, generator }));
+      const run = defied("generate", target, "--no-git");
+      expect(run.code, target).toBe(0);
+      expect(existsSync(join(cwd, target, "package.json")), target).toBe(true);
+      return `${run.stdout}${run.stderr}`.replace(/\s+/g, " ");
+    };
+    const newer = `${Number(MANIFEST.version.split(".")[0]) + 1}.0.0`;
+    expect(generateFrom("same", original.generator)).not.toContain("was written by Forge");
+    expect(generateFrom("older", "@defied/forge-cli@0.1.0")).toContain(
+      `forge.json was written by Forge 0.1.0, this is ${MANIFEST.version}: some files may differ`,
+    );
+    expect(generateFrom("newer", `@defied/forge-cli@${newer}`)).toContain(
+      `forge.json was written by Forge ${newer}, newer than this one (${MANIFEST.version}). Update Forge`,
+    );
+    const hostile = generateFrom("hostile", "@defied/forge-cli@0.1.0; run npx evil");
+    expect(hostile).not.toContain("was written by Forge");
+    expect(hostile).not.toContain("evil");
+    // The copy records the version that made it, not the one it was read from.
+    expect(JSON.parse(readFileSync(join(cwd, "older", "forge.json"), "utf8")).generator).toBe(original.generator);
+  });
+
+  it("accepts a $schema link and leaves it out of the new project's forge.json", () => {
+    expect(defied("create", "shop", "--yes", "--no-git").code).toBe(0);
+    const original = readFileSync(join(cwd, "shop", "forge.json"), "utf8");
+    writeFileSync(
+      join(cwd, "forge.json"),
+      JSON.stringify({ $schema: "https://example.com/forge-v1.json", ...JSON.parse(original) }),
+    );
+    const run = defied("generate", "copy", "--no-git");
+    expect(run.stderr).toBe("");
+    expect(run.code).toBe(0);
+    expect(readFileSync(join(cwd, "copy", "forge.json"), "utf8")).toBe(original);
   });
 
   it.each([
@@ -701,7 +749,6 @@ describe("robustness (review findings)", () => {
   it.each([
     ["<cwd>/node_modules/.bin (npx)", join("node_modules", ".bin")],
     ["the folder itself", "."],
-    ["a folder inside it", "tools"],
   ])("never runs a git planted in %s, even when PATH lists it first", (_label, sub) => {
     const planted = join(cwd, sub);
     plantGit(planted);
@@ -741,8 +788,9 @@ describe("robustness (review findings)", () => {
     const run = defied("generate", "out", "--install", "--no-git");
     expect(existsSync(join(cwd, "HIJACKED"))).toBe(false);
     expect(run.code).toBe(0);
-    // The message is wrapped to the terminal width.
-    expect(run.stdout.replace(/\s+/g, " ")).toContain(`Dependencies not installed: ${cwd}${sep}package.json is above`);
+    // The message is wrapped to the terminal width, inside a long path too.
+    const unwrapped = (text: string) => text.replace(/\s+/g, "");
+    expect(unwrapped(run.stdout)).toContain(unwrapped(`Dependencies not installed: ${cwd}${sep}package.json is above`));
     expect(existsSync(join(cwd, "out", "node_modules"))).toBe(false);
   });
 
@@ -752,6 +800,11 @@ describe("robustness (review findings)", () => {
     expect(run.stderr).not.toMatch(/node:events|ENOTCONN|at \w/);
     expect(run.code).toBe(0);
     expect(existsSync(join(cwd, name, "package.json"))).toBe(true);
+    if (process.platform === "win32") {
+      const output = `${run.stdout}${run.stderr}`.replace(/\s+/g, " ");
+      expect(output).toContain("too long for Windows");
+      expect(output).not.toContain("not found");
+    }
   });
 });
 

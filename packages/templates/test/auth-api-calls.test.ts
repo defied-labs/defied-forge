@@ -8,6 +8,7 @@ import {
   projectConfigSchema,
   UI_LIBRARIES,
 } from "@defied-forge/stack-config";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { generateProject } from "../src";
 
@@ -18,24 +19,39 @@ import { generateProject } from "../src";
  */
 const ALLOWED_API_METHODS = new Set(["getSession"]);
 
-/** Where Better Auth itself is configured and served: `.api` there is the library's own wiring. */
-const isAuthWiring = (path: string) => /(^|\/)src\/(app\/api\/auth\/|lib\/auth\.ts$)/.test(path);
+/** Where Better Auth itself is configured: `.api` there is the library's own wiring. Any other file is read. */
+const isAuthWiring = (path: string) => /(^|\/)src\/lib\/auth\.ts$/.test(path);
 
-/** Each direct use of Better Auth's server API in `source`: the method called, or "api" when it can't be told. */
-function authApiUses(text: string): string[] {
-  // Comments mention the API (auth-hooks.ts, auth-rate-limit.ts); a `//` after ':' is a URL, not a comment.
-  const source = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:\\])\/\/.*$/gm, "$1");
+/**
+ * Each read of a property named `api` in `source`, whatever it is read from: the method called on it, or "api" when it
+ * is kept for later. By syntax, not by name: `const a = getAuth(); a.api.signInEmail()` is the same call.
+ */
+function authApiUses(source: string, path = "file.tsx"): string[] {
   const uses: string[] = [];
-  // getAuth().api.method / auth.api.method / auth?.api["method"]
-  for (const match of source.matchAll(
-    /(?:getAuth\(\s*\)|\bauth)\s*\??\.\s*api\b\s*(?:\??\.\s*(\w+)|\[\s*["'`](\w+)["'`]\s*\])?/g,
-  )) {
-    uses.push(match[1] ?? match[2] ?? "api");
-  }
-  // const { api } = getAuth() / const { api: server } = auth
-  for (const _ of source.matchAll(/\{[^}]*\bapi\b[^}]*\}\s*=\s*(?:await\s+)?(?:getAuth\(\s*\)|\bauth\b)/g)) {
-    uses.push("api");
-  }
+  /** The property `node` reads: `x.name`, `x?.name` or `x["name"]`. */
+  const property = (node: ts.Node): string | undefined => {
+    if (ts.isPropertyAccessExpression(node)) return node.name.text;
+    if (!ts.isElementAccessExpression(node)) return undefined;
+    return ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : undefined;
+  };
+  /** The expression around `node`, past what changes nothing: parentheses, `!`, `as`, `satisfies`. */
+  const around = (node: ts.Node): ts.Node =>
+    ts.isParenthesizedExpression(node.parent) ||
+    ts.isNonNullExpression(node.parent) ||
+    ts.isAsExpression(node.parent) ||
+    ts.isSatisfiesExpression(node.parent)
+      ? around(node.parent)
+      : node.parent;
+  const visit = (node: ts.Node): void => {
+    if (property(node) === "api") uses.push(property(around(node)) ?? "api");
+    // const { api } = ..., const { api: server } = ..., ({ auth: { api } }) => ...
+    if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
+      const name = node.propertyName ?? node.name;
+      if ((ts.isIdentifier(name) || ts.isStringLiteral(name)) && name.text === "api") uses.push("api");
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true));
   return uses;
 }
 
@@ -51,6 +67,14 @@ describe("authApiUses", () => {
     ["const { api: server } = await auth;", ["api"]],
     ["getAuth().api.getSession({ headers })", ["getSession"]],
     ['const url = "https://x.dev"; getAuth().api.signInEmail({})', ["signInEmail"]],
+    // Each of these got past a pattern that looked for the names getAuth and auth (test-authenticator, 26/12).
+    ["const a = getAuth(); a.api.signInEmail({ body })", ["signInEmail"]],
+    ["(await getAuth()).api.signInEmail({ body })", ["signInEmail"]],
+    ["const x = getAuth();\nconst y = x;\ny.api.resetPassword({ body })", ["resetPassword"]],
+    ['import { getAuth as server } from "@/lib/auth"; server().api.signOut({})', ["signOut"]],
+    ["(getAuth().api as Api)!.setPassword({})", ["setPassword"]],
+    ["function send({ api }: Auth) { return api.signInEmail({}); }", ["api"]],
+    ['const { "api": server } = getAuth();', ["api"]],
   ])("finds %j", (source, expected) => {
     expect(authApiUses(source)).toEqual(expected);
   });
@@ -61,6 +85,9 @@ describe("authApiUses", () => {
     "const api = createApi();",
     "// auth.api.accountInfo needs it",
     "/** `getAuth().api` (each endpoint) */",
+    'const text = "getAuth().api.signInEmail()";',
+    "const [api] = clients;",
+    'import { api } from "@/lib/api"; api("/health");',
   ])("ignores %j", (source) => {
     expect(authApiUses(source)).toEqual([]);
   });
@@ -99,13 +126,17 @@ describe("generated code calls Better Auth's server API only to read the session
     (_name, config) => {
       const { tree } = generateProject(config as ProjectConfig);
       const found: string[] = [];
+      let sessionReads = 0;
       for (const [path, content] of tree) {
         if (!/\.(ts|tsx|mts|js|mjs)$/.test(path) || isAuthWiring(path) || /\.test\.tsx?$/.test(path)) continue;
-        for (const use of authApiUses(content)) if (!ALLOWED_API_METHODS.has(use)) found.push(`${path}: ${use}`);
+        for (const use of authApiUses(content, path)) {
+          if (use === "getSession") sessionReads++;
+          if (!ALLOWED_API_METHODS.has(use)) found.push(`${path}: ${use}`);
+        }
       }
       expect(found).toEqual([]);
-      // The session read itself is there: the check scans the files that use the API.
-      expect([...tree.values()].some((content) => authApiUses(content).includes("getSession"))).toBe(true);
+      // The session read was among the files scanned: the filter above leaves in the ones that use the API.
+      expect(sessionReads).toBeGreaterThan(0);
     },
   );
 

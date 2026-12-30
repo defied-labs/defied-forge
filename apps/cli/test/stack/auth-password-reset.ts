@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { expect } from "vitest";
 import { sqlScalar } from "./database.js";
-import { authPost, sessionCookie, waitForPage } from "./http.js";
+import { authPost, waitForPage } from "./http.js";
 import { freePort, startNext, stopProcessTree } from "./processes.js";
-import { base, emailsTo, resetLink, signUpVerified, verificationLink } from "./servers.js";
+import { base, emailsTo, fromLink, resetLink, signUpVerified, verificationLink } from "./servers.js";
 import { authIt, MINUTES, PASSWORD } from "./stack.js";
 
 const NEW_PASSWORD = "another correct horse";
@@ -67,20 +67,19 @@ export function authPasswordResetTests(): void {
     const email = newEmail();
     const squatter = { email, password: "the squatter's password" };
     await authPost(base, "sign-up/email", { name: "Squatter", ...squatter }, from("198.18.7.4"));
-    // The worst case: the owner opened the first email, and the squatter signed in.
-    await fetch(await verificationLink(email), { redirect: "manual" });
-    const taken = await authPost(base, "sign-in/email", squatter, from("198.18.7.4"));
-    expect(taken.status).toBe(200);
+    // The owner opens the first email and tries a password of their own: that must not verify the squatter's account.
+    const link = await verificationLink(email);
+    expect((await fetch(link)).status).toBe(200);
+    const tried = { email, password: NEW_PASSWORD };
+    const first = await authPost(base, "sign-in/email", tried, { ...from("198.18.7.5"), ...fromLink(link) });
+    expect(first.status).toBe(401);
+    expect((await authPost(base, "sign-in/email", squatter, from("198.18.7.4"))).status).toBe(403);
 
     await askReset(email, "198.18.7.5");
     const token = await tokenFrom(await resetLink(email));
     expect(
       (await authPost(base, "reset-password", { newPassword: NEW_PASSWORD, token }, from("198.18.7.5"))).status,
     ).toBe(200);
-    const kept = await fetch(`${base}/api/auth/get-session`, {
-      headers: { cookie: sessionCookie(taken), origin: base },
-    });
-    expect(await kept.json()).toBeNull();
     expect((await authPost(base, "sign-in/email", squatter, from("198.18.7.6"))).status).toBe(401);
     const owner = { email, password: NEW_PASSWORD };
     expect((await authPost(base, "sign-in/email", owner, from("198.18.7.6"))).status).toBe(200);
@@ -122,9 +121,9 @@ export function authPasswordResetTests(): void {
   });
 
   // Without an email provider links are printed to the log. On a deployed server, anyone who reads the logs could ask
-  // for a reset of any account and use the link: it isn't printed there.
+  // for a reset of any account, or verify an address that isn't theirs: no link is printed there.
   authIt(
-    "a deployed server without an email provider never writes a reset link to its log",
+    "a deployed server without an email provider says nobody can verify, and never writes a link to its log",
     async () => {
       const email = newEmail();
       await signUpVerified(email, from("198.18.7.10"));
@@ -137,15 +136,16 @@ export function authPasswordResetTests(): void {
         await waitForPage(`http://127.0.0.1:${port}/`, 60_000).catch((error: Error) => {
           throw new Error(`${error.message}\nnext start output:\n${server.log()}`);
         });
-        const asked = await authPost(
-          `http://127.0.0.1:${port}`,
-          "request-password-reset",
-          { email, redirectTo: "/reset-password" },
-          { origin, "x-real-ip": "198.18.7.11" },
-        );
+        expect(server.log()).toContain("no email is sent: nobody can verify an address");
+        const post = (path: string, body: Record<string, unknown>) =>
+          authPost(`http://127.0.0.1:${port}`, path, body, { origin, "x-real-ip": "198.18.7.11" });
+        const asked = await post("request-password-reset", { email, redirectTo: "/reset-password" });
         expect(asked.status, server.log()).toBe(200);
-        await expect.poll(() => server.log(), { timeout: 10_000 }).toContain("Password reset email not sent");
-        expect(server.log()).not.toContain("/reset-password/");
+        const signUp = await post("sign-up/email", { name: "N", email: newEmail(), password: PASSWORD });
+        expect(signUp.status, server.log()).toBe(200);
+        const refused = () => server.log().split("Email not sent: set RESEND_API_KEY").length - 1;
+        await expect.poll(refused, { timeout: 10_000 }).toBe(2);
+        expect(server.log()).not.toMatch(/\/reset-password\/|verify=/);
       } finally {
         await stopProcessTree(server.process);
       }

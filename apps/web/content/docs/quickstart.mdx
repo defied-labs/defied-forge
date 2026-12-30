@@ -1,11 +1,12 @@
 ---
 title: Quickstart
-description: Create a validated project config from the terminal.
+seoTitle: "Quickstart: create a Next.js project"
+description: "Create a Next.js project with auth and a database from the terminal: one npx command, the wizard or flags, then the steps to your first sign-up."
 ---
 
 ## Run the wizard
 
-<CommandBox command="npx @defied/forge-cli create my-app" label="Interactive" />
+<CommandBox command="npx --yes @defied/forge-cli create my-app" label="Interactive" wrap />
 
 In a terminal, Forge asks for each option you didn't pass. Choices that conflict with earlier answers are hidden. Press <kbd>←</kbd> to
 go back a step (your earlier answer is kept as the starting point) and <kbd>Esc</kbd> to cancel; nothing is written.
@@ -15,8 +16,9 @@ go back a step (your earlier answer is kept as the starting point) and <kbd>Esc<
 Pass flags for what you care about and `--yes` for the rest. Defaults adapt to your flags instead of conflicting with them:
 
 <CommandBox
-  command="npx @defied/forge-cli create my-app --yes --db sqlite-drizzle --pm bun"
+  command="npx --yes @defied/forge-cli create my-app --yes --db sqlite-drizzle --pm bun"
   label="Non-interactive"
+  wrap
 />
 
 Without a terminal (CI, scripts) Forge never waits for input: it fails with exit code `1` and lists the missing flags.
@@ -24,16 +26,18 @@ Without a terminal (CI, scripts) Forge never waits for input: it fails with exit
 ## Check the result
 
 Forge writes the project to `my-app/` (with `forge.json` at its root) and refuses to touch a folder that already has files in
-it. It then prints the next steps in order: `cd my-app`, install, start Postgres, push the schema and start the dev server.
-Sign up at `http://localhost:3000/sign-up`.
+it. It then prints the next steps in order: `cd my-app`, `bun install`, `bun run db:migrate` (creates the tables in
+`local.db`) and `bun run dev`. Sign up at `http://localhost:3000/sign-up`: without a Resend key, the verification
+link is printed in the terminal where the server runs.
 
 ```json title="my-app/forge.json"
 {
   "version": 1,
-  "generator": "@defied/forge-cli@0.1.0",
+  "generator": "@defied/forge-cli@0.2.0",
   "name": "my-app",
   "layout": "single",
   "backend": "next",
+  "ui": "prism",
   "database": "sqlite-drizzle",
   "auth": "better-auth",
   "addons": ["docker", "github-actions", "vitest", "agent-rules"],

@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, join, parse, toNamespacedPath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveCommand } from "../src/spawn.js";
@@ -24,6 +24,8 @@ const INHERITED_GIT = [
   ...["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"],
 ];
 
+const START_FOLDER = process.cwd();
+
 let root: string;
 let project: string;
 
@@ -39,6 +41,7 @@ beforeEach(() => {
   gitConfig(IDENTITY);
 });
 afterEach(async () => {
+  process.chdir(START_FOLDER);
   vi.unstubAllEnvs();
   killLeftover();
   // Windows frees a stopped process's folder a moment after the process is gone; rmSync doesn't retry on that.
@@ -91,6 +94,13 @@ function fakePackageManager(name: string, script: string) {
   writeFileSync(file, script);
   if (WINDOWS) writeFileSync(join(bin, `${name}.cmd`), `@"${process.execPath}" "${file}" %*\r\n`);
   else writeFileSync(join(bin, name), `#!/bin/sh\n"${process.execPath}" "${file}" "$@"\n`, { mode: 0o755 });
+}
+
+/** A folder one of whose names is long enough that Windows can't start a program in it (259 characters or more). */
+function longFolder(): string {
+  const folder = join(root, "a".repeat(260 - root.length));
+  mkdirSync(folder);
+  return folder;
 }
 
 const slash = (path: string) => path.replaceAll("\\", "/");
@@ -307,6 +317,44 @@ realGit();`);
     await expectChildStopped();
   });
 
+  // Git Bash starts a program from a process that exits: the program's Windows parent is gone, so taskkill can't reach it.
+  it.runIf(WINDOWS)("stops the program a hook is running", async () => {
+    // Its Windows pid, once /proc says `sleep`: before that it is the pid of the process that exits.
+    globalHooks({
+      "post-commit": `sleep 30 &
+until IFS= read -r -d '' name < /proc/$!/cmdline && [ "\${name##*/}" = sleep ]; do :; done
+read -r pid < /proc/$!/winpid
+echo "$pid" > "${slash(join(root, "pid"))}"
+wait`,
+    });
+    expect((await initGit(project, { timeoutMs: 3_000 })).detail).toContain("post-commit hook didn't finish");
+    await expectChildStopped();
+  });
+
+  it("stops what a hook runs through another shell script (npx, pnpm)", async () => {
+    const inner = script("inner.sh", `${nodeCommand("job.cjs", backgroundJob())}\n`);
+    globalHooks({ "post-commit": `sh "${slash(inner)}"` });
+    expect((await initGit(project, { timeoutMs: 3_000 })).detail).toContain("post-commit hook didn't finish");
+    await expectChildStopped();
+  });
+
+  it("says the folder is missing, not git, when it is gone", async () => {
+    const gone = join(root, "gone");
+    const outcome = await initGit(gone);
+    expect(outcome.status).toBe("failed");
+    expect(outcome.detail).toContain(`${gone} doesn't exist`);
+  });
+
+  it.runIf(WINDOWS)("says the path is too long, not that git is missing", async () => {
+    const long = longFolder();
+    const outcome = await initGit(long);
+    expect(outcome.status).toBe("failed");
+    expect(outcome.detail).toMatch(/^git init failed: .*too long for Windows.*\(261 characters/);
+    // Git first runs in the folder above the project: too long as well here.
+    mkdirSync(join(long, "app"));
+    expect((await initGit(join(long, "app"))).detail).toContain("too long for Windows");
+  });
+
   it("keeps a flood of output out of the message", async () => {
     fakeGit(`if (args[0] === "add") { fs.writeSync(2, "fatal: " + "x".repeat(2_000_000)); process.exit(1); }
 realGit();`);
@@ -359,6 +407,75 @@ describe("installDependencies", () => {
     expect(outcome.detail).toMatch(WINDOWS ? /couldn't start: Refusing to run/ : /couldn't start: .*EACCES/);
   });
 
+  it("says the folder is missing, not the package manager, when it is gone", async () => {
+    fakePackageManager("pnpm", "process.exit(0);");
+    const gone = join(root, "gone");
+    const outcome = await installDependencies(gone, "pnpm");
+    expect(outcome.status).toBe("failed");
+    expect(outcome.detail).toContain(`${gone} doesn't exist`);
+  });
+
+  it.runIf(WINDOWS)("says the path is too long, not that the package manager is missing", async () => {
+    fakePackageManager("pnpm", "process.exit(0);");
+    const outcome = await installDependencies(longFolder(), "pnpm");
+    expect(outcome.status).toBe("failed");
+    expect(outcome.detail).toMatch(/^`pnpm install` couldn't start: .*too long for Windows.*\(261 characters/);
+  });
+
+  // cmd.exe, which runs pnpm.cmd and npm.cmd, falls back to C:\Windows there: the install ran in it and "succeeded".
+  // \\?\C:\... stands in for \\server\share, which a test can't count on: cmd.exe refuses both the same way.
+  it.runIf(WINDOWS)("doesn't run a .cmd package manager in a network folder", async () => {
+    fakePackageManager("pnpm", `require("node:fs").writeFileSync(${JSON.stringify(join(root, "ran"))}, "");`);
+    const outcome = await installDependencies(toNamespacedPath(project), "pnpm");
+    expect(outcome.status).toBe("failed");
+    expect(outcome.detail).toMatch(/^`pnpm install` couldn't start: .*network folder/);
+    expect(existsSync(join(root, "ran"))).toBe(false);
+  });
+
+  it("says the package manager was not found when it isn't on PATH", async () => {
+    vi.stubEnv("PATH", binFolder());
+    expect((await installDependencies(project, "pnpm")).detail).toMatch(/^pnpm was not found/);
+  });
+
+  // What npm, pnpm and bun do was checked with the real ones: they pass over a package.json without `workspaces`.
+  it.each(["{}", '{ "name": "home", "scripts": { "preinstall": "exit 1" } }', "null"])(
+    "installs below a package.json that can't be a workspace root: %s",
+    async (manifest) => {
+      fakePackageManager("pnpm", "process.exit(0);");
+      writeFileSync(join(root, "package.json"), manifest);
+      expect(await installDependencies(project, "pnpm")).toMatchObject({ status: "done" });
+    },
+  );
+
+  it.each([
+    ["package.json", '{ "workspaces": ["*"] }'],
+    ["package.json", '{ "workspaces": { "packages": ["*"] } }'],
+    ["package.json", '// not JSON, so it may say anything\n{ "workspaces": ["*"] }'],
+    ["pnpm-workspace.yaml", 'packages:\n  - "*"\n'],
+  ])("doesn't install below a workspace root, nor below a plain package.json inside it: %s %s", async (file, text) => {
+    fakePackageManager("pnpm", "process.exit(0);");
+    writeFileSync(join(root, file), text);
+    const nested = join(root, "nested", "app");
+    mkdirSync(nested, { recursive: true });
+    writeFileSync(join(root, "nested", "package.json"), "{}");
+    for (const folder of [project, nested]) {
+      const outcome = await installDependencies(folder, "pnpm");
+      expect(outcome.status).toBe("skipped");
+      expect(outcome.detail).toContain(`${join(root, file)} is above the project`);
+    }
+  });
+
+  // pnpm looks above the folder's real path, not the one that was typed.
+  it("doesn't install below a workspace root reached through a link", async () => {
+    fakePackageManager("pnpm", "process.exit(0);");
+    mkdirSync(join(root, "workspace", "packages", "app"), { recursive: true });
+    writeFileSync(join(root, "workspace", "pnpm-workspace.yaml"), 'packages:\n  - "packages/*"\n');
+    symlinkSync(join(root, "workspace", "packages"), join(root, "link"), "junction");
+    const outcome = await installDependencies(join(root, "link", "app"), "pnpm");
+    expect(outcome.status).toBe("skipped");
+    expect(outcome.detail).toContain("pnpm-workspace.yaml is above the project");
+  });
+
   // On Windows, child.kill() alone passes this too (libuv's job object); the git tests above need the whole tree killed.
   it("stops an install that hangs, with everything it started", async () => {
     fakePackageManager("pnpm", hangWithChild());
@@ -369,12 +486,46 @@ describe("installDependencies", () => {
   });
 });
 
+// 0.2.0 ignored every PATH entry below the folder it ran in: from the home folder npm, bun, volta and nvm "were not
+// found", and from the drive's root everything.
+describe("where commands come from", () => {
+  it.each([
+    ["the home folder, with the tools below it", () => root],
+    ["the filesystem root", () => parse(root).root],
+  ])("finds git and the package manager from %s", async (_label, folder) => {
+    fakePackageManager("pnpm", "process.exit(0);");
+    vi.stubEnv("PATH", join(root, "bin")); // The fakes only: a git or pnpm elsewhere must not hide a dropped entry.
+    process.chdir(folder());
+    expect(await installDependencies(project, "pnpm")).toMatchObject({ status: "done" });
+    fakeGit("realGit();"); // After the install: its NODE_OPTIONS would reach the fake pnpm too.
+    expect(await initGit(project)).toMatchObject({ status: "done" });
+  });
+
+  it.each([
+    ["the folder it runs in", "run", "."],
+    ["that folder's node_modules", "run", "node_modules/.bin"],
+    ["the node_modules of a folder above it", ".", "node_modules/.bin"],
+    ["a node_modules deeper in the folder it runs in", "run", "packages/x/node_modules/.bin"],
+    ["the project's folder", "app", "."],
+    ["a folder in the project", "app", "tools"],
+    ["a folder in the project whose name starts with two dots", "app", "..tools"],
+  ])("never takes the package manager from %s", async (_label, base, sub) => {
+    const planted = join(root, base, sub);
+    mkdirSync(planted, { recursive: true });
+    mkdirSync(join(root, "run"), { recursive: true });
+    fakePackageManager("pnpm", "process.exit(0);");
+    copyFileSync(join(root, "bin", WINDOWS ? "pnpm.cmd" : "pnpm"), join(planted, WINDOWS ? "pnpm.cmd" : "pnpm"));
+    vi.stubEnv("PATH", planted);
+    process.chdir(join(root, "run"));
+    expect((await installDependencies(project, "pnpm")).detail).toMatch(/^pnpm was not found/);
+  });
+});
+
 describe("exit codes (built CLI)", () => {
-  // Not `root`: the CLI ignores commands inside the folder it runs in, so the real pnpm would run instead of the fake.
+  // Run from `root`, the parent of the fakes' folder, as from a home folder.
   function create(...args: string[]) {
-    mkdirSync(join(root, "work"));
     const result = spawnSync(process.execPath, [BIN, "create", "shop", "--yes", "--pm", "pnpm", ...args], {
-      cwd: join(root, "work"),
+      cwd: root,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
       timeout: 15_000,
@@ -388,7 +539,7 @@ describe("exit codes (built CLI)", () => {
     const run = create("--install", "--no-git");
     expect(run.output).toContain("`pnpm install` failed (exit 1)");
     expect(run.code).toBe(1);
-    expect(existsSync(join(root, "work", "shop", "package.json"))).toBe(true);
+    expect(existsSync(join(root, "shop", "package.json"))).toBe(true);
   });
 
   it("exits while a hook's background job still holds git's output open", () => {
@@ -404,6 +555,6 @@ describe("exit codes (built CLI)", () => {
     const run = create();
     expect(run.output).toContain("Set git user.name and user.email");
     expect(run.code).toBe(0);
-    expect(existsSync(join(root, "work", "shop", ".git"))).toBe(true);
+    expect(existsSync(join(root, "shop", ".git"))).toBe(true);
   });
 });

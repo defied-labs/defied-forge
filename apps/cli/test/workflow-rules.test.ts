@@ -103,6 +103,26 @@ describe("workflowProblems", () => {
     );
   });
 
+  // Without one, every job that doesn't set its own gets the repository's default token, which can be read-write.
+  it.each([
+    ["is missing", ""],
+    ["is only a comment", "# permissions:\n#   contents: read\n"],
+    ["is write-all", "permissions: write-all\n"],
+    ["is an empty value", "permissions:\n"],
+    ["grants a write", "permissions:\n  contents: read\n  packages: write\n"],
+  ])("reports a workflow whose top-level permissions block %s", (_case, block) => {
+    expect(workflowProblems(edited("permissions:\n  contents: read\n", block))).toEqual([
+      "the workflow needs a top-level permissions block that grants no write (a job adds its own)",
+    ]);
+  });
+
+  it.each(["permissions: {}\n", "permissions: read-all\n", "permissions:\n  contents: none\n"])(
+    "accepts top-level %j",
+    (block) => {
+      expect(workflowProblems(edited("permissions:\n  contents: read\n", block))).toEqual([]);
+    },
+  );
+
   it.each([
     ["package-manager-cache: false", "", /setup-node needs package-manager-cache: false/],
     ["package-manager-cache: false", "package-manager-cache: true", /setup-node needs package-manager-cache: false/],

@@ -1,18 +1,21 @@
 import type { Module } from "@defied-forge/generator";
 import type { ProjectConfig } from "@defied-forge/stack-config";
 import { TEMPLATE_FILES } from "../generated/files";
-import { README_AUTH } from "../readme";
+import { readmeAuth } from "../readme";
 import { UI_LAYERS } from "../ui";
 import { inDatabase, usesDbPackage } from "./db-package";
 
+const PACKAGE_IMPORTS = 'import { db } from "@repo/db";\nimport * as schema from "@repo/db/schema";';
+const APP_IMPORTS = 'import { db } from "@/db";\nimport * as schema from "@/db/schema";';
+
 /**
- * Where auth.ts imports the database from. Separate slots because Biome sorts `@repo/db` (a package) before
- * `better-auth`, and `@/db` (the app's alias) after it.
+ * Where auth.ts and unverified-accounts.ts import the database from. Separate slots because Biome sorts `@repo/db` (a package) before
+ * `better-auth` and `drizzle-orm`, and `@/db` (the app's alias) after it.
  */
 function databaseImports(config: ProjectConfig): Record<string, string> {
   return usesDbPackage(config)
-    ? { "auth-db-imports-first": 'import { db } from "@repo/db";\nimport * as schema from "@repo/db/schema";' }
-    : { "auth-db-imports": 'import { db } from "@/db";\nimport * as schema from "@/db/schema";' };
+    ? { "auth-db-imports-first": PACKAGE_IMPORTS, "unverified-db-imports-first": PACKAGE_IMPORTS }
+    : { "auth-db-imports": APP_IMPORTS, "unverified-db-imports": APP_IMPORTS };
 }
 
 /**
@@ -95,7 +98,7 @@ export const authBetterAuth: Module = {
       key: "RESEND_API_KEY",
       example: "",
       description:
-        "Sends verification and password reset emails through Resend (https://resend.com/api-keys). Not set: they are printed to the server log, verification links also in production (with a warning), reset links only on localhost. Never commit the real value.",
+        "Sends verification and password reset emails through Resend (https://resend.com/api-keys). Not set: they are printed to the server log on localhost, and not sent at all by a deployed app, where nobody can then verify an address or reset a password. Never commit the real value.",
     },
     {
       key: "EMAIL_FROM",
@@ -112,7 +115,7 @@ export const authBetterAuth: Module = {
     "home-imports": 'import { AuthStatus } from "@/components/auth/auth-status";',
     "home-actions": "<AuthStatus />",
     "home-included": '"Better Auth: email and password, GitHub and Google when configured",',
-    "readme-sections": README_AUTH,
+    "readme-sections": readmeAuth(config),
   }),
 };
 

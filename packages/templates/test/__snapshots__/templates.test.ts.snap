@@ -2,7 +2,7 @@
 
 exports[`Turborepo: web, API and the shared database > compose: the API reaches the database by service name, the web app reaches the API 1`] = `
 "# Local stack. \`docker compose up --build\` runs everything; data lives in named volumes
-# (\`docker compose down -v\` wipes it). The credentials below are for local development only.
+# (\`docker compose down -v\` wipes it). For this machine only, not a deployment.
 
 # Rotated logs for the services the internet reaches: a stream of refused requests, each one logged, can't fill
 # the disk. \`docker compose logs\` still works.
@@ -28,7 +28,7 @@ services:
     environment:
       NODE_ENV: production
       API_URL: http://api:4000
-      DATABASE_URL: postgres://app:app@db:5432/app
+      DATABASE_URL: postgres://app:\${POSTGRES_APP_PASSWORD}@db:5432/app
       POSTGRES_PASSWORD: ""
     depends_on:
       db:
@@ -49,7 +49,7 @@ services:
       NODE_ENV: production
       # Over .env's API_PORT: the published port and API_URL below say 4000.
       API_PORT: "4000"
-      DATABASE_URL: postgres://app:app@db:5432/app
+      DATABASE_URL: postgres://app:\${POSTGRES_APP_PASSWORD}@db:5432/app
       POSTGRES_PASSWORD: ""
     depends_on:
       db:
@@ -80,7 +80,7 @@ services:
       retries: 15
       # First start initialises the data folder: slow hosts (WSL2) get this long before failures count.
       start_period: 30s
-  # One-shot: creates/updates the tables before the app starts (development schema sync).
+  # One-shot: applies the migrations before the app starts.
   migrate:
     build:
       context: .
@@ -88,7 +88,7 @@ services:
     working_dir: /app/packages/db
     command: ["pnpm", "db:migrate"]
     environment:
-      DATABASE_URL: postgres://app:app@db:5432/app
+      DATABASE_URL: postgres://app:\${POSTGRES_APP_PASSWORD}@db:5432/app
     depends_on:
       db:
         condition: service_healthy
@@ -97,14 +97,14 @@ volumes:
 configs:
   postgres-app-role:
     content: |
-      CREATE ROLE app LOGIN PASSWORD 'app' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+      CREATE ROLE app LOGIN PASSWORD '\${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD in .env}' NOSUPERUSER NOCREATEDB NOCREATEROLE;
       ALTER DATABASE app OWNER TO app;
 "
 `;
 
 exports[`cross-module slots > Postgres + Docker without auth: compose has db, migrate and app wired, README says how to start Postgres 1`] = `
 "# Local stack. \`docker compose up --build\` runs everything; data lives in named volumes
-# (\`docker compose down -v\` wipes it). The credentials below are for local development only.
+# (\`docker compose down -v\` wipes it). For this machine only, not a deployment.
 
 # Rotated logs for the services the internet reaches: a stream of refused requests, each one logged, can't fill
 # the disk. \`docker compose logs\` still works.
@@ -129,7 +129,7 @@ services:
     # Inside the stack, services reach each other by name (db, api), not localhost.
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgres://app:app@db:5432/app
+      DATABASE_URL: postgres://app:\${POSTGRES_APP_PASSWORD}@db:5432/app
       POSTGRES_PASSWORD: ""
     depends_on:
       db:
@@ -160,14 +160,14 @@ services:
       retries: 15
       # First start initialises the data folder: slow hosts (WSL2) get this long before failures count.
       start_period: 30s
-  # One-shot: creates/updates the tables before the app starts (development schema sync).
+  # One-shot: applies the migrations before the app starts.
   migrate:
     build:
       context: .
       target: build
     command: ["pnpm", "db:migrate"]
     environment:
-      DATABASE_URL: postgres://app:app@db:5432/app
+      DATABASE_URL: postgres://app:\${POSTGRES_APP_PASSWORD}@db:5432/app
     depends_on:
       db:
         condition: service_healthy
@@ -176,7 +176,7 @@ volumes:
 configs:
   postgres-app-role:
     content: |
-      CREATE ROLE app LOGIN PASSWORD 'app' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+      CREATE ROLE app LOGIN PASSWORD '\${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD in .env}' NOSUPERUSER NOCREATEDB NOCREATEROLE;
       ALTER DATABASE app OWNER TO app;
 "
 `;
@@ -225,9 +225,11 @@ exports[`golden: the default stack > every generated file's contents (except Pri
   ".dockerignore": "**/node_modules
 **/.next
 **/.turbo
-**/dist
+/dist/
 # Local databases hold real accounts and sessions.
 **/local.db*
+!**/local.db*.ts
+!**/local.db*.tsx
 .git
 # Secrets never go into the image (Next copies .env* into .next/standalone): pass them at runtime.
 **/.env*
@@ -235,8 +237,14 @@ exports[`golden: the default stack > every generated file's contents (except Pri
 npm-debug.log*
 pnpm-debug.log*
 ",
-  ".env.example": "# Postgres connection string.
-DATABASE_URL=postgres://app:app@localhost:5432/app
+  ".env.example": "# Postgres connection string. Locally, with POSTGRES_APP_PASSWORD's value in it.
+DATABASE_URL=postgres://app:<POSTGRES_APP_PASSWORD>@localhost:5432/app
+
+# Password of the local Postgres superuser (administration only): only for this machine's Docker (compose's db service), never for a deployment. Only letters, digits, - and _, e.g. from \`openssl rand -hex 24\`. Taken when the database volume is first created: after changing it, recreate the volume (compose down -v).
+POSTGRES_PASSWORD=
+
+# Password of the role the app connects as, the same as in DATABASE_URL: only for this machine's Docker (compose's db service), never for a deployment. Only letters, digits, - and _, e.g. from \`openssl rand -hex 24\`. Taken when the database volume is first created: after changing it, recreate the volume (compose down -v).
+POSTGRES_APP_PASSWORD=
 
 # Signs sessions and cookies, at least 32 characters. Generate one with \`openssl rand -base64 32\`; never commit the real value.
 BETTER_AUTH_SECRET=
@@ -250,7 +258,7 @@ AUTH_IP_HEADER=
 # Comma-separated IPs/CIDR ranges (at least /8 IPv4, /29 IPv6) of every proxy that appends to x-forwarded-for, CDN included. In production this or AUTH_IP_HEADER is required (README, Deploying).
 TRUSTED_PROXIES=
 
-# Sends verification and password reset emails through Resend (https://resend.com/api-keys). Not set: they are printed to the server log, verification links also in production (with a warning), reset links only on localhost. Never commit the real value.
+# Sends verification and password reset emails through Resend (https://resend.com/api-keys). Not set: they are printed to the server log on localhost, and not sent at all by a deployed app, where nobody can then verify an address or reset a password. Never commit the real value.
 RESEND_API_KEY=
 
 # Sender of those emails, on a domain verified in Resend: hello@yourdomain.com or App <hello@yourdomain.com>. Required with RESEND_API_KEY.
@@ -284,7 +292,7 @@ permissions:
 
 jobs:
   ci:
-    name: Lint, type check, test, build
+    name: Checks
     runs-on: ubuntu-latest
     steps:
       # Actions are pinned to commit SHAs (a tag can be moved). Dependabot, if you enable it, updates SHA and comment together.
@@ -315,12 +323,15 @@ jobs:
   ".gitignore": "# dependencies
 node_modules/
 
-# Next.js and compiled servers
+# Next.js
 .next/
-out/
-dist/
 next-env.d.ts
 *.tsbuildinfo
+
+# builds and test coverage (only there: a folder of yours may have the same name)
+/out/
+/dist/
+/coverage/
 
 # env files hold secrets (.env, .env.local, .env.production...); .env.example is the committed template
 .env*
@@ -342,6 +353,7 @@ change how the project is built, tested or laid out: the next agent reads it bef
 Run these from the repository root.
 
 - \`pnpm install\` installs the dependencies.
+- A fresh clone has no \`.env\`: README.md, "In a fresh clone", says how to make it from \`.env.example\`.
 - \`pnpm dev\` starts the app on http://localhost:3000.
 - \`pnpm build\` builds for production; \`pnpm start\` serves the build.
 - \`pnpm check-types\` generates the route types and runs the type checker.
@@ -376,10 +388,10 @@ Before you call a change done, run \`pnpm lint\`, \`pnpm check-types\`, \`pnpm t
 - Don't run \`drizzle-kit studio\`: any website open in the browser can send it SQL.
 - Read the session on the server in two steps, \`const requestHeaders = await headers();\` and then \`getAuth().api.getSession({ headers: requestHeaders })\`: awaiting \`headers()\` first keeps \`next build\` from creating Better Auth while it prerenders (it refuses to start without its secret). Check the session in every route handler and server action that needs a user, and never trust a user id the client sends.
 - In production the app refuses to start with unsafe auth settings (\`src/lib/auth-env.ts\`, run by \`src/instrumentation.ts\`). Fix the environment; don't loosen the checks.
-- Keep \`requireEmailVerification: true\` and \`autoSignInAfterVerification: false\` in \`src/lib/auth.ts\`: without them, a GitHub or Google sign-in could take over an unverified account, and a verification link could sign someone into an attacker's account. Keep \`revokeSessionsOnPasswordReset: true\` too: a new password must sign out whoever had the old one.
+- Keep \`requireEmailVerification: true\` and \`disabledPaths: ["/verify-email"]\` in \`src/lib/auth.ts\`: an email is verified only by its link together with the account's password (\`src/lib/verify-on-sign-in.ts\`). With the link alone, someone who registered another person's address would get a verified account when its owner opens the email. An account nobody verified is deleted after 24 hours (\`src/lib/unverified-accounts.ts\`): give every table that references \`user\` \`onDelete: "cascade"\`, and set \`emailVerified\` on users you import. Keep \`revokeSessionsOnPasswordReset: true\` too: a new password must sign out whoever had the old one.
 - The rate and size limits (\`src/lib/auth-rate-limit.ts\`, \`src/lib/auth-hooks.ts\`, \`src/lib/body-limit.ts\`, \`src/lib/email/email-limits.ts\`) are deliberate. Keep them, and give new public endpoints limits of their own.
 - \`compose.yaml\` is for local runs: its ports listen on 127.0.0.1 only. Secrets never go in \`Dockerfile\` or the image; they are passed at runtime.
-- \`.github/workflows/ci.yml\` runs the checks above on every push and pull request. Keep it in step with the scripts, and pin any new action to a full commit SHA like the existing ones.
+- \`.github/workflows/ci.yml\` runs the checks above on every push to \`main\` and every pull request. Keep it in step with the scripts, and pin any new action to a full commit SHA like the existing ones.
 ",
   "CLAUDE.md": "@AGENTS.md
 ",
@@ -428,12 +440,22 @@ Install dependencies with the package manager you chose, then:
 | \`start\`       | Serve the production build                    |
 | \`check-types\` | Generate route types and run the type checker |
 
-The dev server listens on this machine only (\`-H localhost\`): it runs without the production checks, so it shouldn't
-be reachable from the network you're on. To open it from a phone on a network you trust, start it from the Next.js
-app's folder with \`npx next dev -H 0.0.0.0\` and browse to this computer's address on port 3000. A project with
-authentication refuses that (rate limiting is off under \`dev\`, so anyone who reached it could use sign-in): try it from
-a phone on a production build (\`build\`, then \`start\`). Don't point a tunnel (ngrok, cloudflared, \`ssh -R\`) at the dev
-server either. A separate API server listens on localhost outside production.
+The dev server listens on this machine only (\`-H localhost\`): it runs without the production checks. To open it from a
+phone on a network you trust, start it from the Next.js app's folder with \`npx next dev -H <this computer's address>\`
+(such as 192.168.1.20) and browse to that address on port 3000. Not \`-H 0.0.0.0\`: Next.js then blocks part of what the
+page loads, and its buttons do nothing.
+With another address, read "From a phone or a remote machine" below first: rate limiting is off under \`dev\`, and
+sign-in works only on \`http://localhost\`.
+
+### In a fresh clone
+
+\`.env\` stays out of the repository, so a clone has none: copy \`.env.example\` to \`.env\` and fill in:
+
+- \`POSTGRES_PASSWORD\` and \`POSTGRES_APP_PASSWORD\`: a different password each, from \`openssl rand -hex 24\`.
+- \`DATABASE_URL\`: put the value of the second one in place of its name.
+- \`BETTER_AUTH_SECRET\`: from \`openssl rand -base64 32\`. Never leave it empty: under \`dev\` Better Auth then signs with
+  a value anyone can read in its source code.
+- \`AUTH_IP_HEADER\`: \`x-forwarded-for\`, on your own machine only (see Deploying).
 
 ## UI
 
@@ -447,10 +469,10 @@ Components live in \`src/components/ui\` as source: they are yours to edit. They
 PostgreSQL through Drizzle ORM. Tables live in \`src/db\`: export new ones from \`src/db/schema.ts\`.
 
 Start a local Postgres that matches \`DATABASE_URL\` in the web app's \`.env\` with \`docker compose up -d --wait db\` (it
-returns once Postgres accepts connections).
+returns once Postgres accepts connections). Its passwords are random and only in your \`.env\`.
 
 - \`db:migrate\` applies the migrations in \`drizzle/\` (the first one ships with the project). In production run it
-  before starting a new version; with Docker, compose's \`migrate\` service runs it before the app starts.
+  before starting a new version; compose's \`migrate\` service runs it before the app starts.
 - \`db:generate\` writes a new migration to \`drizzle/\` after you change the schema; commit it.
 - \`db:push\` applies the schema directly, without migrations: for prototyping on a throwaway database only. Don't mix
   it with \`db:migrate\` on the same database (the migration then finds its tables already there).
@@ -479,38 +501,69 @@ Both are wired in and off until configured: set a provider's client ID and secre
 On another port (\`dev --port 3101\`, or 3000 taken), GitHub and Google send you back to that port, so allow its
 callback URL too: the dev server prints the exact URLs when it starts. A GitHub OAuth App takes up to 10 callback
 URLs; Google wants each one listed. This follows the port only while \`BETTER_AUTH_URL\` is unset or still
-\`http://localhost:3000\`: a value you changed (port forwarding, \`https://localhost\`, a tunnel) is used as written.
+\`http://localhost:3000\`: a value you changed (port forwarding, \`https://localhost\`) is used as written.
 
 A GitHub/Google sign-in is linked to an email and password account with the same email only once that account's
-email is verified: before that, linking would hand the account to whoever registered the address first.
+email is verified: before that, linking would hand the account to whoever registered the address first. An account nobody
+verified is deleted after 24 hours (Email, below), and the sign-in then creates its own. A GitHub or Google account whose
+email isn't verified there gets no account here: anyone can put someone else's address in theirs.
 
 In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`). Other providers Better Auth supports
-(Discord, Microsoft...) follow the same pattern in \`src/lib/oauth.ts\`.
+(Discord, Microsoft...) follow the same pattern in \`src/lib/oauth.ts\`. Some never say that an email is verified, or not
+always (Spotify, Microsoft): \`unverifiedProfile\` there refuses their new users until you decide how far to trust them.
+
+### From a phone or a remote machine
+
+Under \`dev\`, sign-in works only on \`http://localhost\`. Opened at a network address, the pages load but sign-in and
+sign-up answer "Invalid origin". That is not a lock: under \`dev\` rate limiting and the production checks are off, so
+whoever reaches the server can try passwords without limit. Never point a tunnel (ngrok, cloudflared, \`ssh -R\`) at it.
+
+- Android phone on a USB cable: from the Next.js app's folder run \`npx next dev -H 127.0.0.1\` (the address \`adb\`
+  connects to) and \`adb reverse tcp:3000 tcp:3000\`, then open \`http://localhost:3000\` on the phone.
+- Any phone: a production build behind a tunnel with an https address. Run \`build\`, then \`npx next start -H 127.0.0.1\`
+  from the Next.js app's folder, with \`BETTER_AUTH_URL\` set to that address and \`AUTH_IP_HEADER\` to the header the
+  tunnel puts the client IP in (\`cf-connecting-ip\` for Cloudflare), and point the tunnel at
+  \`http://127.0.0.1:3000\`. Not plain \`start\`: it listens on your network too, where anyone could skip the tunnel,
+  make up that header and guess passwords without limit. Sign in with an account you verified under \`dev\`: without
+  \`RESEND_API_KEY\` this server sends no email and prints no link.
+- Codespaces, a dev container or a server over SSH: connect with VS Code on your computer and forward port 3000 to the
+  same port. The app is then on your own \`http://localhost:3000\`.
 
 ### Email
 
-Sign-up sends a link to verify the email address. Opening it verifies the address and lands on
-\`/sign-in?verified=1\` (\`&error=...\` when the link is expired or invalid), where the user signs in: a link that signed
-in by itself would let someone send you theirs and have you working in their account. Until then sign-in answers
-"Email not verified" (403). After a sign-up, \`src/components/auth/inbox-panel.tsx\` replaces the form and says to check
-the inbox; after a refused sign-in it also sends a new link, at most 3 times per 10 minutes per client IP. Not after a
-sign-up on purpose: someone else may have registered that address first, with a password of their own, and a new link
-would have its owner verify that account. Sign-up answers the same for an email that already has an
-account, so it doesn't tell who is registered (that address gets no email).
+Sign-up sends a link to verify the email address. It opens \`/sign-in?verify=...\` and does nothing by itself: the
+address is verified when the account's password is entered there. Anyone can register someone else's address with a
+password of their own, and a link that verified by itself would have the owner verify that account for them. Until then
+sign-in answers "Email not verified" (403). After a sign-up, \`src/components/auth/inbox-panel.tsx\` replaces the form
+and says to check the inbox; after a refused sign-in it also sends a new link, at most 3 times per 10 minutes per client
+IP. Sign-up answers the same for an email that already has an account, so it doesn't tell who is registered (that
+address gets no email).
+
+An account nobody verified is deleted 24 hours after its sign-up (\`src/lib/unverified-accounts.ts\`), so a registered
+address isn't blocked for its owner: when someone signs up, signs in or asks for a link with that address, and a few at
+a time after any sign-up. Only accounts with a password, no session and no GitHub or Google sign-in. Two things to know:
+
+- Users you import with a password need \`emailVerified: true\`, or they are deleted too.
+- A table of yours that references \`user\` needs \`onDelete: "cascade"\`: an account with a row there can't be deleted
+  otherwise (the log says so), and its address stays taken.
 
 \`/forgot-password\` mails a link to choose a new password: it works once, for an hour, and at most 3 can be asked for
 per 10 minutes per client IP. The answer is the same for an address without an account. A new password signs the user
 out everywhere, ends any other reset link they were sent, and marks the address verified, since the link proves the mailbox is theirs. That is also how someone takes
 back an account another person registered with their address.
 
-Whoever asks, the app mails one address at most 3 verification and 3 reset links, and everyone together at most 30
-emails, per 10 minutes, at most 5 at once (\`src/lib/email/email-limits.ts\`, counters in the \`rate_limit\` table): rotating IPs can't turn it
-into a mail cannon. Past a limit the email is skipped silently, so raise \`EMAIL_LIMITS.total\` if you expect bursts of
-real sign-ups.
+Whoever asks, in each 10-minute window the app mails one address at most 3 verification and 3 reset links, and everyone together
+at most 30 verification links, at most 5 at once (\`src/lib/email/email-limits.ts\`, counters in the \`rate_limit\`
+table): rotating IPs can't turn sign-up into a mail cannon. Reset links have no total, so nobody can use it up and stop
+everyone else's: they go only to accounts that exist. One client IP can sign
+up 5 times per 10 minutes (\`customRules\` in \`src/lib/auth.ts\`): raise it if many people share one, like an office or a
+classroom. Past an email limit the email is skipped silently, so raise \`EMAIL_LIMITS.total\` if you expect bursts of real
+sign-ups.
 
 - Without \`RESEND_API_KEY\` (the local \`.env\`), emails are printed to the server log: sign up, then open the link
-  from the terminal running \`dev\`. A deployed app (\`BETTER_AUTH_URL\` not on localhost) doesn't print password reset
-  links and sends nothing instead: anyone who reads the logs could take over any account with them.
+  from the terminal running \`dev\`. A deployed app (\`BETTER_AUTH_URL\` not on localhost) prints no link and sends
+  nothing: anyone who reads the logs could take over accounts with them. Until you set the key nobody can verify an
+  address, so nobody who signs up with a password can sign in; the server says so when it starts.
 - With \`RESEND_API_KEY\` (https://resend.com/api-keys) and \`EMAIL_FROM\` (an address on a domain you verified in
   Resend), they are sent through Resend. Another provider: add a sender in \`src/lib/email/send-email.ts\`.
 - Sending runs after the response, and a failed send is logged, never shown: a sign-up can't be timed or made to fail
@@ -538,7 +591,7 @@ real sign-ups.
     header (with \`TRUSTED_PROXIES\`, its own \`x-forwarded-for\`) and picks a new IP on every request. Keep the port
     private: \`next start -H 127.0.0.1\` (or \`HOSTNAME=127.0.0.1\` for \`.next/standalone\`'s \`server.js\`) when the
     proxy runs on the same machine; with Docker, publish the port to the proxy only (\`-p 127.0.0.1:3000:3000\`, or no
-    \`-p\` and the proxy on the same Docker network) and firewall it everywhere else.
+    \`-p\` and the proxy on the same Docker network), and firewall it everywhere else.
   - If Better Auth can't find one client IP (a hop missing from \`TRUSTED_PROXIES\`, or \`x-forwarded-for\` with several
     addresses and no \`TRUSTED_PROXIES\`), it logs a warning once and every visitor shares one limit: 3 sign-ins per 10
     seconds for everyone. Check the logs after deploying.
@@ -549,11 +602,11 @@ real sign-ups.
   in, sign up, send an email or change a password skips it (and the auth route's body size cap): call those from the
   browser through \`authClient\`, or add a limit of your own. This project calls \`getAuth().api\` only to read the
   session.
-- \`RESEND_API_KEY\` and \`EMAIL_FROM\`: without the key the app still starts, prints a warning, and writes verification
-  links to its log, where anyone who reads the logs can use them to verify an address that isn't theirs, and password resets don't work. With the key, a missing or malformed
-  \`EMAIL_FROM\` stops it from starting.
+- \`RESEND_API_KEY\` and \`EMAIL_FROM\`: without the key the app still starts, with a warning, but sends no email:
+  nobody can verify an address (so nobody who signs up with a password can sign in) or reset a password. With the key, a
+  missing or malformed \`EMAIL_FROM\` stops it from starting.
 - Never serve \`next dev\` on a public URL: rate limiting and every check above are off under it. It refuses to start
-  when \`BETTER_AUTH_URL\` isn't on localhost.
+  when \`BETTER_AUTH_URL\` isn't on localhost, but can't see a tunnel or a proxy in front of it.
 - Never deploy a development build (\`next build --debug-prerender\`, or \`experimental.allowDevelopmentBuild\` in
   \`next.config\`): it turns off every production check above. \`next start\` refuses to serve one. To debug
   one on your machine, start it with \`ALLOW_DEVELOPMENT_BUILD=1\` on the command line (never in \`.env\`, which
@@ -565,21 +618,22 @@ Biome: \`lint\` checks, \`format\` fixes. Prism's components in \`src/components
 
 ## Docker
 
-\`docker compose up --build\` runs everything locally: the app, its services and a one-shot step that creates the
-tables. Its ports listen on 127.0.0.1 only: it is a local stack, not a deployment. \`docker build .\` produces the
-production image (Next.js standalone output, non-root user). Secrets are never baked in: pass the variables listed in
-\`.env.example\` at runtime. Don't deploy a \`.next/standalone\` built on your machine: Next copies your \`.env\` into it.
+\`docker compose up --build\` runs the app, Postgres and a one-shot step that creates the tables on this machine.
+Its ports listen on 127.0.0.1 only: it is a local stack, not a deployment. \`docker build .\` produces the production
+image (Next.js standalone output, non-root user).
+Secrets are never baked in: pass the variables listed in \`.env.example\` at runtime, except \`POSTGRES_PASSWORD\` and
+\`POSTGRES_APP_PASSWORD\` (they are for compose's own Postgres: point \`DATABASE_URL\` at yours).
+Don't deploy \`.next/standalone\` built on your machine: Next copies your \`.env\` into it.
 
 ## CI
 
-\`.github/workflows/ci.yml\` runs lint, type check, tests and build on every push to \`main\` and every pull request.
+\`.github/workflows/ci.yml\` checks every push to \`main\` and every pull request: lint, type check, tests and build.
 Commit \`pnpm-lock.yaml\` so CI installs exactly what you tested.
 
 ## Tests
 
 Vitest: \`test\` runs the suite once, \`test:watch\` reruns on change.
-Tests live next to the code as \`*.test.ts\`. The project ships tests only for code worth testing (auth's production
-checks, the API client): with none, \`test\` passes (\`passWithNoTests\`) until you add one.
+Tests live next to the code as \`*.test.ts\`. The project ships tests for authentication's production checks and its emails.
 
 ## AI coding agents
 
@@ -598,11 +652,10 @@ The generated code belongs to you, with no restrictions (MIT-0). Defied Forge cl
       "**",
       "!**/.next",
       "!**/.turbo",
-      "!**/dist",
       "!**/next-env.d.ts",
       "!**/drizzle/meta",
-      "!**/src/components/ui",
-      "!**/prism.json",
+      "!src/components/ui",
+      "!prism.json",
       "!forge.json"
     ]
   },
@@ -613,7 +666,7 @@ The generated code belongs to you, with no restrictions (MIT-0). Defied Forge cl
 }
 ",
   "compose.yaml": "# Local stack. \`docker compose up --build\` runs everything; data lives in named volumes
-# (\`docker compose down -v\` wipes it). The credentials below are for local development only.
+# (\`docker compose down -v\` wipes it). For this machine only, not a deployment.
 
 # Rotated logs for the services the internet reaches: a stream of refused requests, each one logged, can't fill
 # the disk. \`docker compose logs\` still works.
@@ -638,7 +691,7 @@ services:
     # Inside the stack, services reach each other by name (db, api), not localhost.
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgres://app:app@db:5432/app
+      DATABASE_URL: postgres://app:\${POSTGRES_APP_PASSWORD}@db:5432/app
       POSTGRES_PASSWORD: ""
     depends_on:
       db:
@@ -669,14 +722,14 @@ services:
       retries: 15
       # First start initialises the data folder: slow hosts (WSL2) get this long before failures count.
       start_period: 30s
-  # One-shot: creates/updates the tables before the app starts (development schema sync).
+  # One-shot: applies the migrations before the app starts.
   migrate:
     build:
       context: .
       target: build
     command: ["pnpm", "db:migrate"]
     environment:
-      DATABASE_URL: postgres://app:app@db:5432/app
+      DATABASE_URL: postgres://app:\${POSTGRES_APP_PASSWORD}@db:5432/app
     depends_on:
       db:
         condition: service_healthy
@@ -685,7 +738,7 @@ volumes:
 configs:
   postgres-app-role:
     content: |
-      CREATE ROLE app LOGIN PASSWORD 'app' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+      CREATE ROLE app LOGIN PASSWORD '\${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD in .env}' NOSUPERUSER NOCREATEDB NOCREATEROLE;
       ALTER DATABASE app OWNER TO app;
 ",
   "drizzle.config.ts": "import { defineConfig } from "drizzle-kit";
@@ -1356,6 +1409,7 @@ export default async function ResetPasswordPage({ searchParams }: Props) {
   "src/app/(auth)/sign-in/page.tsx": "import type { Metadata } from "next";
 import { connection } from "next/server";
 import { AuthForm } from "@/components/auth/auth-form";
+import { workingLinkToken } from "@/lib/auth";
 import { enabledProviders } from "@/lib/oauth";
 import { signInNotice } from "@/lib/sign-in-notice";
 
@@ -1366,12 +1420,15 @@ type Props = Readonly<{ searchParams: Promise<Record<string, string | string[] |
 export default async function SignInPage({ searchParams }: Props) {
   // Per request, not at build time: which OAuth providers are on depends on the runtime environment.
   await connection();
+  const query = await searchParams;
+  const verificationToken = await workingLinkToken(query.verify);
   return (
     <AuthForm
       mode="sign-in"
       providers={enabledProviders()}
       // Verification links and a changed password land here.
-      notice={signInNotice(await searchParams)}
+      notice={signInNotice(query, verificationToken !== undefined)}
+      verificationToken={verificationToken}
     />
   );
 }
@@ -1391,24 +1448,15 @@ export default async function SignUpPage() {
 ",
   "src/app/api/auth/[...all]/route.ts": "import { toNextJsHandler } from "better-auth/next-js";
 import { getAuth } from "@/lib/auth";
-import { devRequestProblem } from "@/lib/auth-env";
 import { AUTH_MAX_BODY, withBodyLimit } from "@/lib/body-limit";
-
-/** Under next dev, auth answers only this machine's browser: not the network, a proxy or a tunnel (403). */
-function refuseUnderDev(request: Request): Response | undefined {
-  const problem = devRequestProblem(request);
-  return problem ? Response.json({ message: problem }, { status: 403 }) : undefined;
-}
 
 // Every Better Auth endpoint: /api/auth/sign-up/email, /api/auth/sign-in/email, /api/auth/get-session...
 export function GET(request: Request) {
-  return refuseUnderDev(request) ?? toNextJsHandler(getAuth()).GET(request);
+  return toNextJsHandler(getAuth()).GET(request);
 }
 
 // Bodies over 16 KB are refused (413) before Better Auth reads, logs or stores any of them (src/lib/body-limit.ts).
 export async function POST(request: Request) {
-  const refused = refuseUnderDev(request);
-  if (refused) return refused;
   const limited = await withBodyLimit(request, AUTH_MAX_BODY);
   if (limited instanceof Response) return limited;
   return toNextJsHandler(getAuth()).POST(limited);
@@ -1513,8 +1561,11 @@ import {
   Input,
 } from "@/components/ui";
 
-export function AuthForm({ mode, providers, notice }: AuthFormProps) {
-  const { copy, error, busy, pendingEmail, lastEmail, emailField, startOver, onSocial, onSubmit } = useAuthForm(mode);
+export function AuthForm({ mode, providers, notice, verificationToken }: AuthFormProps) {
+  const { copy, error, busy, pendingEmail, lastEmail, emailField, startOver, onSocial, onSubmit } = useAuthForm(
+    mode,
+    verificationToken,
+  );
 
   if (pendingEmail) {
     return <InboxPanel pending={pendingEmail} onBack={startOver} />;
@@ -1607,10 +1658,10 @@ export function AuthForm({ mode, providers, notice }: AuthFormProps) {
 ",
   "src/components/auth/auth-notice.tsx": "import { SIGN_IN_NOTICE, type SignInNotice } from "@/lib/sign-in-notice";
 
-/** On the sign-in page: the email is verified, the password is changed, or why a link failed. */
+/** On the sign-in page: how to verify the email, that the password is changed, or that a link failed. */
 export function AuthNotice({ notice }: Readonly<{ notice: SignInNotice }>) {
   const colors =
-    notice === "verified" || notice === "password-changed"
+    notice !== "link-failed"
       ? "border-prism-success-border bg-prism-success-bg text-prism-success-fg"
       : "border-prism-warning-border bg-prism-warning-bg text-prism-warning-fg";
   return (
@@ -1897,6 +1948,7 @@ import { type FormEvent, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import type { OAuthProvider } from "@/lib/oauth";
 import type { SignInNotice } from "@/lib/sign-in-notice";
+import { VERIFICATION_HEADER } from "@/lib/verification-link";
 import { usePendingEmail } from "./use-pending-email";
 
 export const PROVIDER_LABELS: Record<OAuthProvider, string> = { github: "GitHub", google: "Google" };
@@ -1922,19 +1974,18 @@ const COPY = {
 
 export type AuthMode = keyof typeof COPY;
 
-/** Where a verification link lands: the sign-in page, which says the email is verified (or why the link failed). */
-export const VERIFIED_URL = "/sign-in?verified=1";
-
 export type AuthFormProps = Readonly<{
   mode: AuthMode;
   /** OAuth providers configured on the server (src/lib/oauth.ts); empty means email and password only. */
   providers: readonly OAuthProvider[];
   /** What to say about how you got here (src/lib/sign-in-notice.ts). */
   notice?: SignInNotice;
+  /** From an emailed link: signing in with it verifies the email (src/lib/verify-on-sign-in.ts). */
+  verificationToken?: string;
 }>;
 
 /** Everything the sign-in/up form does; auth-form.tsx only draws it with your UI library. */
-export function useAuthForm(mode: AuthMode) {
+export function useAuthForm(mode: AuthMode, verificationToken?: string) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   // What is running: an email sign-in/up or an OAuth redirect. The forms mark that button busy, disable the others.
@@ -1975,16 +2026,17 @@ export function useAuthForm(mode: AuthMode) {
     setBusy("email");
     setError(null);
     try {
-      // The verification link lands on /sign-in?verified=1 (with &error=... when it's expired or invalid).
       const { error: failure } =
         mode === "sign-up"
           ? await authClient.signUp.email({
               name: String(form.get("name") ?? ""),
               email,
               password,
-              callbackURL: VERIFIED_URL,
             })
-          : await authClient.signIn.email({ email, password });
+          : await authClient.signIn.email(
+              { email, password },
+              verificationToken ? { headers: { [VERIFICATION_HEADER]: verificationToken } } : undefined,
+            );
       // Signed up: not signed in until the link is opened. The same answer for an email that already has an account.
       if (!failure && mode === "sign-up") {
         waitFor({ email, reason: "signed-up" });
@@ -2014,9 +2066,6 @@ import { type FormEvent, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import { usePendingEmail } from "./use-pending-email";
 
-/** Where a reset link lands: this page with ?token=..., or ?error=INVALID_TOKEN when it is expired or used. */
-const RESET_URL = "/reset-password";
-
 /** Everything the "forgot your password" form does; forgot-password-form.tsx only draws it with your UI library. */
 export function useForgotPassword() {
   const [error, setError] = useState<string | null>(null);
@@ -2033,7 +2082,7 @@ export function useForgotPassword() {
     setBusy(true);
     setError(null);
     try {
-      const { error: failure } = await authClient.requestPasswordReset({ email, redirectTo: RESET_URL });
+      const { error: failure } = await authClient.requestPasswordReset({ email });
       // The same answer whether or not the address has an account.
       if (!failure) {
         waitFor({ email, reason: "password-reset" });
@@ -2065,14 +2114,14 @@ const COPY = {
     title: "Check your inbox",
     // Sign-up answers the same when the address already has an account, and mails nothing: said to everyone.
     before: "If",
-    after: " doesn't have an account yet, we sent it a link. Open it to verify your address, then sign in.",
-    hint: "Nothing after a few minutes? Check your spam folder, or sign in: if the address isn't verified yet, you can ask for a new link there.",
+    after: " doesn't have an account yet, we sent it a link. Open it and sign in to verify your address.",
+    hint: "Nothing after a few minutes? Check your spam folder, or sign in: if the address isn't verified yet, you can ask for a new link there. An account not verified within 24 hours is deleted.",
     back: "Use another email",
   },
   unverified: {
     title: "Verify your email",
     before: "You can sign in once you've verified",
-    after: ". Open the link we sent there, or ask for a new one.",
+    after: ". Open the link we sent there and sign in from it, or ask for a new one.",
     hint: "Nothing in your inbox? Check your spam folder.",
     back: "Back to sign in",
   },
@@ -2103,8 +2152,8 @@ export function useInboxPanel({ email, reason }: PendingEmail) {
 
   return {
     copy,
-    // Never right after a sign-up: the address may have an unverified account someone else made, with their own
-    // password. A new link would have its owner verify that account for them. A refused sign-in proves the password.
+    // Only after a refused sign-in, which proves the password. Right after a sign-up the address may already have an
+    // unverified account someone else made: a link to it is no use without that account's password.
     canResend: reason === "unverified",
     sending: status === "sending",
     message: status === "sent" ? REQUESTED : error,
@@ -2131,7 +2180,7 @@ export function usePanelHeading() {
 import { useEffect, useRef, useState } from "react";
 
 /**
- * A link the user has to open before going on. "signed-up": it verifies their email. "unverified": so does this one, a
+ * A link the user has to open before going on. "signed-up": it verifies their email, with a sign-in. "unverified": so does this one, a
  * sign-in was refused without it (src/lib/auth.ts). "password-reset": it leads to /reset-password. The form gives way
  * to the inbox panel.
  */
@@ -2167,7 +2216,6 @@ export function usePendingEmail() {
 
 import { useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
-import { VERIFIED_URL } from "./use-auth-form";
 
 // Better Auth refuses these only when this browser has a session (signed in meanwhile, in another tab).
 const REFUSED: Readonly<Record<string, string>> = {
@@ -2193,7 +2241,7 @@ export function useResendVerification() {
     setStatus("sending");
     setError(null);
     try {
-      const { error: failure } = await authClient.sendVerificationEmail({ email, callbackURL: VERIFIED_URL });
+      const { error: failure } = await authClient.sendVerificationEmail({ email });
       if (!failure) {
         setStatus("sent");
       } else {
@@ -2450,13 +2498,12 @@ export * from "./auth-schema";
 // Exiting is deliberate: Next only logs an error thrown here and keeps serving a broken app.
 // A development build (\`next build --debug-prerender\`) stops here too, unless debugged locally
 // (ALLOW_DEVELOPMENT_BUILD=1 with BETTER_AUTH_URL on http://localhost).
-// Under next dev it stops unless the dev server listens on loopback only, and holds the loopback address Next isn't
-// on so another local process can't take it (lib/dev-loopback).
+// Under next dev it stops when the app's URL isn't on localhost.
 // In development it says which OAuth callback URLs to allow when the dev server isn't on BETTER_AUTH_URL's port.
-// It also says when emails go to this log (no RESEND_API_KEY).
+// It also says when emails go to this log, or nowhere (no RESEND_API_KEY).
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
-    const { assertAuthEnv, devOAuthNotice, isDevelopmentBuild } = await import("./lib/auth-env");
+    const { assertAuthEnv, devOAuthNotice, isDevelopmentBuild, mayWriteLinks } = await import("./lib/auth-env");
     const { enabledProviders } = await import("./lib/oauth");
     const { emailNotice } = await import("./lib/email/send-email");
     try {
@@ -2465,15 +2512,6 @@ export async function register() {
       console.error(error instanceof Error ? error.message : error);
       process.exit(1);
     }
-    // next dev: loopback only, and the other loopback address (::1 or 127.0.0.1) held and forwarded (lib/dev-loopback).
-    if (process.env.__NEXT_DEV_SERVER === "1") {
-      const { devLoopbackProblem } = await import("./lib/dev-loopback");
-      const problem = await devLoopbackProblem(Number(process.env.PORT));
-      if (problem) {
-        console.error(problem);
-        process.exit(1);
-      }
-    }
     if (isDevelopmentBuild()) {
       console.warn(
         "ALLOW_DEVELOPMENT_BUILD=1: serving a development build, production auth checks off. Never deploy it.",
@@ -2481,10 +2519,10 @@ export async function register() {
     }
     const notice = devOAuthNotice(enabledProviders());
     if (notice) console.info(notice);
-    // Without RESEND_API_KEY verification links go to this log: said once at startup, loudly in production.
-    const production = process.env.NODE_ENV === "production";
-    const email = emailNotice(process.env, production);
-    if (email) (production ? console.warn : console.info)(email);
+    // Without RESEND_API_KEY emails go to this log on your machine, and nowhere once deployed: said once at startup.
+    const printed = mayWriteLinks();
+    const email = emailNotice(process.env, printed);
+    if (email) (printed ? console.info : console.warn)(email);
   }
 }
 ",
@@ -2494,7 +2532,7 @@ export async function register() {
 export const authClient = createAuthClient();
 ",
   "src/lib/auth-env.test.ts": "import { afterEach, describe, expect, it, vi } from "vitest";
-import { assertAuthEnv, authEnvProblems, mayWriteResetLink } from "./auth-env";
+import { assertAuthEnv, authEnvProblems, mayWriteLinks } from "./auth-env";
 
 // The checks that stop a production server from starting with unsafe auth settings (src/instrumentation.ts runs them).
 // Keep these passing when you change auth-env.ts: each one is a way to deploy an app anyone can break into.
@@ -2508,7 +2546,7 @@ const DEPLOYED = {
 };
 
 describe("authEnvProblems", () => {
-  // Without RESEND_API_KEY verification links go to the log (a warning at startup, not a refusal).
+  // Without RESEND_API_KEY a deployed app sends no email (a warning at startup, not a refusal).
   it("refuses a Resend key without a usable EMAIL_FROM, and accepts no key at all", () => {
     expect(authEnvProblems({ ...DEPLOYED, RESEND_API_KEY: "re_x" })).toEqual([expect.stringContaining("EMAIL_FROM")]);
     expect(authEnvProblems({ ...DEPLOYED, RESEND_API_KEY: "re_x", EMAIL_FROM: "hello@app.example.com" })).toEqual([]);
@@ -2551,8 +2589,8 @@ describe("authEnvProblems", () => {
   });
 });
 
-// A reset link in a deployed app's log hands any account to whoever reads the logs.
-describe("mayWriteResetLink", () => {
+// In a deployed app's log, a reset link hands any account to whoever reads it, and a verification link an address.
+describe("mayWriteLinks", () => {
   it.each([
     ["deployed without an email provider", DEPLOYED, true, false],
     ["deployed with one", { ...DEPLOYED, RESEND_API_KEY: "re_x" }, true, true],
@@ -2568,7 +2606,7 @@ describe("mayWriteResetLink", () => {
     ["next dev", { ...DEPLOYED, NODE_ENV: "development" as const }, false, true],
     ["a production build started with another NODE_ENV", { ...DEPLOYED, NODE_ENV: "test" as const }, true, false],
   ])("%s", (_case, env, production, expected) => {
-    expect(mayWriteResetLink(env, production)).toBe(expected);
+    expect(mayWriteLinks(env, production)).toBe(expected);
   });
 });
 
@@ -2646,10 +2684,11 @@ function isLocalURL(value: string | undefined): boolean {
 }
 
 /**
- * Whether a password reset link may go out: by email, or to the log of a server on your own machine. In the log of a
- * deployed app, anyone who reads the logs could ask for a reset of any account and take it over.
+ * Whether verification and reset links may go out: by email, or to the log of a server on your own machine. In the log of
+ * a deployed app, anyone who reads the logs could take over any account with a reset, or verify one with an address that
+ * isn't theirs.
  */
-export function mayWriteResetLink(
+export function mayWriteLinks(
   env: NodeJS.ProcessEnv = process.env,
   // Written out: Next fixes it at build time, so NODE_ENV=staging on a production build doesn't turn printing on.
   production: boolean = process.env.NODE_ENV === "production",
@@ -2748,7 +2787,7 @@ export function authEnvProblems(env: NodeJS.ProcessEnv = process.env): string[] 
 
 /**
  * A development build served outside \`next dev\` (\`next build --debug-prerender\`, or experimental.allowDevelopmentBuild):
- * its code reads NODE_ENV "development", so rate limiting, origin checks and the checks below are off. All three values
+ * its code reads NODE_ENV "development", so rate limiting and the checks below are off. All three values
  * are inlined at build time: Next defines __NEXT_DEV_SERVER as "1" only for \`next dev\`, "" in every build, and
  * NEXT_RUNTIME ("nodejs" or "edge") in every server bundle. Without NEXT_RUNTIME this is code running outside Next (a
  * tsx script, your own tests with NODE_ENV=development), not a build. The build test catches a dropped __NEXT_DEV_SERVER,
@@ -2775,7 +2814,7 @@ function developmentBuildAllowed(env: NodeJS.ProcessEnv): boolean {
  * reads "development", whatever the environment says when the server starts.
  */
 export function assertAuthEnv(env: NodeJS.ProcessEnv = process.env): void {
-  // \`next dev\` has rate limiting, origin checks and the checks below off: on a public URL it is an unguarded server.
+  // \`next dev\` has rate limiting and the production checks below off: on a public URL it is an unguarded server.
   // Every variable Better Auth takes its base URL from counts, not only BETTER_AUTH_URL.
   const baseURL = configuredBaseURL(env);
   if (process.env.__NEXT_DEV_SERVER === "1" && baseURL && !isLocalHost(baseURL)) {
@@ -2784,7 +2823,7 @@ export function assertAuthEnv(env: NodeJS.ProcessEnv = process.env): void {
     );
   }
   if (process.env.__NEXT_DEV_SERVER === "1" && env.BETTER_AUTH_TRUSTED_ORIGINS?.trim()) {
-    // Better Auth trusts these in every mode: under next dev they'd let a tunnel's page sign in.
+    // Better Auth trusts these in every mode: refused here as in production, not only once deployed.
     throw new Error(\`next dev: \${originProblems(env).join(" ")}\`);
   }
   if (isDevelopmentBuild()) {
@@ -2796,39 +2835,6 @@ export function assertAuthEnv(env: NodeJS.ProcessEnv = process.env): void {
   if (process.env.NODE_ENV !== "production") return;
   const problems = authEnvProblems(env);
   if (problems.length > 0) throw new Error(\`Auth can't run in production:\\n- \${problems.join("\\n- ")}\`);
-}
-
-/** 127.0.0.0/8, ::1 and their IPv4-mapped form: a connection from this machine. */
-function isLoopback(address: string): boolean {
-  const ip = address.trim().replace(/^::ffff:/i, "");
-  return ip === "::1" || /^127\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$/.test(ip);
-}
-
-// Client-IP headers that only a proxy, CDN or tunnel sets (Next fills x-forwarded-* itself, so those are read by value).
-const PROXY_HEADERS = ["forwarded", "x-real-ip", "cf-connecting-ip", "true-client-ip", "fly-client-ip"];
-
-/**
- * Under next dev (rate limiting and the production checks off), why an auth request must not be served: it came through
- * an HTTP proxy or tunnel (cloudflared, ngrok http, VS Code port forwarding), which keeps BETTER_AUTH_URL on localhost,
- * so assertAuthEnv can't see it; the request can. Next sets x-forwarded-host to the Host and x-forwarded-for to the
- * socket's address when they are missing, and keeps a client's own: these headers only catch proxies that add them.
- * The network itself is kept out by the socket: instrumentation stops next dev unless it listens on loopback only
- * (lib/dev-loopback). A raw TCP tunnel (ssh -R, ngrok tcp) arrives on loopback and can't be told apart: never point one
- * at the dev server.
- */
-export function devRequestProblem(request: Request): string | undefined {
-  if (process.env.__NEXT_DEV_SERVER !== "1") return undefined;
-  const { headers } = request;
-  const hosts = [headers.get("host") ?? "", headers.get("x-forwarded-host") ?? headers.get("host") ?? ""];
-  const forwardedFor = (headers.get("x-forwarded-for") ?? "").split(",").filter((hop) => hop.trim() !== "");
-  // Next always fills in at least the socket's address: none means a client sent an empty header to hide it.
-  const local =
-    hosts.every((host) => isLocalHost(\`http://\${host}\`)) &&
-    forwardedFor.length > 0 &&
-    forwardedFor.every(isLoopback) &&
-    !PROXY_HEADERS.some((name) => headers.has(name));
-  if (local) return undefined;
-  return "next dev serves auth only to a browser on this machine (rate limiting and the production checks are off): this request came through the network, a proxy or a tunnel. Use next build and next start to serve others.";
 }
 
 // What the CLI writes in .env. Only these follow the dev server's port: a value someone changed (another port for
@@ -2935,10 +2941,16 @@ export function cappedSession(session: SessionData): { data: { userAgent?: strin
   return { data: { userAgent: cut(userAgent, USER_AGENT_MAX) } };
 }
 
-/** Sign-up and update-user: the first field over its limit, as the 422 message, or undefined. */
+/**
+ * Sign-up and update-user: the first field that isn't text or is over its limit, as the 422 message, or undefined.
+ * Better Auth checks no type on update-user: an object would reach the database. \`image: null\` removes the image.
+ */
 export function profileProblem(path: string, body: unknown): string | undefined {
   if (!PROFILE_PATHS.has(path) || typeof body !== "object" || body === null) return undefined;
   const fields = body as Record<string, unknown>;
+  if (fields.name !== undefined && typeof fields.name !== "string") return "name must be text.";
+  if (fields.image !== undefined && fields.image !== null && typeof fields.image !== "string")
+    return "image must be text.";
   for (const [field, max] of Object.entries(PROFILE_LIMITS)) {
     const value = fields[field];
     if (typeof value === "string" && value.length > max) return \`\${field} is longer than \${max} characters.\`;
@@ -3047,14 +3059,17 @@ import { nextCookies } from "better-auth/next-js";
 import { after } from "next/server";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import { assertAuthEnv, devBaseURL, list, mayWriteResetLink } from "./auth-env";
+import { assertAuthEnv, devBaseURL, list, mayWriteLinks } from "./auth-env";
 import { cappedProfile, cappedSession, oauthStartProblem, profileProblem, withoutIdToken } from "./auth-hooks";
 import { onlyAuthEndpoints } from "./auth-rate-limit";
 import { type CapAdapter, type EmailKind, emailCaps, sendQueue } from "./email/email-limits";
-import { passwordResetEmail } from "./email/password-reset-email";
+import { passwordResetEmail, resetLink } from "./email/password-reset-email";
 import { type Email, sendEmail } from "./email/send-email";
 import { verificationEmail } from "./email/verification-email";
-import { socialProviders } from "./oauth";
+import { socialProviders, unverifiedProfile } from "./oauth";
+import { dropExpiredAccount, sweepExpiredAccounts } from "./unverified-accounts";
+import { VERIFICATION_HEADER, verificationLink } from "./verification-link";
+import { linkClaims, verifyOnSignIn } from "./verify-on-sign-in";
 
 // Where src/app/api/auth/[...all]/route.ts serves Better Auth (its default, pinned: the rate-limit rule reads it).
 const BASE_PATH = "/api/auth";
@@ -3068,18 +3083,44 @@ let providerIds: () => Promise<string[]> = async () => [];
 const countAuthEndpoints = onlyAuthEndpoints(() => endpoints, { basePath: BASE_PATH, providers: () => providerIds() });
 
 // Better Auth stores what these requests send (auth-hooks.ts): refused above the limits (422), before any write.
-// Sign-up and profile updates: name, image URL and email. Starting an OAuth flow, stored for 10 minutes: no
+// Sign-up and profile updates: name and image URL (text only) and email. Starting an OAuth flow, stored for 10 minutes: no
 // additionalData, a small body.
-const requestLimits = createAuthMiddleware(async (ctx) => {
-  const problem = profileProblem(ctx.path, ctx.body) ?? oauthStartProblem(ctx.path, ctx.body);
+function requestLimits(path: string, body: unknown) {
+  const problem = profileProblem(path, body) ?? oauthStartProblem(path, body);
   if (problem) throw new APIError("UNPROCESSABLE_ENTITY", { message: problem });
+}
+
+// The requests that look an account up by its email: one nobody verified in 24 hours is deleted first
+// (src/lib/unverified-accounts.ts). GitHub and Google sign-ins do it once they know the email (socialProviders below).
+const EMAIL_PATHS = new Set([
+  "/sign-up/email",
+  "/sign-in/email",
+  "/send-verification-email",
+  "/request-password-reset",
+]);
+
+const beforeRequest = createAuthMiddleware(async (ctx) => {
+  requestLimits(ctx.path, ctx.body);
+  if (!EMAIL_PATHS.has(ctx.path)) return;
+  // From an emailed link: with the right password too, the email is verified and the sign-in goes on.
+  const token = ctx.path === "/sign-in/email" ? ctx.headers?.get(VERIFICATION_HEADER) : undefined;
+  if (token) await verifyOnSignIn(ctx.context, token, ctx.body);
+  await dropExpiredAccount(ctx.body?.email);
+  if (ctx.path === "/sign-up/email") after(sweepExpiredAccounts);
 });
 
 // Emails: a few at a time, the rest wait (or are dropped past 100): src/lib/email/email-limits.ts.
 const emailQueue = sendQueue({ concurrency: 5, maxPending: 100 });
 
-/** Sends it unless the per-address or total limit is reached. Runs after the response; logs, never throws. */
+/**
+ * Sends it unless the per-address or total limit is reached, or its link would be printed to a deployed app's log
+ * (src/lib/auth-env.ts). Runs after the response; logs, never throws.
+ */
 async function mail(kind: EmailKind, email: Email) {
+  if (!mayWriteLinks()) {
+    console.error("Email not sent: set RESEND_API_KEY and EMAIL_FROM (README, Email).");
+    return;
+  }
   try {
     // The counters live in Better Auth's rate_limit table (its adapter: Postgres or SQLite alike).
     const { adapter } = await getAuth().$context;
@@ -3091,12 +3132,6 @@ async function mail(kind: EmailKind, email: Email) {
   } catch (error) {
     console.error(\`Email not sent: \${error instanceof Error ? error.message : String(error)}\`);
   }
-}
-
-/** Mails a reset link, unless it would be printed to a deployed app's log (src/lib/auth-env.ts). */
-async function mailPasswordReset(email: string, url: string) {
-  if (mayWriteResetLink()) return mail("password-reset", passwordResetEmail(email, url));
-  console.error("Password reset email not sent: set RESEND_API_KEY and EMAIL_FROM (README, Email).");
 }
 
 /**
@@ -3148,7 +3183,7 @@ function createAuth() {
       requireEmailVerification: true,
       // Sent after the response, like the verification link below: the answer is the same for an unknown address.
       sendResetPassword: async ({ user, url }) => {
-        after(() => mailPasswordReset(user.email, url));
+        after(() => mail("password-reset", passwordResetEmail(user.email, resetLink(url))));
       },
       // Whoever knew the old password is signed out everywhere.
       revokeSessionsOnPasswordReset: true,
@@ -3161,17 +3196,21 @@ function createAuth() {
     emailVerification: {
       // Sent after the response (after()): the sign-up and resend answers never wait on, and can't be timed against,
       // the limits or the mail provider, and a skipped email answers like a sent one.
-      sendVerificationEmail: async ({ user, url }) => {
-        after(() => mail("verification", verificationEmail(user.email, url)));
+      // The link opens the sign-in page: it verifies only together with the password (src/lib/verify-on-sign-in.ts).
+      sendVerificationEmail: async ({ user, url, token }) => {
+        after(() => mail("verification", verificationEmail(user.email, verificationLink(url, token))));
       },
-      // The link only verifies: it lands on /sign-in?verified=1 and the user signs in. A link that signed in would let
-      // someone send you theirs and have you working in their account without noticing.
-      autoSignInAfterVerification: false,
       // An unverified sign-in only answers 403: new links come from the resend button (limited below).
       sendOnSignIn: false,
     },
+    // Better Auth's own endpoint for the link verifies with the token alone: off, or whoever registered your address
+    // with their password would get a verified account as soon as you open the link. (Its changeEmail option uses the
+    // same endpoint: turning that on needs another answer to this.)
+    disabledPaths: ["/verify-email"],
     // GitHub/Google, each only when its client ID and secret are set (src/lib/oauth.ts).
-    socialProviders: socialProviders(),
+    socialProviders: socialProviders(dropExpiredAccount),
+    // A new GitHub/Google account only with an email the provider verified (src/lib/oauth.ts).
+    user: { validateUserInfo: unverifiedProfile },
     // A GitHub/Google sign-in is linked to an email/password account only once that account's email is verified:
     // otherwise whoever registered someone else's email with a password would get their account. Better Auth's
     // default, pinned.
@@ -3199,18 +3238,20 @@ function createAuth() {
     rateLimit: {
       enabled: process.env.NODE_ENV === "production",
       storage: "database",
-      // The first matching rule applies. Verification and reset links mail whoever owns the address, so at most 3 of
-      // each per 10 minutes per client (Better Auth's own default: 3 per minute).
+      // The first matching rule applies. These three mail whoever owns the address, so per client and 10 minutes at most
+      // 3 new links of each kind (Better Auth's own default: 3 per minute) and 5 sign-ups (its default, 3 per 10 seconds,
+      // is 180). People behind one IP share them: raise the sign-ups for an office or a classroom.
       customRules: {
+        "/sign-up/email": { window: 600, max: 5 },
         "/send-verification-email": { window: 600, max: 3 },
         "/request-password-reset": { window: 600, max: 3 },
         "/**": countAuthEndpoints,
       },
     },
     advanced: {
-      // Origin/CSRF checks and the callbackURL allow-list on in every production build: Better Auth's own default
-      // turns them off when TEST is set or NODE_ENV is "test" at runtime, which \`next start\` and server.js accept.
-      disableOriginCheck: process.env.NODE_ENV === "production" ? false : undefined,
+      // Origin/CSRF checks and the callbackURL allow-list always on: Better Auth's own default turns them off when TEST
+      // is set or NODE_ENV is "test" at runtime, which \`next start\`, server.js and \`next dev\` accept.
+      disableOriginCheck: false,
       // Rate limiting keys on the client IP. Which header holds it depends on what is in front of the app:
       // see "Deploying" in the README (src/lib/auth-env.ts checks both values in production).
       ipAddress: {
@@ -3221,7 +3262,7 @@ function createAuth() {
         ipv6Subnet: 48,
       },
     },
-    hooks: { before: requestLimits },
+    hooks: { before: beforeRequest },
     // Keep last: lets Server Actions set the session cookie.
     plugins: [nextCookies()],
   });
@@ -3242,6 +3283,17 @@ let instance: Auth | undefined;
 export function getAuth(): Auth {
   instance ??= createAuth();
   return instance;
+}
+
+/**
+ * The token of a verification link (/sign-in?verify=...) while it works, or undefined: for the sign-in page. It stops
+ * working after an hour, and when its account is deleted (src/lib/unverified-accounts.ts).
+ */
+export async function workingLinkToken(token: unknown): Promise<string | undefined> {
+  if (typeof token !== "string") return undefined;
+  const { secret, internalAdapter } = await getAuth().$context;
+  const claims = await linkClaims(token, secret);
+  return claims && (await internalAdapter.findUserById(claims.userId)) ? token : undefined;
 }
 ",
   "src/lib/body-limit.ts": "/** Largest request body Better Auth is given, in bytes: its own requests are well under 2 KB. */
@@ -3278,117 +3330,6 @@ export async function withBodyLimit(request: Request, max: number): Promise<Requ
   headers.delete("transfer-encoding");
   headers.set("content-length", String(size));
   return new Request(request.url, { method: request.method, headers, body });
-}
-",
-  "src/lib/dev-loopback.ts": "// With auth, \`next dev\` (rate limiting and the production checks off) must stay on this machine. Under next dev,
-// instrumentation calls this with Next's port. Next must listen on loopback only (not -H 0.0.0.0, a network address or
-// plain \`next dev\`, which takes every interface), or dev stops. \`next dev -H localhost\` listens on one loopback address
-// (::1 or 127.0.0.1, whichever localhost resolves to first); the other stays free on the same port, and any local
-// process could take it: a browser that resolves localhost there would send it OAuth callbacks and verification links.
-// This takes that address itself and forwards it to Next, or stops dev when another process already has it.
-import { subscribe, unsubscribe } from "node:diagnostics_channel";
-import { connect, createServer, type Server, type Socket } from "node:net";
-
-const LOOPBACKS = ["127.0.0.1", "::1"] as const;
-const PROBE_MS = 2000;
-
-const unmapped = (address: string | undefined) => address?.replace(/^::ffff:/i, "");
-
-/**
- * Connects to address:port. If a server in this process accepts it (Next's own), resolves with the address that server
- * listens on ("::" for every interface); otherwise (another process, or nobody) with undefined.
- */
-function listenAddressHere(address: string, port: number): Promise<string | undefined> {
-  return new Promise((resolve) => {
-    // Connections a server in this process accepted on \`port\`, by the client's port: their client and listen addresses.
-    const accepted = new Map<number, { from?: string; listen?: string }>();
-    const client = connect({ host: address, port });
-    let settled = false;
-    const finish = (listen: string | undefined) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      unsubscribe("net.server.socket", onAccept);
-      client.destroy();
-      resolve(listen);
-    };
-    const check = () => {
-      const match = client.localPort === undefined ? undefined : accepted.get(client.localPort);
-      if (match && match.from === unmapped(client.localAddress)) finish(match.listen ?? "unknown");
-    };
-    // Published when a server in this process accepts a connection; the socket's addresses are set right after.
-    const onAccept = (message: unknown) => {
-      const { socket } = message as { socket: Socket & { server?: Server } };
-      setImmediate(() => {
-        if (socket.localPort !== port || socket.remotePort === undefined) return;
-        const listening = socket.server?.address();
-        accepted.set(socket.remotePort, {
-          from: unmapped(socket.remoteAddress),
-          listen: typeof listening === "object" && listening !== null ? listening.address : undefined,
-        });
-        check();
-      });
-    };
-    subscribe("net.server.socket", onAccept);
-    const timer = setTimeout(() => finish(undefined), PROBE_MS);
-    client.on("connect", check);
-    client.on("error", () => finish(undefined));
-  });
-}
-
-/** Listens on address:port and pipes every connection to target:port. Resolves with the listen error code, if any. */
-function forward(address: string, target: string, port: number): Promise<string | undefined> {
-  const server = createServer((socket) => {
-    const upstream = connect({ host: target, port });
-    socket.pipe(upstream).pipe(socket);
-    socket.on("error", () => upstream.destroy());
-    upstream.on("error", () => socket.destroy());
-    socket.on("close", () => upstream.destroy());
-    upstream.on("close", () => socket.destroy());
-  });
-  return new Promise((resolve) => {
-    server.once("error", (error: NodeJS.ErrnoException) => resolve(error.code ?? error.message));
-    server.listen({ host: address, port, exclusive: true }, () => {
-      server.unref();
-      resolve(undefined);
-    });
-  });
-}
-
-const outsideMessage = (where: string) =>
-  \`next dev listens beyond this machine (\${where}): with auth, rate limiting and the production checks are off, so \` +
-  "anyone who reaches it could use sign-in and sign-up. Run \`dev\` as generated (next dev -H localhost); to try the " +
-  "app from another device, use a production build (next build, then next start).";
-
-/**
- * Under next dev on \`port\`: why dev must stop (Next reachable beyond loopback, or another process on the loopback
- * address Next isn't on). Otherwise holds that address, forwarding it to Next, and returns undefined.
- */
-export async function devLoopbackProblem(port: number): Promise<string | undefined> {
-  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
-    return \`next dev: PORT is \${port}, not a port: can't check that the dev server stays on this machine.\`;
-  }
-  const listens = await Promise.all(LOOPBACKS.map((address) => listenAddressHere(address, port)));
-  const outside = listens.find((listen) => listen !== undefined && !(LOOPBACKS as readonly string[]).includes(listen));
-  if (outside !== undefined) {
-    return outsideMessage(outside === "::" || outside === "0.0.0.0" ? "every interface" : outside);
-  }
-  const target = LOOPBACKS.find((_, index) => listens[index] !== undefined);
-  // Neither loopback address leads here: Next listens on a network address only (-H 192.168.…).
-  if (target === undefined) return outsideMessage("not on localhost");
-  for (const [index, address] of LOOPBACKS.entries()) {
-    if (listens[index] !== undefined) continue;
-    const code = await forward(address, target, port);
-    // No IPv6 loopback on this machine (EADDRNOTAVAIL, EAFNOSUPPORT): nobody can take it either.
-    if (code === "EADDRINUSE") {
-      const shown = address.includes(":") ? \`[\${address}]\` : address;
-      return (
-        \`next dev: another process is listening on \${shown}:\${port}, where localhost can lead too: OAuth callbacks \` +
-        "and verification links could reach it. Stop it, or start dev on another port (--port)."
-      );
-    }
-  }
-  return undefined;
 }
 ",
   "src/lib/email/email-limits.test.ts": "import { describe, expect, it } from "vitest";
@@ -3435,7 +3376,9 @@ describe("emailCaps", () => {
     for (let i = 0; i < 5; i++) sent.push(await caps.allow("verification", "ada@example.com"));
     expect(sent).toEqual([true, true, true, false, false]);
     expect(await caps.allow("verification", "bob@example.com")).toBe(true);
-    now += 10 * 60_000;
+    now += 10 * 60_000 - 1;
+    expect(await caps.allow("verification", "ada@example.com")).toBe(false);
+    now += 1;
     expect(await caps.allow("verification", "ada@example.com")).toBe(true);
   });
 
@@ -3456,12 +3399,56 @@ describe("emailCaps", () => {
     expect(resets).toEqual([true, true, true, false]);
   });
 
-  it("stops every email once the app sent 30 in 10 minutes, whatever the addresses", async () => {
+  it("stops verification links once the app sent 30 in 10 minutes, whatever the addresses", async () => {
     const caps = emailCaps(memoryAdapter(), () => 0);
     const sent = [];
     for (let i = 0; i < 32; i++) sent.push(await caps.allow("verification", \`user\${i}@example.com\`));
     expect(sent.filter(Boolean)).toHaveLength(30);
     expect(sent.slice(30)).toEqual([false, false]);
+    expect(await caps.allow("password-reset", "user0@example.com")).toBe(true);
+  });
+
+  it("starts over every 10 minutes: steady sign-ups never add up to the limit", async () => {
+    let now = 1_000_000;
+    const caps = emailCaps(memoryAdapter(), () => now);
+    const sent = [];
+    for (let i = 0; i < 90; i++) {
+      sent.push(await caps.allow("verification", \`user\${i}@example.com\`));
+      now += 60_000; // One a minute: 10 in any 10 minutes.
+    }
+    expect(sent.every(Boolean)).toBe(true);
+  });
+
+  // A total here would let anyone stop everyone's resets, by asking for some for accounts of their own.
+  it("has no total for password resets: only the limit per address", async () => {
+    const caps = emailCaps(memoryAdapter(), () => 0);
+    const sent = [];
+    for (let i = 0; i < 40; i++) sent.push(await caps.allow("password-reset", \`user\${i}@example.com\`));
+    expect(sent.every(Boolean)).toBe(true);
+    expect(await caps.allow("verification", "ada@example.com")).toBe(true);
+  });
+});
+
+describe("emailCaps under load", () => {
+  it("holds the limit for requests that arrive together, in a new window and after one", async () => {
+    let now = 0;
+    const caps = emailCaps(memoryAdapter(), () => now);
+    const burst = async () => {
+      const all = Array.from({ length: 6 }, () => caps.allow("password-reset", "ada@example.com"));
+      return (await Promise.all(all)).filter(Boolean).length;
+    };
+    expect(await burst()).toBe(3);
+    now = 10 * 60_000;
+    expect(await burst()).toBe(3);
+  });
+
+  it("refuses when the counter keeps changing under it", async () => {
+    const contended: CapAdapter = {
+      ...memoryAdapter(),
+      findMany: async () => [{ key: "k", count: 0, lastRequest: 0 }],
+      incrementOne: async () => null,
+    };
+    expect(await emailCaps(contended, () => 10 * 60_000).allow("password-reset", "ada@example.com")).toBe(false);
   });
 });
 
@@ -3517,12 +3504,16 @@ describe("sendQueue", () => {
  * (src/lib/auth.ts): a skipped email answers exactly like a sent one.
  */
 
-/** Per address and kind: what the resend button allows. For everyone together: generous for real sign-ups, small for abuse. */
+/**
+ * One address: what the resend button allows, for each kind of email. \`total\`: verification links to everyone together,
+ * generous for real sign-ups and small for abuse, since addresses to sign up with are free to make up.
+ */
 export const EMAIL_LIMITS = { perAddress: 3, total: 30, windowMs: 10 * 60_000 } as const;
 
 /**
- * Counted apart: anyone can have verification links sent to an unverified address, which must not use up the reset link
- * its owner asks for.
+ * Counted apart: anyone can have verification links sent, by signing up or to an unverified address, and that must not
+ * use up the reset links owners ask for. Reset links have no total: they only go to accounts that exist, and with one
+ * anybody could stop everyone's resets by asking for some for accounts of their own.
  */
 export type EmailKind = "verification" | "password-reset";
 
@@ -3545,11 +3536,13 @@ const MODEL = "rateLimit";
 /** Better Auth deletes rate_limit rows idle longer than its longest window (10 minutes): the same window here. */
 const addressKey = (kind: EmailKind, email: string) =>
   \`email-cap:\${kind}:\${createHash("sha256").update(email.trim().toLowerCase()).digest("hex")}\`;
-const TOTAL_KEY = "email-cap:total";
+const TOTAL_KEY = "email-cap:total:verification";
 
 /**
- * Counters in the rate_limit table, updated the way Better Auth's own limiter does (create, or reset after the
- * window, or add one while under the limit, each a single conditional write), so they hold across instances.
+ * Counters in the rate_limit table: create, or reset after the window, or add one while under the limit, each a single
+ * conditional write, so they hold across instances. \`lastRequest\` is when the window started, not the last email
+ * (Better Auth's own limiter moves it each time): otherwise 30 sign-ups an hour would reach a limit of 30 in 10 minutes.
+ * Windows are fixed, so around the end of one, the last emails of it and the first of the next can go out together.
  * Addresses are stored as hashes.
  */
 export function emailCaps(adapter: CapAdapter, clock: () => number = Date.now) {
@@ -3590,7 +3583,6 @@ export function emailCaps(adapter: CapAdapter, clock: () => number = Date.now) {
         { field: "count", operator: "lt", value: max },
       ],
       increment: { count: 1 },
-      set: { lastRequest: now },
     });
     return Boolean(counted);
   };
@@ -3598,7 +3590,8 @@ export function emailCaps(adapter: CapAdapter, clock: () => number = Date.now) {
   return {
     /** Whether an email of this kind to \`email\` may go out now; counts it if so. */
     allow: async (kind: EmailKind, email: string) =>
-      (await consume(addressKey(kind, email), EMAIL_LIMITS.perAddress)) && consume(TOTAL_KEY, EMAIL_LIMITS.total),
+      (await consume(addressKey(kind, email), EMAIL_LIMITS.perAddress)) &&
+      (kind === "password-reset" || consume(TOTAL_KEY, EMAIL_LIMITS.total)),
   };
 }
 
@@ -3668,6 +3661,20 @@ export function linkEmail({ to, subject, intro, url, outro }: LinkEmail): Email 
   "src/lib/email/password-reset-email.ts": "import { linkEmail } from "./link-email";
 import type { Email } from "./send-email";
 
+/** Where a reset link lands: this page with ?token=..., or ?error=INVALID_TOKEN when it is expired or used. */
+const RESET_PAGE = "/reset-password";
+
+/**
+ * Better Auth's reset link, always to the app's reset page. Whoever asks for a link can name another page of the app
+ * (redirectTo), or none (an error page): with the limit per address, 3 such requests would leave its owner without a
+ * link that works.
+ */
+export function resetLink(betterAuthUrl: string): string {
+  const link = new URL(betterAuthUrl);
+  link.searchParams.set("callbackURL", RESET_PAGE);
+  return link.href;
+}
+
 /** The "choose a new password" message, sent from /forgot-password. */
 export function passwordResetEmail(to: string, url: string): Email {
   return linkEmail({
@@ -3693,11 +3700,11 @@ import {
 } from "./send-email";
 import { verificationEmail } from "./verification-email";
 
-// How this app sends email (docs/adr in the Defied Forge repo): Resend when RESEND_API_KEY is set, otherwise the
+// How this app sends email: Resend when RESEND_API_KEY is set, otherwise the
 // server log. Keep these passing when you change send-email.ts or add a sender.
 
 const EMAIL: Email = { to: "ada@example.com", subject: "Hello", html: "<p>Hi</p>", text: "Hi" };
-const LINK = "http://localhost:3000/api/auth/verify-email?token=abc.def&callbackURL=%2F";
+const LINK = "http://localhost:3000/sign-in?verify=abc.def";
 
 describe("consoleSender", () => {
   it("prints the whole message, so a link in it can be followed from the log", async () => {
@@ -3760,17 +3767,17 @@ describe("sendEmail", () => {
       sendEmail(verificationEmail("ada@example.com", LINK), failing, (line) => errors.push(line)),
     ).resolves.toBeUndefined();
     expect(errors.join("\\n")).toContain("connection refused");
-    expect(errors.join("\\n")).not.toContain("token=");
+    expect(errors.join("\\n")).not.toContain("verify=");
   });
 });
 
 describe("verificationEmail", () => {
   it("links to the URL in both parts, escaped in the HTML", () => {
-    const url = 'https://app.example.com/api/auth/verify-email?token=a&callbackURL=%2F"><script>';
+    const url = 'https://app.example.com/sign-in?verify=a&next=%2F"><script>';
     const email = verificationEmail("ada@example.com", url);
     expect(email.to).toBe("ada@example.com");
     expect(email.text).toContain(url);
-    expect(email.html).toContain("token=a&amp;callbackURL=%2F&quot;&gt;&lt;script&gt;");
+    expect(email.html).toContain("verify=a&amp;next=%2F&quot;&gt;&lt;script&gt;");
     expect(email.html).not.toContain("<script>");
   });
 });
@@ -3807,20 +3814,24 @@ describe("emailEnvProblems", () => {
 });
 
 describe("emailNotice", () => {
-  it("warns in production when emails only go to the log, since whoever reads it can use the links", () => {
-    expect(emailNotice({}, true)).toMatch(/RESEND_API_KEY/);
-    expect(emailNotice({ RESEND_API_KEY: "re_x", EMAIL_FROM: "hello@app.example.com" }, true)).toBeUndefined();
+  it("says plainly that nobody can verify an address when a deployed app has no provider", () => {
+    expect(emailNotice({}, false)).toMatch(/RESEND_API_KEY isn't set.*no email.*nobody can verify.*sign in.*reset/i);
   });
 
-  it("says where emails go in development", () => {
-    expect(emailNotice({}, false)).toMatch(/log/);
-    expect(emailNotice({ RESEND_API_KEY: "re_x", EMAIL_FROM: "hello@app.example.com" }, false)).toBeUndefined();
+  it("says where the links are when they are printed", () => {
+    expect(emailNotice({}, true)).toMatch(/printed to this log/);
+  });
+
+  it("says nothing when emails are sent", () => {
+    for (const printed of [true, false]) {
+      expect(emailNotice({ RESEND_API_KEY: "re_x", EMAIL_FROM: "hello@app.example.com" }, printed)).toBeUndefined();
+    }
   });
 });
 ",
   "src/lib/email/send-email.ts": "/**
- * How this app sends email. Resend when RESEND_API_KEY is set (one HTTPS request, no SDK), otherwise the server log:
- * fine on your machine, and the fallback in production too (with a warning at startup, src/instrumentation.ts).
+ * How this app sends email. Resend when RESEND_API_KEY is set (one HTTPS request, no SDK), otherwise the server log, on
+ * your machine only: a deployed app without a key sends no link and prints none (mayWriteLinks in src/lib/auth-env.ts).
  * To use another provider, add a sender here and pick it in emailSender().
  */
 
@@ -3893,12 +3904,12 @@ export function emailEnvProblems(env: EmailEnv): string[] {
 /** Whether emails leave this server; without a provider they are printed to its log. */
 export const sendsEmail = (env: EmailEnv = process.env): boolean => resendKey(env) !== "";
 
-/** What src/instrumentation.ts prints at startup about email, if anything. */
-export function emailNotice(env: EmailEnv, production: boolean): string | undefined {
+/** What src/instrumentation.ts prints at startup about email, if anything. \`printed\`: without a key, links go to the log. */
+export function emailNotice(env: EmailEnv, printed: boolean): string | undefined {
   if (resendKey(env)) return undefined;
-  return production
-    ? "RESEND_API_KEY isn't set: verification links are printed to this server log instead of emailed. Anyone who can read the log can use them to verify an address that isn't theirs. Password reset links are printed only when BETTER_AUTH_URL is on localhost, otherwise not sent at all. Set RESEND_API_KEY and EMAIL_FROM (README, Email)."
-    : "Emails (verification and password reset links) are printed to this log: RESEND_API_KEY isn't set.";
+  return printed
+    ? "Emails (verification and password reset links) are printed to this log: RESEND_API_KEY isn't set."
+    : "RESEND_API_KEY isn't set, so no email is sent: nobody can verify an address, so nobody who signs up with a password can sign in, and nobody can reset a password. Set RESEND_API_KEY and EMAIL_FROM (README, Email).";
 }
 ",
   "src/lib/email/verification-email.ts": "import { linkEmail } from "./link-email";
@@ -3909,9 +3920,10 @@ export function verificationEmail(to: string, url: string): Email {
   return linkEmail({
     to,
     subject: "Verify your email address",
-    intro: "Open this link to verify your email address, then sign in:",
+    intro: "Open this link and sign in with your password to verify your email address:",
     url,
-    outro: "The link expires in 1 hour. If you didn't create an account, ignore this email.",
+    outro:
+      "The link expires in 1 hour, and an account that isn't verified within 24 hours is deleted. If you didn't create one, ignore this email.",
   });
 }
 ",
@@ -3945,8 +3957,34 @@ function configured(): Partial<Record<OAuthProvider, Credentials>> {
   return Object.fromEntries(Object.entries(providers).filter(([, value]) => value !== undefined));
 }
 
-/** Better Auth's \`socialProviders\`: only the configured ones. */
-export const socialProviders = configured;
+/**
+ * Better Auth's \`socialProviders\`: only the configured ones. \`beforeLookup\` gets the profile's email before Better Auth
+ * looks for an account with it.
+ */
+export function socialProviders(beforeLookup: (email: unknown) => Promise<void>) {
+  const mapProfileToUser = async (profile: { email?: unknown }) => {
+    await beforeLookup(profile.email);
+    return {}; // Better Auth's own mapping, unchanged.
+  };
+  return Object.fromEntries(Object.entries(configured()).map(([id, base]) => [id, { ...base, mapProfileToUser }]));
+}
+
+/**
+ * Better Auth's \`user.validateUserInfo\`: no new account for a GitHub/Google profile whose email the provider hasn't
+ * verified. Anyone can put your address in theirs: the account would hold it, and their sign-in would still open it
+ * after you took it back with a password reset. Accounts that exist keep signing in; linking has its own check.
+ * A provider that never says "verified" (Spotify) gets no new users this way: exempt it only if you trust its emails.
+ */
+export function unverifiedProfile({
+  user,
+  source,
+}: Readonly<{ user: { emailVerified?: boolean }; source: { method: string; action: string } }>) {
+  if (source.method !== "oauth" || source.action !== "create-user" || user.emailVerified) return undefined;
+  return {
+    error: "email_not_verified",
+    errorDescription: "The account you chose has an unverified email address. Verify it there, then sign in again.",
+  };
+}
 
 /** The providers to offer on the sign-in and sign-up pages. */
 export function enabledProviders(): OAuthProvider[] {
@@ -3954,34 +3992,171 @@ export function enabledProviders(): OAuthProvider[] {
 }
 ",
   "src/lib/sign-in-notice.ts": "/**
- * What the sign-in page says when another page or an emailed link sent you there: a verification link lands on
- * /sign-in?verified=1, with &error=<code> when it failed, a changed password on /sign-in?reset=1.
+ * What the sign-in page says when another page or an emailed link sent you there: a verification link is
+ * /sign-in?verify=<token>, a changed password lands on /sign-in?reset=1.
  */
-export type SignInNotice = "verified" | "expired" | "invalid" | "password-changed";
+export type SignInNotice = "verify" | "link-failed" | "password-changed";
 
 /** A new verification link needs the account's password: signing in offers it (use-inbox-panel.ts). */
 export const SIGN_IN_NOTICE: Readonly<Record<SignInNotice, string>> = {
-  verified: "Your email is verified. Sign in to continue.",
-  expired: "That link has expired. Sign in to get a new one.",
-  invalid: "That link isn't valid. Sign in to get a new one.",
+  // The second sentence is for someone whose address another person registered: that password isn't theirs.
+  verify:
+    "Sign in to verify your email. If your password isn't accepted, choose a new one with “Forgot your password?”: that verifies it too.",
+  "link-failed":
+    "That link has expired or isn't valid. Sign in to get a new one. If it's been more than 24 hours, the account was deleted: sign up again.",
   "password-changed": "Your password is changed and every device is signed out. Sign in with the new one.",
 };
 
-/**
- * Reads the page's query. Anyone can write that URL, so its text is never shown: only Better Auth's code for an
- * expired link is told apart, and every other error is "invalid".
- */
-export function signInNotice(query: Readonly<Record<string, string | string[] | undefined>>): SignInNotice | undefined {
+/** Reads the page's query. Anyone can write that URL, so its text is never shown. \`linkWorks\`: its token was checked. */
+export function signInNotice(
+  query: Readonly<Record<string, string | string[] | undefined>>,
+  linkWorks: boolean,
+): SignInNotice | undefined {
   if (query.reset === "1") return "password-changed";
-  if (query.verified !== "1") return undefined;
-  if (query.error === undefined) return "verified";
-  return query.error === "TOKEN_EXPIRED" ? "expired" : "invalid";
+  if (query.verify === undefined) return undefined;
+  return linkWorks ? "verify" : "link-failed";
 }
 ",
   "src/lib/site.ts": "import packageJson from "../../package.json";
 
 /** The project name lives in the repository's package.json only: rename the app there. */
 export const SITE_NAME = packageJson.name;
+",
+  "src/lib/unverified-accounts.ts": "import { and, eq, exists, lte, ne, notExists, type SQL, sql } from "drizzle-orm";
+import { db } from "@/db";
+import * as schema from "@/db/schema";
+
+/**
+ * An email/password account that nobody verified is deleted after 24 hours: anyone can register an address that isn't
+ * theirs, and until then its owner can neither sign up nor sign in with GitHub or Google (only reset the password).
+ * Never one that was used: no session, and no way in but its password (GitHub can report an unverified email too).
+ * A table of yours that references \`user\` needs onDelete: "cascade", or an account with a row there can't be deleted.
+ */
+const EXPIRES_AFTER_MS = 24 * 60 * 60_000;
+/** Most accounts one sweep deletes: it runs after a sign-up, and must stay short. */
+const SWEEP_MAX = 20;
+
+/** The accounts to delete, among those \`only\` selects. */
+function expired(only?: SQL): SQL | undefined {
+  const { account, session, user } = schema;
+  const accounts = (ofKind: SQL) =>
+    db
+      .select({ id: account.id })
+      .from(account)
+      .where(and(eq(account.userId, user.id), ofKind));
+  return and(
+    only,
+    eq(user.emailVerified, false),
+    lte(user.createdAt, new Date(Date.now() - EXPIRES_AFTER_MS)),
+    exists(accounts(eq(account.providerId, "credential"))),
+    notExists(accounts(ne(account.providerId, "credential"))),
+    notExists(db.select({ id: session.id }).from(session).where(eq(session.userId, user.id))),
+  );
+}
+
+/** One statement checks and deletes: an email verified in the meantime keeps its account. Logged, never thrown. */
+async function deleteExpired(only: SQL): Promise<void> {
+  const { user, verification } = schema;
+  try {
+    // Its password goes with it (the foreign key cascades); its reset links hold the user's id as their value.
+    const deleted = await db.delete(user).where(expired(only)).returning({ id: user.id });
+    for (const { id } of deleted) await db.delete(verification).where(eq(verification.value, id));
+  } catch (error) {
+    logFailure(error);
+  }
+}
+
+function logFailure(error: unknown): void {
+  console.error(\`Unverified account not deleted: \${error instanceof Error ? error.message : String(error)}\`);
+}
+
+/** Deletes the account of \`email\` if it expired. Before anything that looks the address up. */
+export async function dropExpiredAccount(email: unknown): Promise<void> {
+  if (typeof email === "string") await deleteExpired(eq(schema.user.email, email.toLowerCase()));
+}
+
+/**
+ * Deletes a few expired accounts, whatever their address: nobody may ever come back for theirs. One by one and in
+ * random order, so accounts that can't be deleted never keep the others from their turn.
+ */
+export async function sweepExpiredAccounts(): Promise<void> {
+  const { user } = schema;
+  try {
+    const candidates = db.select({ id: user.id }).from(user).where(expired());
+    const found = await candidates.orderBy(sql\`random()\`).limit(SWEEP_MAX);
+    for (const { id } of found) await deleteExpired(eq(user.id, id));
+  } catch (error) {
+    logFailure(error);
+  }
+}
+",
+  "src/lib/verification-link.ts": "/**
+ * The link that verifies an email leads to the sign-in page, and does nothing by itself: the email is verified when its
+ * account's password is entered there (src/lib/verify-on-sign-in.ts). Shared by the server and the sign-in form.
+ */
+
+/** The request header in which the sign-in form sends the link's token. */
+export const VERIFICATION_HEADER = "x-verification-token";
+
+/** The link to email: /sign-in?verify=<token>, on the origin of the URL Better Auth made for its own endpoint. */
+export function verificationLink(betterAuthUrl: string, token: string): string {
+  const link = new URL("/sign-in", betterAuthUrl);
+  link.searchParams.set("verify", token);
+  return link.href;
+}
+",
+  "src/lib/verify-on-sign-in.ts": "import { verifyJWT } from "better-auth/crypto";
+
+/**
+ * Verifying an email takes two proofs in one request: the emailed link (the mailbox) and the account's password (the
+ * account). The link alone isn't enough, because anyone can register your address with a password of their own: opening
+ * the link would verify an account they can sign in to.
+ */
+
+/** Whose email the link verifies. */
+export type LinkClaims = Readonly<{ email: string; userId: string }>;
+
+/** What verifying needs from Better Auth's context (\`ctx.context\` in a hook). */
+type AuthContext = Readonly<{
+  secret: string;
+  password: { verify: (input: { hash: string; password: string }) => Promise<boolean> };
+  internalAdapter: {
+    findUserByEmail: (
+      email: string,
+      options: { includeAccounts: boolean },
+    ) => Promise<{
+      user: { id: string; emailVerified: boolean };
+      accounts: { providerId: string; password?: string | null }[];
+    } | null>;
+    updateUser: (userId: string, data: { emailVerified: boolean }) => Promise<unknown>;
+  };
+}>;
+
+/** Reads the token of a verification link: undefined when it is forged, expired or made for something else. */
+export async function linkClaims(token: string, secret: string): Promise<LinkClaims | undefined> {
+  const claims = await verifyJWT<Record<string, unknown>>(token, secret);
+  // \`updateTo\`: Better Auth's tokens for changing an address, not for verifying one.
+  if (!claims || claims.updateTo !== undefined) return undefined;
+  const { email, userId } = claims;
+  return typeof email === "string" && typeof userId === "string" ? { email, userId } : undefined;
+}
+
+/**
+ * Runs before a sign-in that carries a link's token: marks the email verified when the token is for that very account
+ * and the password is right. Otherwise it changes nothing, and Better Auth answers the sign-in as it would without it.
+ */
+export async function verifyOnSignIn(context: AuthContext, token: string, body: unknown): Promise<void> {
+  const { email, password } = (body ?? {}) as Record<string, unknown>;
+  if (typeof email !== "string" || typeof password !== "string") return;
+  const claims = await linkClaims(token, context.secret);
+  if (!claims || claims.email !== email.toLowerCase()) return;
+  const found = await context.internalAdapter.findUserByEmail(claims.email, { includeAccounts: true });
+  // The id too: the account may have been deleted, and the address registered again by someone else.
+  if (!found || found.user.id !== claims.userId || found.user.emailVerified) return;
+  const hash = found.accounts.find(({ providerId }) => providerId === "credential")?.password;
+  if (!hash || !(await context.password.verify({ hash, password }))) return;
+  await context.internalAdapter.updateUser(found.user.id, { emailVerified: true });
+}
 ",
   "tsconfig.json": "{
   "compilerOptions": {
@@ -4019,8 +4194,14 @@ export default defineConfig({
 `;
 
 exports[`golden: the default stack > key files > .env.example 1`] = `
-"# Postgres connection string.
-DATABASE_URL=postgres://app:app@localhost:5432/app
+"# Postgres connection string. Locally, with POSTGRES_APP_PASSWORD's value in it.
+DATABASE_URL=postgres://app:<POSTGRES_APP_PASSWORD>@localhost:5432/app
+
+# Password of the local Postgres superuser (administration only): only for this machine's Docker (compose's db service), never for a deployment. Only letters, digits, - and _, e.g. from \`openssl rand -hex 24\`. Taken when the database volume is first created: after changing it, recreate the volume (compose down -v).
+POSTGRES_PASSWORD=
+
+# Password of the role the app connects as, the same as in DATABASE_URL: only for this machine's Docker (compose's db service), never for a deployment. Only letters, digits, - and _, e.g. from \`openssl rand -hex 24\`. Taken when the database volume is first created: after changing it, recreate the volume (compose down -v).
+POSTGRES_APP_PASSWORD=
 
 # Signs sessions and cookies, at least 32 characters. Generate one with \`openssl rand -base64 32\`; never commit the real value.
 BETTER_AUTH_SECRET=
@@ -4034,7 +4215,7 @@ AUTH_IP_HEADER=
 # Comma-separated IPs/CIDR ranges (at least /8 IPv4, /29 IPv6) of every proxy that appends to x-forwarded-for, CDN included. In production this or AUTH_IP_HEADER is required (README, Deploying).
 TRUSTED_PROXIES=
 
-# Sends verification and password reset emails through Resend (https://resend.com/api-keys). Not set: they are printed to the server log, verification links also in production (with a warning), reset links only on localhost. Never commit the real value.
+# Sends verification and password reset emails through Resend (https://resend.com/api-keys). Not set: they are printed to the server log on localhost, and not sent at all by a deployed app, where nobody can then verify an address or reset a password. Never commit the real value.
 RESEND_API_KEY=
 
 # Sender of those emails, on a domain verified in Resend: hello@yourdomain.com or App <hello@yourdomain.com>. Required with RESEND_API_KEY.
@@ -4068,7 +4249,7 @@ permissions:
 
 jobs:
   ci:
-    name: Lint, type check, test, build
+    name: Checks
     runs-on: ubuntu-latest
     steps:
       # Actions are pinned to commit SHAs (a tag can be moved). Dependabot, if you enable it, updates SHA and comment together.
@@ -4100,7 +4281,7 @@ jobs:
 
 exports[`golden: the default stack > key files > compose.yaml 1`] = `
 "# Local stack. \`docker compose up --build\` runs everything; data lives in named volumes
-# (\`docker compose down -v\` wipes it). The credentials below are for local development only.
+# (\`docker compose down -v\` wipes it). For this machine only, not a deployment.
 
 # Rotated logs for the services the internet reaches: a stream of refused requests, each one logged, can't fill
 # the disk. \`docker compose logs\` still works.
@@ -4125,7 +4306,7 @@ services:
     # Inside the stack, services reach each other by name (db, api), not localhost.
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgres://app:app@db:5432/app
+      DATABASE_URL: postgres://app:\${POSTGRES_APP_PASSWORD}@db:5432/app
       POSTGRES_PASSWORD: ""
     depends_on:
       db:
@@ -4156,14 +4337,14 @@ services:
       retries: 15
       # First start initialises the data folder: slow hosts (WSL2) get this long before failures count.
       start_period: 30s
-  # One-shot: creates/updates the tables before the app starts (development schema sync).
+  # One-shot: applies the migrations before the app starts.
   migrate:
     build:
       context: .
       target: build
     command: ["pnpm", "db:migrate"]
     environment:
-      DATABASE_URL: postgres://app:app@db:5432/app
+      DATABASE_URL: postgres://app:\${POSTGRES_APP_PASSWORD}@db:5432/app
     depends_on:
       db:
         condition: service_healthy
@@ -4172,7 +4353,7 @@ volumes:
 configs:
   postgres-app-role:
     content: |
-      CREATE ROLE app LOGIN PASSWORD 'app' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+      CREATE ROLE app LOGIN PASSWORD '\${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD in .env}' NOSUPERUSER NOCREATEDB NOCREATEROLE;
       ALTER DATABASE app OWNER TO app;
 "
 `;
@@ -4390,7 +4571,6 @@ exports[`golden: the default stack > produces exactly this file list 1`] = `
   "src/lib/auth-rate-limit.ts",
   "src/lib/auth.ts",
   "src/lib/body-limit.ts",
-  "src/lib/dev-loopback.ts",
   "src/lib/email/email-limits.test.ts",
   "src/lib/email/email-limits.ts",
   "src/lib/email/link-email.ts",
@@ -4401,6 +4581,9 @@ exports[`golden: the default stack > produces exactly this file list 1`] = `
   "src/lib/oauth.ts",
   "src/lib/sign-in-notice.ts",
   "src/lib/site.ts",
+  "src/lib/unverified-accounts.ts",
+  "src/lib/verification-link.ts",
+  "src/lib/verify-on-sign-in.ts",
   "tsconfig.json",
   "vitest.config.ts",
 ]
@@ -4411,9 +4594,11 @@ exports[`golden: the default stack with shadcn/ui > every generated file's conte
   ".dockerignore": "**/node_modules
 **/.next
 **/.turbo
-**/dist
+/dist/
 # Local databases hold real accounts and sessions.
 **/local.db*
+!**/local.db*.ts
+!**/local.db*.tsx
 .git
 # Secrets never go into the image (Next copies .env* into .next/standalone): pass them at runtime.
 **/.env*
@@ -4421,8 +4606,14 @@ exports[`golden: the default stack with shadcn/ui > every generated file's conte
 npm-debug.log*
 pnpm-debug.log*
 ",
-  ".env.example": "# Postgres connection string.
-DATABASE_URL=postgres://app:app@localhost:5432/app
+  ".env.example": "# Postgres connection string. Locally, with POSTGRES_APP_PASSWORD's value in it.
+DATABASE_URL=postgres://app:<POSTGRES_APP_PASSWORD>@localhost:5432/app
+
+# Password of the local Postgres superuser (administration only): only for this machine's Docker (compose's db service), never for a deployment. Only letters, digits, - and _, e.g. from \`openssl rand -hex 24\`. Taken when the database volume is first created: after changing it, recreate the volume (compose down -v).
+POSTGRES_PASSWORD=
+
+# Password of the role the app connects as, the same as in DATABASE_URL: only for this machine's Docker (compose's db service), never for a deployment. Only letters, digits, - and _, e.g. from \`openssl rand -hex 24\`. Taken when the database volume is first created: after changing it, recreate the volume (compose down -v).
+POSTGRES_APP_PASSWORD=
 
 # Signs sessions and cookies, at least 32 characters. Generate one with \`openssl rand -base64 32\`; never commit the real value.
 BETTER_AUTH_SECRET=
@@ -4436,7 +4627,7 @@ AUTH_IP_HEADER=
 # Comma-separated IPs/CIDR ranges (at least /8 IPv4, /29 IPv6) of every proxy that appends to x-forwarded-for, CDN included. In production this or AUTH_IP_HEADER is required (README, Deploying).
 TRUSTED_PROXIES=
 
-# Sends verification and password reset emails through Resend (https://resend.com/api-keys). Not set: they are printed to the server log, verification links also in production (with a warning), reset links only on localhost. Never commit the real value.
+# Sends verification and password reset emails through Resend (https://resend.com/api-keys). Not set: they are printed to the server log on localhost, and not sent at all by a deployed app, where nobody can then verify an address or reset a password. Never commit the real value.
 RESEND_API_KEY=
 
 # Sender of those emails, on a domain verified in Resend: hello@yourdomain.com or App <hello@yourdomain.com>. Required with RESEND_API_KEY.
@@ -4470,7 +4661,7 @@ permissions:
 
 jobs:
   ci:
-    name: Lint, type check, test, build
+    name: Checks
     runs-on: ubuntu-latest
     steps:
       # Actions are pinned to commit SHAs (a tag can be moved). Dependabot, if you enable it, updates SHA and comment together.
@@ -4501,12 +4692,15 @@ jobs:
   ".gitignore": "# dependencies
 node_modules/
 
-# Next.js and compiled servers
+# Next.js
 .next/
-out/
-dist/
 next-env.d.ts
 *.tsbuildinfo
+
+# builds and test coverage (only there: a folder of yours may have the same name)
+/out/
+/dist/
+/coverage/
 
 # env files hold secrets (.env, .env.local, .env.production...); .env.example is the committed template
 .env*
@@ -4528,6 +4722,7 @@ change how the project is built, tested or laid out: the next agent reads it bef
 Run these from the repository root.
 
 - \`pnpm install\` installs the dependencies.
+- A fresh clone has no \`.env\`: README.md, "In a fresh clone", says how to make it from \`.env.example\`.
 - \`pnpm dev\` starts the app on http://localhost:3000.
 - \`pnpm build\` builds for production; \`pnpm start\` serves the build.
 - \`pnpm check-types\` generates the route types and runs the type checker.
@@ -4562,10 +4757,10 @@ Before you call a change done, run \`pnpm lint\`, \`pnpm check-types\`, \`pnpm t
 - Don't run \`drizzle-kit studio\`: any website open in the browser can send it SQL.
 - Read the session on the server in two steps, \`const requestHeaders = await headers();\` and then \`getAuth().api.getSession({ headers: requestHeaders })\`: awaiting \`headers()\` first keeps \`next build\` from creating Better Auth while it prerenders (it refuses to start without its secret). Check the session in every route handler and server action that needs a user, and never trust a user id the client sends.
 - In production the app refuses to start with unsafe auth settings (\`src/lib/auth-env.ts\`, run by \`src/instrumentation.ts\`). Fix the environment; don't loosen the checks.
-- Keep \`requireEmailVerification: true\` and \`autoSignInAfterVerification: false\` in \`src/lib/auth.ts\`: without them, a GitHub or Google sign-in could take over an unverified account, and a verification link could sign someone into an attacker's account. Keep \`revokeSessionsOnPasswordReset: true\` too: a new password must sign out whoever had the old one.
+- Keep \`requireEmailVerification: true\` and \`disabledPaths: ["/verify-email"]\` in \`src/lib/auth.ts\`: an email is verified only by its link together with the account's password (\`src/lib/verify-on-sign-in.ts\`). With the link alone, someone who registered another person's address would get a verified account when its owner opens the email. An account nobody verified is deleted after 24 hours (\`src/lib/unverified-accounts.ts\`): give every table that references \`user\` \`onDelete: "cascade"\`, and set \`emailVerified\` on users you import. Keep \`revokeSessionsOnPasswordReset: true\` too: a new password must sign out whoever had the old one.
 - The rate and size limits (\`src/lib/auth-rate-limit.ts\`, \`src/lib/auth-hooks.ts\`, \`src/lib/body-limit.ts\`, \`src/lib/email/email-limits.ts\`) are deliberate. Keep them, and give new public endpoints limits of their own.
 - \`compose.yaml\` is for local runs: its ports listen on 127.0.0.1 only. Secrets never go in \`Dockerfile\` or the image; they are passed at runtime.
-- \`.github/workflows/ci.yml\` runs the checks above on every push and pull request. Keep it in step with the scripts, and pin any new action to a full commit SHA like the existing ones.
+- \`.github/workflows/ci.yml\` runs the checks above on every push to \`main\` and every pull request. Keep it in step with the scripts, and pin any new action to a full commit SHA like the existing ones.
 ",
   "CLAUDE.md": "@AGENTS.md
 ",
@@ -4614,17 +4809,27 @@ Install dependencies with the package manager you chose, then:
 | \`start\`       | Serve the production build                    |
 | \`check-types\` | Generate route types and run the type checker |
 
-The dev server listens on this machine only (\`-H localhost\`): it runs without the production checks, so it shouldn't
-be reachable from the network you're on. To open it from a phone on a network you trust, start it from the Next.js
-app's folder with \`npx next dev -H 0.0.0.0\` and browse to this computer's address on port 3000. A project with
-authentication refuses that (rate limiting is off under \`dev\`, so anyone who reached it could use sign-in): try it from
-a phone on a production build (\`build\`, then \`start\`). Don't point a tunnel (ngrok, cloudflared, \`ssh -R\`) at the dev
-server either. A separate API server listens on localhost outside production.
+The dev server listens on this machine only (\`-H localhost\`): it runs without the production checks. To open it from a
+phone on a network you trust, start it from the Next.js app's folder with \`npx next dev -H <this computer's address>\`
+(such as 192.168.1.20) and browse to that address on port 3000. Not \`-H 0.0.0.0\`: Next.js then blocks part of what the
+page loads, and its buttons do nothing.
+With another address, read "From a phone or a remote machine" below first: rate limiting is off under \`dev\`, and
+sign-in works only on \`http://localhost\`.
+
+### In a fresh clone
+
+\`.env\` stays out of the repository, so a clone has none: copy \`.env.example\` to \`.env\` and fill in:
+
+- \`POSTGRES_PASSWORD\` and \`POSTGRES_APP_PASSWORD\`: a different password each, from \`openssl rand -hex 24\`.
+- \`DATABASE_URL\`: put the value of the second one in place of its name.
+- \`BETTER_AUTH_SECRET\`: from \`openssl rand -base64 32\`. Never leave it empty: under \`dev\` Better Auth then signs with
+  a value anyone can read in its source code.
+- \`AUTH_IP_HEADER\`: \`x-forwarded-for\`, on your own machine only (see Deploying).
 
 ## UI
 
 Components live in \`src/components/ui\` as source: they are yours to edit. They come from
-[shadcn/ui](https://ui.shadcn.com) (Radix primitives); add more with \`npx shadcn add <name>\`, which also updates
+[shadcn/ui](https://ui.shadcn.com) (Radix primitives); add more with \`pnpm exec shadcn add <name>\`, which also updates
 \`src/app/globals.css\` (the theme) and \`components.json\`. Import each from its file, e.g. \`@/components/ui/button\`.
 
 ## Database
@@ -4632,10 +4837,10 @@ Components live in \`src/components/ui\` as source: they are yours to edit. They
 PostgreSQL through Drizzle ORM. Tables live in \`src/db\`: export new ones from \`src/db/schema.ts\`.
 
 Start a local Postgres that matches \`DATABASE_URL\` in the web app's \`.env\` with \`docker compose up -d --wait db\` (it
-returns once Postgres accepts connections).
+returns once Postgres accepts connections). Its passwords are random and only in your \`.env\`.
 
 - \`db:migrate\` applies the migrations in \`drizzle/\` (the first one ships with the project). In production run it
-  before starting a new version; with Docker, compose's \`migrate\` service runs it before the app starts.
+  before starting a new version; compose's \`migrate\` service runs it before the app starts.
 - \`db:generate\` writes a new migration to \`drizzle/\` after you change the schema; commit it.
 - \`db:push\` applies the schema directly, without migrations: for prototyping on a throwaway database only. Don't mix
   it with \`db:migrate\` on the same database (the migration then finds its tables already there).
@@ -4664,38 +4869,69 @@ Both are wired in and off until configured: set a provider's client ID and secre
 On another port (\`dev --port 3101\`, or 3000 taken), GitHub and Google send you back to that port, so allow its
 callback URL too: the dev server prints the exact URLs when it starts. A GitHub OAuth App takes up to 10 callback
 URLs; Google wants each one listed. This follows the port only while \`BETTER_AUTH_URL\` is unset or still
-\`http://localhost:3000\`: a value you changed (port forwarding, \`https://localhost\`, a tunnel) is used as written.
+\`http://localhost:3000\`: a value you changed (port forwarding, \`https://localhost\`) is used as written.
 
 A GitHub/Google sign-in is linked to an email and password account with the same email only once that account's
-email is verified: before that, linking would hand the account to whoever registered the address first.
+email is verified: before that, linking would hand the account to whoever registered the address first. An account nobody
+verified is deleted after 24 hours (Email, below), and the sign-in then creates its own. A GitHub or Google account whose
+email isn't verified there gets no account here: anyone can put someone else's address in theirs.
 
 In production, register the same paths on your public URL (\`BETTER_AUTH_URL\`). Other providers Better Auth supports
-(Discord, Microsoft...) follow the same pattern in \`src/lib/oauth.ts\`.
+(Discord, Microsoft...) follow the same pattern in \`src/lib/oauth.ts\`. Some never say that an email is verified, or not
+always (Spotify, Microsoft): \`unverifiedProfile\` there refuses their new users until you decide how far to trust them.
+
+### From a phone or a remote machine
+
+Under \`dev\`, sign-in works only on \`http://localhost\`. Opened at a network address, the pages load but sign-in and
+sign-up answer "Invalid origin". That is not a lock: under \`dev\` rate limiting and the production checks are off, so
+whoever reaches the server can try passwords without limit. Never point a tunnel (ngrok, cloudflared, \`ssh -R\`) at it.
+
+- Android phone on a USB cable: from the Next.js app's folder run \`npx next dev -H 127.0.0.1\` (the address \`adb\`
+  connects to) and \`adb reverse tcp:3000 tcp:3000\`, then open \`http://localhost:3000\` on the phone.
+- Any phone: a production build behind a tunnel with an https address. Run \`build\`, then \`npx next start -H 127.0.0.1\`
+  from the Next.js app's folder, with \`BETTER_AUTH_URL\` set to that address and \`AUTH_IP_HEADER\` to the header the
+  tunnel puts the client IP in (\`cf-connecting-ip\` for Cloudflare), and point the tunnel at
+  \`http://127.0.0.1:3000\`. Not plain \`start\`: it listens on your network too, where anyone could skip the tunnel,
+  make up that header and guess passwords without limit. Sign in with an account you verified under \`dev\`: without
+  \`RESEND_API_KEY\` this server sends no email and prints no link.
+- Codespaces, a dev container or a server over SSH: connect with VS Code on your computer and forward port 3000 to the
+  same port. The app is then on your own \`http://localhost:3000\`.
 
 ### Email
 
-Sign-up sends a link to verify the email address. Opening it verifies the address and lands on
-\`/sign-in?verified=1\` (\`&error=...\` when the link is expired or invalid), where the user signs in: a link that signed
-in by itself would let someone send you theirs and have you working in their account. Until then sign-in answers
-"Email not verified" (403). After a sign-up, \`src/components/auth/inbox-panel.tsx\` replaces the form and says to check
-the inbox; after a refused sign-in it also sends a new link, at most 3 times per 10 minutes per client IP. Not after a
-sign-up on purpose: someone else may have registered that address first, with a password of their own, and a new link
-would have its owner verify that account. Sign-up answers the same for an email that already has an
-account, so it doesn't tell who is registered (that address gets no email).
+Sign-up sends a link to verify the email address. It opens \`/sign-in?verify=...\` and does nothing by itself: the
+address is verified when the account's password is entered there. Anyone can register someone else's address with a
+password of their own, and a link that verified by itself would have the owner verify that account for them. Until then
+sign-in answers "Email not verified" (403). After a sign-up, \`src/components/auth/inbox-panel.tsx\` replaces the form
+and says to check the inbox; after a refused sign-in it also sends a new link, at most 3 times per 10 minutes per client
+IP. Sign-up answers the same for an email that already has an account, so it doesn't tell who is registered (that
+address gets no email).
+
+An account nobody verified is deleted 24 hours after its sign-up (\`src/lib/unverified-accounts.ts\`), so a registered
+address isn't blocked for its owner: when someone signs up, signs in or asks for a link with that address, and a few at
+a time after any sign-up. Only accounts with a password, no session and no GitHub or Google sign-in. Two things to know:
+
+- Users you import with a password need \`emailVerified: true\`, or they are deleted too.
+- A table of yours that references \`user\` needs \`onDelete: "cascade"\`: an account with a row there can't be deleted
+  otherwise (the log says so), and its address stays taken.
 
 \`/forgot-password\` mails a link to choose a new password: it works once, for an hour, and at most 3 can be asked for
 per 10 minutes per client IP. The answer is the same for an address without an account. A new password signs the user
 out everywhere, ends any other reset link they were sent, and marks the address verified, since the link proves the mailbox is theirs. That is also how someone takes
 back an account another person registered with their address.
 
-Whoever asks, the app mails one address at most 3 verification and 3 reset links, and everyone together at most 30
-emails, per 10 minutes, at most 5 at once (\`src/lib/email/email-limits.ts\`, counters in the \`rate_limit\` table): rotating IPs can't turn it
-into a mail cannon. Past a limit the email is skipped silently, so raise \`EMAIL_LIMITS.total\` if you expect bursts of
-real sign-ups.
+Whoever asks, in each 10-minute window the app mails one address at most 3 verification and 3 reset links, and everyone together
+at most 30 verification links, at most 5 at once (\`src/lib/email/email-limits.ts\`, counters in the \`rate_limit\`
+table): rotating IPs can't turn sign-up into a mail cannon. Reset links have no total, so nobody can use it up and stop
+everyone else's: they go only to accounts that exist. One client IP can sign
+up 5 times per 10 minutes (\`customRules\` in \`src/lib/auth.ts\`): raise it if many people share one, like an office or a
+classroom. Past an email limit the email is skipped silently, so raise \`EMAIL_LIMITS.total\` if you expect bursts of real
+sign-ups.
 
 - Without \`RESEND_API_KEY\` (the local \`.env\`), emails are printed to the server log: sign up, then open the link
-  from the terminal running \`dev\`. A deployed app (\`BETTER_AUTH_URL\` not on localhost) doesn't print password reset
-  links and sends nothing instead: anyone who reads the logs could take over any account with them.
+  from the terminal running \`dev\`. A deployed app (\`BETTER_AUTH_URL\` not on localhost) prints no link and sends
+  nothing: anyone who reads the logs could take over accounts with them. Until you set the key nobody can verify an
+  address, so nobody who signs up with a password can sign in; the server says so when it starts.
 - With \`RESEND_API_KEY\` (https://resend.com/api-keys) and \`EMAIL_FROM\` (an address on a domain you verified in
   Resend), they are sent through Resend. Another provider: add a sender in \`src/lib/email/send-email.ts\`.
 - Sending runs after the response, and a failed send is logged, never shown: a sign-up can't be timed or made to fail
@@ -4723,7 +4959,7 @@ real sign-ups.
     header (with \`TRUSTED_PROXIES\`, its own \`x-forwarded-for\`) and picks a new IP on every request. Keep the port
     private: \`next start -H 127.0.0.1\` (or \`HOSTNAME=127.0.0.1\` for \`.next/standalone\`'s \`server.js\`) when the
     proxy runs on the same machine; with Docker, publish the port to the proxy only (\`-p 127.0.0.1:3000:3000\`, or no
-    \`-p\` and the proxy on the same Docker network) and firewall it everywhere else.
+    \`-p\` and the proxy on the same Docker network), and firewall it everywhere else.
   - If Better Auth can't find one client IP (a hop missing from \`TRUSTED_PROXIES\`, or \`x-forwarded-for\` with several
     addresses and no \`TRUSTED_PROXIES\`), it logs a warning once and every visitor shares one limit: 3 sign-ins per 10
     seconds for everyone. Check the logs after deploying.
@@ -4734,11 +4970,11 @@ real sign-ups.
   in, sign up, send an email or change a password skips it (and the auth route's body size cap): call those from the
   browser through \`authClient\`, or add a limit of your own. This project calls \`getAuth().api\` only to read the
   session.
-- \`RESEND_API_KEY\` and \`EMAIL_FROM\`: without the key the app still starts, prints a warning, and writes verification
-  links to its log, where anyone who reads the logs can use them to verify an address that isn't theirs, and password resets don't work. With the key, a missing or malformed
-  \`EMAIL_FROM\` stops it from starting.
+- \`RESEND_API_KEY\` and \`EMAIL_FROM\`: without the key the app still starts, with a warning, but sends no email:
+  nobody can verify an address (so nobody who signs up with a password can sign in) or reset a password. With the key, a
+  missing or malformed \`EMAIL_FROM\` stops it from starting.
 - Never serve \`next dev\` on a public URL: rate limiting and every check above are off under it. It refuses to start
-  when \`BETTER_AUTH_URL\` isn't on localhost.
+  when \`BETTER_AUTH_URL\` isn't on localhost, but can't see a tunnel or a proxy in front of it.
 - Never deploy a development build (\`next build --debug-prerender\`, or \`experimental.allowDevelopmentBuild\` in
   \`next.config\`): it turns off every production check above. \`next start\` refuses to serve one. To debug
   one on your machine, start it with \`ALLOW_DEVELOPMENT_BUILD=1\` on the command line (never in \`.env\`, which
@@ -4746,26 +4982,27 @@ real sign-ups.
 
 ## Lint and format
 
-Biome: \`lint\` checks, \`format\` fixes. shadcn/ui's files (\`src/components/ui\`, \`src/lib/utils.ts\`, \`src/app/globals.css\`, \`components.json\`,
-\`src/hooks/use-mobile.ts\`) are excluded: \`shadcn add\` writes them in its own style.
+Biome: \`lint\` checks, \`format\` fixes. shadcn/ui's files (\`src/components/ui\`, \`src/lib/utils.ts\`, \`src/app/globals.css\`,
+\`components.json\`, \`src/hooks/use-mobile.ts\`) are excluded: \`shadcn add\` writes them in its own style.
 
 ## Docker
 
-\`docker compose up --build\` runs everything locally: the app, its services and a one-shot step that creates the
-tables. Its ports listen on 127.0.0.1 only: it is a local stack, not a deployment. \`docker build .\` produces the
-production image (Next.js standalone output, non-root user). Secrets are never baked in: pass the variables listed in
-\`.env.example\` at runtime. Don't deploy a \`.next/standalone\` built on your machine: Next copies your \`.env\` into it.
+\`docker compose up --build\` runs the app, Postgres and a one-shot step that creates the tables on this machine.
+Its ports listen on 127.0.0.1 only: it is a local stack, not a deployment. \`docker build .\` produces the production
+image (Next.js standalone output, non-root user).
+Secrets are never baked in: pass the variables listed in \`.env.example\` at runtime, except \`POSTGRES_PASSWORD\` and
+\`POSTGRES_APP_PASSWORD\` (they are for compose's own Postgres: point \`DATABASE_URL\` at yours).
+Don't deploy \`.next/standalone\` built on your machine: Next copies your \`.env\` into it.
 
 ## CI
 
-\`.github/workflows/ci.yml\` runs lint, type check, tests and build on every push to \`main\` and every pull request.
+\`.github/workflows/ci.yml\` checks every push to \`main\` and every pull request: lint, type check, tests and build.
 Commit \`pnpm-lock.yaml\` so CI installs exactly what you tested.
 
 ## Tests
 
 Vitest: \`test\` runs the suite once, \`test:watch\` reruns on change.
-Tests live next to the code as \`*.test.ts\`. The project ships tests only for code worth testing (auth's production
-checks, the API client): with none, \`test\` passes (\`passWithNoTests\`) until you add one.
+Tests live next to the code as \`*.test.ts\`. The project ships tests for authentication's production checks and its emails.
 
 ## AI coding agents
 
@@ -4784,14 +5021,13 @@ The generated code belongs to you, with no restrictions (MIT-0). Defied Forge cl
       "**",
       "!**/.next",
       "!**/.turbo",
-      "!**/dist",
       "!**/next-env.d.ts",
       "!**/drizzle/meta",
-      "!**/src/components/ui",
-      "!**/components.json",
-      "!**/src/lib/utils.ts",
-      "!**/src/app/globals.css",
-      "!**/src/hooks/use-mobile.ts",
+      "!src/components/ui",
+      "!components.json",
+      "!src/lib/utils.ts",
+      "!src/app/globals.css",
+      "!src/hooks/use-mobile.ts",
       "!forge.json"
     ]
   },
@@ -4826,7 +5062,7 @@ The generated code belongs to you, with no restrictions (MIT-0). Defied Forge cl
 }
 ",
   "compose.yaml": "# Local stack. \`docker compose up --build\` runs everything; data lives in named volumes
-# (\`docker compose down -v\` wipes it). The credentials below are for local development only.
+# (\`docker compose down -v\` wipes it). For this machine only, not a deployment.
 
 # Rotated logs for the services the internet reaches: a stream of refused requests, each one logged, can't fill
 # the disk. \`docker compose logs\` still works.
@@ -4851,7 +5087,7 @@ services:
     # Inside the stack, services reach each other by name (db, api), not localhost.
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgres://app:app@db:5432/app
+      DATABASE_URL: postgres://app:\${POSTGRES_APP_PASSWORD}@db:5432/app
       POSTGRES_PASSWORD: ""
     depends_on:
       db:
@@ -4882,14 +5118,14 @@ services:
       retries: 15
       # First start initialises the data folder: slow hosts (WSL2) get this long before failures count.
       start_period: 30s
-  # One-shot: creates/updates the tables before the app starts (development schema sync).
+  # One-shot: applies the migrations before the app starts.
   migrate:
     build:
       context: .
       target: build
     command: ["pnpm", "db:migrate"]
     environment:
-      DATABASE_URL: postgres://app:app@db:5432/app
+      DATABASE_URL: postgres://app:\${POSTGRES_APP_PASSWORD}@db:5432/app
     depends_on:
       db:
         condition: service_healthy
@@ -4898,7 +5134,7 @@ volumes:
 configs:
   postgres-app-role:
     content: |
-      CREATE ROLE app LOGIN PASSWORD 'app' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+      CREATE ROLE app LOGIN PASSWORD '\${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD in .env}' NOSUPERUSER NOCREATEDB NOCREATEROLE;
       ALTER DATABASE app OWNER TO app;
 ",
   "drizzle.config.ts": "import { defineConfig } from "drizzle-kit";
@@ -5559,6 +5795,7 @@ export default async function ResetPasswordPage({ searchParams }: Props) {
   "src/app/(auth)/sign-in/page.tsx": "import type { Metadata } from "next";
 import { connection } from "next/server";
 import { AuthForm } from "@/components/auth/auth-form";
+import { workingLinkToken } from "@/lib/auth";
 import { enabledProviders } from "@/lib/oauth";
 import { signInNotice } from "@/lib/sign-in-notice";
 
@@ -5569,12 +5806,15 @@ type Props = Readonly<{ searchParams: Promise<Record<string, string | string[] |
 export default async function SignInPage({ searchParams }: Props) {
   // Per request, not at build time: which OAuth providers are on depends on the runtime environment.
   await connection();
+  const query = await searchParams;
+  const verificationToken = await workingLinkToken(query.verify);
   return (
     <AuthForm
       mode="sign-in"
       providers={enabledProviders()}
       // Verification links and a changed password land here.
-      notice={signInNotice(await searchParams)}
+      notice={signInNotice(query, verificationToken !== undefined)}
+      verificationToken={verificationToken}
     />
   );
 }
@@ -5594,24 +5834,15 @@ export default async function SignUpPage() {
 ",
   "src/app/api/auth/[...all]/route.ts": "import { toNextJsHandler } from "better-auth/next-js";
 import { getAuth } from "@/lib/auth";
-import { devRequestProblem } from "@/lib/auth-env";
 import { AUTH_MAX_BODY, withBodyLimit } from "@/lib/body-limit";
-
-/** Under next dev, auth answers only this machine's browser: not the network, a proxy or a tunnel (403). */
-function refuseUnderDev(request: Request): Response | undefined {
-  const problem = devRequestProblem(request);
-  return problem ? Response.json({ message: problem }, { status: 403 }) : undefined;
-}
 
 // Every Better Auth endpoint: /api/auth/sign-up/email, /api/auth/sign-in/email, /api/auth/get-session...
 export function GET(request: Request) {
-  return refuseUnderDev(request) ?? toNextJsHandler(getAuth()).GET(request);
+  return toNextJsHandler(getAuth()).GET(request);
 }
 
 // Bodies over 16 KB are refused (413) before Better Auth reads, logs or stores any of them (src/lib/body-limit.ts).
 export async function POST(request: Request) {
-  const refused = refuseUnderDev(request);
-  if (refused) return refused;
   const limited = await withBodyLimit(request, AUTH_MAX_BODY);
   if (limited instanceof Response) return limited;
   return toNextJsHandler(getAuth()).POST(limited);
@@ -5847,8 +6078,11 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
-export function AuthForm({ mode, providers, notice }: AuthFormProps) {
-  const { copy, error, busy, pendingEmail, lastEmail, emailField, startOver, onSocial, onSubmit } = useAuthForm(mode);
+export function AuthForm({ mode, providers, notice, verificationToken }: AuthFormProps) {
+  const { copy, error, busy, pendingEmail, lastEmail, emailField, startOver, onSocial, onSubmit } = useAuthForm(
+    mode,
+    verificationToken,
+  );
   const invalid = error !== null;
   // Unique per form: a page can hold two (a dialog and the page), and labels and the error must point at their own.
   const id = useId();
@@ -5966,12 +6200,9 @@ export function AuthForm({ mode, providers, notice }: AuthFormProps) {
 ",
   "src/components/auth/auth-notice.tsx": "import { SIGN_IN_NOTICE, type SignInNotice } from "@/lib/sign-in-notice";
 
-/** On the sign-in page: the email is verified, the password is changed, or why a link failed. */
+/** On the sign-in page: how to verify the email, that the password is changed, or that a link failed. */
 export function AuthNotice({ notice }: Readonly<{ notice: SignInNotice }>) {
-  const colors =
-    notice === "verified" || notice === "password-changed"
-      ? "bg-muted text-foreground"
-      : "border-destructive/50 text-destructive";
+  const colors = notice !== "link-failed" ? "bg-muted text-foreground" : "border-destructive/50 text-destructive";
   return (
     <p role="status" className={\`rounded-md border px-3 py-2 text-sm \${colors}\`}>
       {SIGN_IN_NOTICE[notice]}
@@ -6304,6 +6535,7 @@ import { type FormEvent, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import type { OAuthProvider } from "@/lib/oauth";
 import type { SignInNotice } from "@/lib/sign-in-notice";
+import { VERIFICATION_HEADER } from "@/lib/verification-link";
 import { usePendingEmail } from "./use-pending-email";
 
 export const PROVIDER_LABELS: Record<OAuthProvider, string> = { github: "GitHub", google: "Google" };
@@ -6329,19 +6561,18 @@ const COPY = {
 
 export type AuthMode = keyof typeof COPY;
 
-/** Where a verification link lands: the sign-in page, which says the email is verified (or why the link failed). */
-export const VERIFIED_URL = "/sign-in?verified=1";
-
 export type AuthFormProps = Readonly<{
   mode: AuthMode;
   /** OAuth providers configured on the server (src/lib/oauth.ts); empty means email and password only. */
   providers: readonly OAuthProvider[];
   /** What to say about how you got here (src/lib/sign-in-notice.ts). */
   notice?: SignInNotice;
+  /** From an emailed link: signing in with it verifies the email (src/lib/verify-on-sign-in.ts). */
+  verificationToken?: string;
 }>;
 
 /** Everything the sign-in/up form does; auth-form.tsx only draws it with your UI library. */
-export function useAuthForm(mode: AuthMode) {
+export function useAuthForm(mode: AuthMode, verificationToken?: string) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   // What is running: an email sign-in/up or an OAuth redirect. The forms mark that button busy, disable the others.
@@ -6382,16 +6613,17 @@ export function useAuthForm(mode: AuthMode) {
     setBusy("email");
     setError(null);
     try {
-      // The verification link lands on /sign-in?verified=1 (with &error=... when it's expired or invalid).
       const { error: failure } =
         mode === "sign-up"
           ? await authClient.signUp.email({
               name: String(form.get("name") ?? ""),
               email,
               password,
-              callbackURL: VERIFIED_URL,
             })
-          : await authClient.signIn.email({ email, password });
+          : await authClient.signIn.email(
+              { email, password },
+              verificationToken ? { headers: { [VERIFICATION_HEADER]: verificationToken } } : undefined,
+            );
       // Signed up: not signed in until the link is opened. The same answer for an email that already has an account.
       if (!failure && mode === "sign-up") {
         waitFor({ email, reason: "signed-up" });
@@ -6421,9 +6653,6 @@ import { type FormEvent, useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
 import { usePendingEmail } from "./use-pending-email";
 
-/** Where a reset link lands: this page with ?token=..., or ?error=INVALID_TOKEN when it is expired or used. */
-const RESET_URL = "/reset-password";
-
 /** Everything the "forgot your password" form does; forgot-password-form.tsx only draws it with your UI library. */
 export function useForgotPassword() {
   const [error, setError] = useState<string | null>(null);
@@ -6440,7 +6669,7 @@ export function useForgotPassword() {
     setBusy(true);
     setError(null);
     try {
-      const { error: failure } = await authClient.requestPasswordReset({ email, redirectTo: RESET_URL });
+      const { error: failure } = await authClient.requestPasswordReset({ email });
       // The same answer whether or not the address has an account.
       if (!failure) {
         waitFor({ email, reason: "password-reset" });
@@ -6472,14 +6701,14 @@ const COPY = {
     title: "Check your inbox",
     // Sign-up answers the same when the address already has an account, and mails nothing: said to everyone.
     before: "If",
-    after: " doesn't have an account yet, we sent it a link. Open it to verify your address, then sign in.",
-    hint: "Nothing after a few minutes? Check your spam folder, or sign in: if the address isn't verified yet, you can ask for a new link there.",
+    after: " doesn't have an account yet, we sent it a link. Open it and sign in to verify your address.",
+    hint: "Nothing after a few minutes? Check your spam folder, or sign in: if the address isn't verified yet, you can ask for a new link there. An account not verified within 24 hours is deleted.",
     back: "Use another email",
   },
   unverified: {
     title: "Verify your email",
     before: "You can sign in once you've verified",
-    after: ". Open the link we sent there, or ask for a new one.",
+    after: ". Open the link we sent there and sign in from it, or ask for a new one.",
     hint: "Nothing in your inbox? Check your spam folder.",
     back: "Back to sign in",
   },
@@ -6510,8 +6739,8 @@ export function useInboxPanel({ email, reason }: PendingEmail) {
 
   return {
     copy,
-    // Never right after a sign-up: the address may have an unverified account someone else made, with their own
-    // password. A new link would have its owner verify that account for them. A refused sign-in proves the password.
+    // Only after a refused sign-in, which proves the password. Right after a sign-up the address may already have an
+    // unverified account someone else made: a link to it is no use without that account's password.
     canResend: reason === "unverified",
     sending: status === "sending",
     message: status === "sent" ? REQUESTED : error,
@@ -6538,7 +6767,7 @@ export function usePanelHeading() {
 import { useEffect, useRef, useState } from "react";
 
 /**
- * A link the user has to open before going on. "signed-up": it verifies their email. "unverified": so does this one, a
+ * A link the user has to open before going on. "signed-up": it verifies their email, with a sign-in. "unverified": so does this one, a
  * sign-in was refused without it (src/lib/auth.ts). "password-reset": it leads to /reset-password. The form gives way
  * to the inbox panel.
  */
@@ -6574,7 +6803,6 @@ export function usePendingEmail() {
 
 import { useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
-import { VERIFIED_URL } from "./use-auth-form";
 
 // Better Auth refuses these only when this browser has a session (signed in meanwhile, in another tab).
 const REFUSED: Readonly<Record<string, string>> = {
@@ -6600,7 +6828,7 @@ export function useResendVerification() {
     setStatus("sending");
     setError(null);
     try {
-      const { error: failure } = await authClient.sendVerificationEmail({ email, callbackURL: VERIFIED_URL });
+      const { error: failure } = await authClient.sendVerificationEmail({ email });
       if (!failure) {
         setStatus("sent");
       } else {
@@ -6841,13 +7069,12 @@ export * from "./auth-schema";
 // Exiting is deliberate: Next only logs an error thrown here and keeps serving a broken app.
 // A development build (\`next build --debug-prerender\`) stops here too, unless debugged locally
 // (ALLOW_DEVELOPMENT_BUILD=1 with BETTER_AUTH_URL on http://localhost).
-// Under next dev it stops unless the dev server listens on loopback only, and holds the loopback address Next isn't
-// on so another local process can't take it (lib/dev-loopback).
+// Under next dev it stops when the app's URL isn't on localhost.
 // In development it says which OAuth callback URLs to allow when the dev server isn't on BETTER_AUTH_URL's port.
-// It also says when emails go to this log (no RESEND_API_KEY).
+// It also says when emails go to this log, or nowhere (no RESEND_API_KEY).
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
-    const { assertAuthEnv, devOAuthNotice, isDevelopmentBuild } = await import("./lib/auth-env");
+    const { assertAuthEnv, devOAuthNotice, isDevelopmentBuild, mayWriteLinks } = await import("./lib/auth-env");
     const { enabledProviders } = await import("./lib/oauth");
     const { emailNotice } = await import("./lib/email/send-email");
     try {
@@ -6856,15 +7083,6 @@ export async function register() {
       console.error(error instanceof Error ? error.message : error);
       process.exit(1);
     }
-    // next dev: loopback only, and the other loopback address (::1 or 127.0.0.1) held and forwarded (lib/dev-loopback).
-    if (process.env.__NEXT_DEV_SERVER === "1") {
-      const { devLoopbackProblem } = await import("./lib/dev-loopback");
-      const problem = await devLoopbackProblem(Number(process.env.PORT));
-      if (problem) {
-        console.error(problem);
-        process.exit(1);
-      }
-    }
     if (isDevelopmentBuild()) {
       console.warn(
         "ALLOW_DEVELOPMENT_BUILD=1: serving a development build, production auth checks off. Never deploy it.",
@@ -6872,10 +7090,10 @@ export async function register() {
     }
     const notice = devOAuthNotice(enabledProviders());
     if (notice) console.info(notice);
-    // Without RESEND_API_KEY verification links go to this log: said once at startup, loudly in production.
-    const production = process.env.NODE_ENV === "production";
-    const email = emailNotice(process.env, production);
-    if (email) (production ? console.warn : console.info)(email);
+    // Without RESEND_API_KEY emails go to this log on your machine, and nowhere once deployed: said once at startup.
+    const printed = mayWriteLinks();
+    const email = emailNotice(process.env, printed);
+    if (email) (printed ? console.info : console.warn)(email);
   }
 }
 ",
@@ -6885,7 +7103,7 @@ export async function register() {
 export const authClient = createAuthClient();
 ",
   "src/lib/auth-env.test.ts": "import { afterEach, describe, expect, it, vi } from "vitest";
-import { assertAuthEnv, authEnvProblems, mayWriteResetLink } from "./auth-env";
+import { assertAuthEnv, authEnvProblems, mayWriteLinks } from "./auth-env";
 
 // The checks that stop a production server from starting with unsafe auth settings (src/instrumentation.ts runs them).
 // Keep these passing when you change auth-env.ts: each one is a way to deploy an app anyone can break into.
@@ -6899,7 +7117,7 @@ const DEPLOYED = {
 };
 
 describe("authEnvProblems", () => {
-  // Without RESEND_API_KEY verification links go to the log (a warning at startup, not a refusal).
+  // Without RESEND_API_KEY a deployed app sends no email (a warning at startup, not a refusal).
   it("refuses a Resend key without a usable EMAIL_FROM, and accepts no key at all", () => {
     expect(authEnvProblems({ ...DEPLOYED, RESEND_API_KEY: "re_x" })).toEqual([expect.stringContaining("EMAIL_FROM")]);
     expect(authEnvProblems({ ...DEPLOYED, RESEND_API_KEY: "re_x", EMAIL_FROM: "hello@app.example.com" })).toEqual([]);
@@ -6942,8 +7160,8 @@ describe("authEnvProblems", () => {
   });
 });
 
-// A reset link in a deployed app's log hands any account to whoever reads the logs.
-describe("mayWriteResetLink", () => {
+// In a deployed app's log, a reset link hands any account to whoever reads it, and a verification link an address.
+describe("mayWriteLinks", () => {
   it.each([
     ["deployed without an email provider", DEPLOYED, true, false],
     ["deployed with one", { ...DEPLOYED, RESEND_API_KEY: "re_x" }, true, true],
@@ -6959,7 +7177,7 @@ describe("mayWriteResetLink", () => {
     ["next dev", { ...DEPLOYED, NODE_ENV: "development" as const }, false, true],
     ["a production build started with another NODE_ENV", { ...DEPLOYED, NODE_ENV: "test" as const }, true, false],
   ])("%s", (_case, env, production, expected) => {
-    expect(mayWriteResetLink(env, production)).toBe(expected);
+    expect(mayWriteLinks(env, production)).toBe(expected);
   });
 });
 
@@ -7037,10 +7255,11 @@ function isLocalURL(value: string | undefined): boolean {
 }
 
 /**
- * Whether a password reset link may go out: by email, or to the log of a server on your own machine. In the log of a
- * deployed app, anyone who reads the logs could ask for a reset of any account and take it over.
+ * Whether verification and reset links may go out: by email, or to the log of a server on your own machine. In the log of
+ * a deployed app, anyone who reads the logs could take over any account with a reset, or verify one with an address that
+ * isn't theirs.
  */
-export function mayWriteResetLink(
+export function mayWriteLinks(
   env: NodeJS.ProcessEnv = process.env,
   // Written out: Next fixes it at build time, so NODE_ENV=staging on a production build doesn't turn printing on.
   production: boolean = process.env.NODE_ENV === "production",
@@ -7139,7 +7358,7 @@ export function authEnvProblems(env: NodeJS.ProcessEnv = process.env): string[] 
 
 /**
  * A development build served outside \`next dev\` (\`next build --debug-prerender\`, or experimental.allowDevelopmentBuild):
- * its code reads NODE_ENV "development", so rate limiting, origin checks and the checks below are off. All three values
+ * its code reads NODE_ENV "development", so rate limiting and the checks below are off. All three values
  * are inlined at build time: Next defines __NEXT_DEV_SERVER as "1" only for \`next dev\`, "" in every build, and
  * NEXT_RUNTIME ("nodejs" or "edge") in every server bundle. Without NEXT_RUNTIME this is code running outside Next (a
  * tsx script, your own tests with NODE_ENV=development), not a build. The build test catches a dropped __NEXT_DEV_SERVER,
@@ -7166,7 +7385,7 @@ function developmentBuildAllowed(env: NodeJS.ProcessEnv): boolean {
  * reads "development", whatever the environment says when the server starts.
  */
 export function assertAuthEnv(env: NodeJS.ProcessEnv = process.env): void {
-  // \`next dev\` has rate limiting, origin checks and the checks below off: on a public URL it is an unguarded server.
+  // \`next dev\` has rate limiting and the production checks below off: on a public URL it is an unguarded server.
   // Every variable Better Auth takes its base URL from counts, not only BETTER_AUTH_URL.
   const baseURL = configuredBaseURL(env);
   if (process.env.__NEXT_DEV_SERVER === "1" && baseURL && !isLocalHost(baseURL)) {
@@ -7175,7 +7394,7 @@ export function assertAuthEnv(env: NodeJS.ProcessEnv = process.env): void {
     );
   }
   if (process.env.__NEXT_DEV_SERVER === "1" && env.BETTER_AUTH_TRUSTED_ORIGINS?.trim()) {
-    // Better Auth trusts these in every mode: under next dev they'd let a tunnel's page sign in.
+    // Better Auth trusts these in every mode: refused here as in production, not only once deployed.
     throw new Error(\`next dev: \${originProblems(env).join(" ")}\`);
   }
   if (isDevelopmentBuild()) {
@@ -7187,39 +7406,6 @@ export function assertAuthEnv(env: NodeJS.ProcessEnv = process.env): void {
   if (process.env.NODE_ENV !== "production") return;
   const problems = authEnvProblems(env);
   if (problems.length > 0) throw new Error(\`Auth can't run in production:\\n- \${problems.join("\\n- ")}\`);
-}
-
-/** 127.0.0.0/8, ::1 and their IPv4-mapped form: a connection from this machine. */
-function isLoopback(address: string): boolean {
-  const ip = address.trim().replace(/^::ffff:/i, "");
-  return ip === "::1" || /^127\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$/.test(ip);
-}
-
-// Client-IP headers that only a proxy, CDN or tunnel sets (Next fills x-forwarded-* itself, so those are read by value).
-const PROXY_HEADERS = ["forwarded", "x-real-ip", "cf-connecting-ip", "true-client-ip", "fly-client-ip"];
-
-/**
- * Under next dev (rate limiting and the production checks off), why an auth request must not be served: it came through
- * an HTTP proxy or tunnel (cloudflared, ngrok http, VS Code port forwarding), which keeps BETTER_AUTH_URL on localhost,
- * so assertAuthEnv can't see it; the request can. Next sets x-forwarded-host to the Host and x-forwarded-for to the
- * socket's address when they are missing, and keeps a client's own: these headers only catch proxies that add them.
- * The network itself is kept out by the socket: instrumentation stops next dev unless it listens on loopback only
- * (lib/dev-loopback). A raw TCP tunnel (ssh -R, ngrok tcp) arrives on loopback and can't be told apart: never point one
- * at the dev server.
- */
-export function devRequestProblem(request: Request): string | undefined {
-  if (process.env.__NEXT_DEV_SERVER !== "1") return undefined;
-  const { headers } = request;
-  const hosts = [headers.get("host") ?? "", headers.get("x-forwarded-host") ?? headers.get("host") ?? ""];
-  const forwardedFor = (headers.get("x-forwarded-for") ?? "").split(",").filter((hop) => hop.trim() !== "");
-  // Next always fills in at least the socket's address: none means a client sent an empty header to hide it.
-  const local =
-    hosts.every((host) => isLocalHost(\`http://\${host}\`)) &&
-    forwardedFor.length > 0 &&
-    forwardedFor.every(isLoopback) &&
-    !PROXY_HEADERS.some((name) => headers.has(name));
-  if (local) return undefined;
-  return "next dev serves auth only to a browser on this machine (rate limiting and the production checks are off): this request came through the network, a proxy or a tunnel. Use next build and next start to serve others.";
 }
 
 // What the CLI writes in .env. Only these follow the dev server's port: a value someone changed (another port for
@@ -7326,10 +7512,16 @@ export function cappedSession(session: SessionData): { data: { userAgent?: strin
   return { data: { userAgent: cut(userAgent, USER_AGENT_MAX) } };
 }
 
-/** Sign-up and update-user: the first field over its limit, as the 422 message, or undefined. */
+/**
+ * Sign-up and update-user: the first field that isn't text or is over its limit, as the 422 message, or undefined.
+ * Better Auth checks no type on update-user: an object would reach the database. \`image: null\` removes the image.
+ */
 export function profileProblem(path: string, body: unknown): string | undefined {
   if (!PROFILE_PATHS.has(path) || typeof body !== "object" || body === null) return undefined;
   const fields = body as Record<string, unknown>;
+  if (fields.name !== undefined && typeof fields.name !== "string") return "name must be text.";
+  if (fields.image !== undefined && fields.image !== null && typeof fields.image !== "string")
+    return "image must be text.";
   for (const [field, max] of Object.entries(PROFILE_LIMITS)) {
     const value = fields[field];
     if (typeof value === "string" && value.length > max) return \`\${field} is longer than \${max} characters.\`;
@@ -7438,14 +7630,17 @@ import { nextCookies } from "better-auth/next-js";
 import { after } from "next/server";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
-import { assertAuthEnv, devBaseURL, list, mayWriteResetLink } from "./auth-env";
+import { assertAuthEnv, devBaseURL, list, mayWriteLinks } from "./auth-env";
 import { cappedProfile, cappedSession, oauthStartProblem, profileProblem, withoutIdToken } from "./auth-hooks";
 import { onlyAuthEndpoints } from "./auth-rate-limit";
 import { type CapAdapter, type EmailKind, emailCaps, sendQueue } from "./email/email-limits";
-import { passwordResetEmail } from "./email/password-reset-email";
+import { passwordResetEmail, resetLink } from "./email/password-reset-email";
 import { type Email, sendEmail } from "./email/send-email";
 import { verificationEmail } from "./email/verification-email";
-import { socialProviders } from "./oauth";
+import { socialProviders, unverifiedProfile } from "./oauth";
+import { dropExpiredAccount, sweepExpiredAccounts } from "./unverified-accounts";
+import { VERIFICATION_HEADER, verificationLink } from "./verification-link";
+import { linkClaims, verifyOnSignIn } from "./verify-on-sign-in";
 
 // Where src/app/api/auth/[...all]/route.ts serves Better Auth (its default, pinned: the rate-limit rule reads it).
 const BASE_PATH = "/api/auth";
@@ -7459,18 +7654,44 @@ let providerIds: () => Promise<string[]> = async () => [];
 const countAuthEndpoints = onlyAuthEndpoints(() => endpoints, { basePath: BASE_PATH, providers: () => providerIds() });
 
 // Better Auth stores what these requests send (auth-hooks.ts): refused above the limits (422), before any write.
-// Sign-up and profile updates: name, image URL and email. Starting an OAuth flow, stored for 10 minutes: no
+// Sign-up and profile updates: name and image URL (text only) and email. Starting an OAuth flow, stored for 10 minutes: no
 // additionalData, a small body.
-const requestLimits = createAuthMiddleware(async (ctx) => {
-  const problem = profileProblem(ctx.path, ctx.body) ?? oauthStartProblem(ctx.path, ctx.body);
+function requestLimits(path: string, body: unknown) {
+  const problem = profileProblem(path, body) ?? oauthStartProblem(path, body);
   if (problem) throw new APIError("UNPROCESSABLE_ENTITY", { message: problem });
+}
+
+// The requests that look an account up by its email: one nobody verified in 24 hours is deleted first
+// (src/lib/unverified-accounts.ts). GitHub and Google sign-ins do it once they know the email (socialProviders below).
+const EMAIL_PATHS = new Set([
+  "/sign-up/email",
+  "/sign-in/email",
+  "/send-verification-email",
+  "/request-password-reset",
+]);
+
+const beforeRequest = createAuthMiddleware(async (ctx) => {
+  requestLimits(ctx.path, ctx.body);
+  if (!EMAIL_PATHS.has(ctx.path)) return;
+  // From an emailed link: with the right password too, the email is verified and the sign-in goes on.
+  const token = ctx.path === "/sign-in/email" ? ctx.headers?.get(VERIFICATION_HEADER) : undefined;
+  if (token) await verifyOnSignIn(ctx.context, token, ctx.body);
+  await dropExpiredAccount(ctx.body?.email);
+  if (ctx.path === "/sign-up/email") after(sweepExpiredAccounts);
 });
 
 // Emails: a few at a time, the rest wait (or are dropped past 100): src/lib/email/email-limits.ts.
 const emailQueue = sendQueue({ concurrency: 5, maxPending: 100 });
 
-/** Sends it unless the per-address or total limit is reached. Runs after the response; logs, never throws. */
+/**
+ * Sends it unless the per-address or total limit is reached, or its link would be printed to a deployed app's log
+ * (src/lib/auth-env.ts). Runs after the response; logs, never throws.
+ */
 async function mail(kind: EmailKind, email: Email) {
+  if (!mayWriteLinks()) {
+    console.error("Email not sent: set RESEND_API_KEY and EMAIL_FROM (README, Email).");
+    return;
+  }
   try {
     // The counters live in Better Auth's rate_limit table (its adapter: Postgres or SQLite alike).
     const { adapter } = await getAuth().$context;
@@ -7482,12 +7703,6 @@ async function mail(kind: EmailKind, email: Email) {
   } catch (error) {
     console.error(\`Email not sent: \${error instanceof Error ? error.message : String(error)}\`);
   }
-}
-
-/** Mails a reset link, unless it would be printed to a deployed app's log (src/lib/auth-env.ts). */
-async function mailPasswordReset(email: string, url: string) {
-  if (mayWriteResetLink()) return mail("password-reset", passwordResetEmail(email, url));
-  console.error("Password reset email not sent: set RESEND_API_KEY and EMAIL_FROM (README, Email).");
 }
 
 /**
@@ -7539,7 +7754,7 @@ function createAuth() {
       requireEmailVerification: true,
       // Sent after the response, like the verification link below: the answer is the same for an unknown address.
       sendResetPassword: async ({ user, url }) => {
-        after(() => mailPasswordReset(user.email, url));
+        after(() => mail("password-reset", passwordResetEmail(user.email, resetLink(url))));
       },
       // Whoever knew the old password is signed out everywhere.
       revokeSessionsOnPasswordReset: true,
@@ -7552,17 +7767,21 @@ function createAuth() {
     emailVerification: {
       // Sent after the response (after()): the sign-up and resend answers never wait on, and can't be timed against,
       // the limits or the mail provider, and a skipped email answers like a sent one.
-      sendVerificationEmail: async ({ user, url }) => {
-        after(() => mail("verification", verificationEmail(user.email, url)));
+      // The link opens the sign-in page: it verifies only together with the password (src/lib/verify-on-sign-in.ts).
+      sendVerificationEmail: async ({ user, url, token }) => {
+        after(() => mail("verification", verificationEmail(user.email, verificationLink(url, token))));
       },
-      // The link only verifies: it lands on /sign-in?verified=1 and the user signs in. A link that signed in would let
-      // someone send you theirs and have you working in their account without noticing.
-      autoSignInAfterVerification: false,
       // An unverified sign-in only answers 403: new links come from the resend button (limited below).
       sendOnSignIn: false,
     },
+    // Better Auth's own endpoint for the link verifies with the token alone: off, or whoever registered your address
+    // with their password would get a verified account as soon as you open the link. (Its changeEmail option uses the
+    // same endpoint: turning that on needs another answer to this.)
+    disabledPaths: ["/verify-email"],
     // GitHub/Google, each only when its client ID and secret are set (src/lib/oauth.ts).
-    socialProviders: socialProviders(),
+    socialProviders: socialProviders(dropExpiredAccount),
+    // A new GitHub/Google account only with an email the provider verified (src/lib/oauth.ts).
+    user: { validateUserInfo: unverifiedProfile },
     // A GitHub/Google sign-in is linked to an email/password account only once that account's email is verified:
     // otherwise whoever registered someone else's email with a password would get their account. Better Auth's
     // default, pinned.
@@ -7590,18 +7809,20 @@ function createAuth() {
     rateLimit: {
       enabled: process.env.NODE_ENV === "production",
       storage: "database",
-      // The first matching rule applies. Verification and reset links mail whoever owns the address, so at most 3 of
-      // each per 10 minutes per client (Better Auth's own default: 3 per minute).
+      // The first matching rule applies. These three mail whoever owns the address, so per client and 10 minutes at most
+      // 3 new links of each kind (Better Auth's own default: 3 per minute) and 5 sign-ups (its default, 3 per 10 seconds,
+      // is 180). People behind one IP share them: raise the sign-ups for an office or a classroom.
       customRules: {
+        "/sign-up/email": { window: 600, max: 5 },
         "/send-verification-email": { window: 600, max: 3 },
         "/request-password-reset": { window: 600, max: 3 },
         "/**": countAuthEndpoints,
       },
     },
     advanced: {
-      // Origin/CSRF checks and the callbackURL allow-list on in every production build: Better Auth's own default
-      // turns them off when TEST is set or NODE_ENV is "test" at runtime, which \`next start\` and server.js accept.
-      disableOriginCheck: process.env.NODE_ENV === "production" ? false : undefined,
+      // Origin/CSRF checks and the callbackURL allow-list always on: Better Auth's own default turns them off when TEST
+      // is set or NODE_ENV is "test" at runtime, which \`next start\`, server.js and \`next dev\` accept.
+      disableOriginCheck: false,
       // Rate limiting keys on the client IP. Which header holds it depends on what is in front of the app:
       // see "Deploying" in the README (src/lib/auth-env.ts checks both values in production).
       ipAddress: {
@@ -7612,7 +7833,7 @@ function createAuth() {
         ipv6Subnet: 48,
       },
     },
-    hooks: { before: requestLimits },
+    hooks: { before: beforeRequest },
     // Keep last: lets Server Actions set the session cookie.
     plugins: [nextCookies()],
   });
@@ -7633,6 +7854,17 @@ let instance: Auth | undefined;
 export function getAuth(): Auth {
   instance ??= createAuth();
   return instance;
+}
+
+/**
+ * The token of a verification link (/sign-in?verify=...) while it works, or undefined: for the sign-in page. It stops
+ * working after an hour, and when its account is deleted (src/lib/unverified-accounts.ts).
+ */
+export async function workingLinkToken(token: unknown): Promise<string | undefined> {
+  if (typeof token !== "string") return undefined;
+  const { secret, internalAdapter } = await getAuth().$context;
+  const claims = await linkClaims(token, secret);
+  return claims && (await internalAdapter.findUserById(claims.userId)) ? token : undefined;
 }
 ",
   "src/lib/body-limit.ts": "/** Largest request body Better Auth is given, in bytes: its own requests are well under 2 KB. */
@@ -7669,117 +7901,6 @@ export async function withBodyLimit(request: Request, max: number): Promise<Requ
   headers.delete("transfer-encoding");
   headers.set("content-length", String(size));
   return new Request(request.url, { method: request.method, headers, body });
-}
-",
-  "src/lib/dev-loopback.ts": "// With auth, \`next dev\` (rate limiting and the production checks off) must stay on this machine. Under next dev,
-// instrumentation calls this with Next's port. Next must listen on loopback only (not -H 0.0.0.0, a network address or
-// plain \`next dev\`, which takes every interface), or dev stops. \`next dev -H localhost\` listens on one loopback address
-// (::1 or 127.0.0.1, whichever localhost resolves to first); the other stays free on the same port, and any local
-// process could take it: a browser that resolves localhost there would send it OAuth callbacks and verification links.
-// This takes that address itself and forwards it to Next, or stops dev when another process already has it.
-import { subscribe, unsubscribe } from "node:diagnostics_channel";
-import { connect, createServer, type Server, type Socket } from "node:net";
-
-const LOOPBACKS = ["127.0.0.1", "::1"] as const;
-const PROBE_MS = 2000;
-
-const unmapped = (address: string | undefined) => address?.replace(/^::ffff:/i, "");
-
-/**
- * Connects to address:port. If a server in this process accepts it (Next's own), resolves with the address that server
- * listens on ("::" for every interface); otherwise (another process, or nobody) with undefined.
- */
-function listenAddressHere(address: string, port: number): Promise<string | undefined> {
-  return new Promise((resolve) => {
-    // Connections a server in this process accepted on \`port\`, by the client's port: their client and listen addresses.
-    const accepted = new Map<number, { from?: string; listen?: string }>();
-    const client = connect({ host: address, port });
-    let settled = false;
-    const finish = (listen: string | undefined) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      unsubscribe("net.server.socket", onAccept);
-      client.destroy();
-      resolve(listen);
-    };
-    const check = () => {
-      const match = client.localPort === undefined ? undefined : accepted.get(client.localPort);
-      if (match && match.from === unmapped(client.localAddress)) finish(match.listen ?? "unknown");
-    };
-    // Published when a server in this process accepts a connection; the socket's addresses are set right after.
-    const onAccept = (message: unknown) => {
-      const { socket } = message as { socket: Socket & { server?: Server } };
-      setImmediate(() => {
-        if (socket.localPort !== port || socket.remotePort === undefined) return;
-        const listening = socket.server?.address();
-        accepted.set(socket.remotePort, {
-          from: unmapped(socket.remoteAddress),
-          listen: typeof listening === "object" && listening !== null ? listening.address : undefined,
-        });
-        check();
-      });
-    };
-    subscribe("net.server.socket", onAccept);
-    const timer = setTimeout(() => finish(undefined), PROBE_MS);
-    client.on("connect", check);
-    client.on("error", () => finish(undefined));
-  });
-}
-
-/** Listens on address:port and pipes every connection to target:port. Resolves with the listen error code, if any. */
-function forward(address: string, target: string, port: number): Promise<string | undefined> {
-  const server = createServer((socket) => {
-    const upstream = connect({ host: target, port });
-    socket.pipe(upstream).pipe(socket);
-    socket.on("error", () => upstream.destroy());
-    upstream.on("error", () => socket.destroy());
-    socket.on("close", () => upstream.destroy());
-    upstream.on("close", () => socket.destroy());
-  });
-  return new Promise((resolve) => {
-    server.once("error", (error: NodeJS.ErrnoException) => resolve(error.code ?? error.message));
-    server.listen({ host: address, port, exclusive: true }, () => {
-      server.unref();
-      resolve(undefined);
-    });
-  });
-}
-
-const outsideMessage = (where: string) =>
-  \`next dev listens beyond this machine (\${where}): with auth, rate limiting and the production checks are off, so \` +
-  "anyone who reaches it could use sign-in and sign-up. Run \`dev\` as generated (next dev -H localhost); to try the " +
-  "app from another device, use a production build (next build, then next start).";
-
-/**
- * Under next dev on \`port\`: why dev must stop (Next reachable beyond loopback, or another process on the loopback
- * address Next isn't on). Otherwise holds that address, forwarding it to Next, and returns undefined.
- */
-export async function devLoopbackProblem(port: number): Promise<string | undefined> {
-  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
-    return \`next dev: PORT is \${port}, not a port: can't check that the dev server stays on this machine.\`;
-  }
-  const listens = await Promise.all(LOOPBACKS.map((address) => listenAddressHere(address, port)));
-  const outside = listens.find((listen) => listen !== undefined && !(LOOPBACKS as readonly string[]).includes(listen));
-  if (outside !== undefined) {
-    return outsideMessage(outside === "::" || outside === "0.0.0.0" ? "every interface" : outside);
-  }
-  const target = LOOPBACKS.find((_, index) => listens[index] !== undefined);
-  // Neither loopback address leads here: Next listens on a network address only (-H 192.168.…).
-  if (target === undefined) return outsideMessage("not on localhost");
-  for (const [index, address] of LOOPBACKS.entries()) {
-    if (listens[index] !== undefined) continue;
-    const code = await forward(address, target, port);
-    // No IPv6 loopback on this machine (EADDRNOTAVAIL, EAFNOSUPPORT): nobody can take it either.
-    if (code === "EADDRINUSE") {
-      const shown = address.includes(":") ? \`[\${address}]\` : address;
-      return (
-        \`next dev: another process is listening on \${shown}:\${port}, where localhost can lead too: OAuth callbacks \` +
-        "and verification links could reach it. Stop it, or start dev on another port (--port)."
-      );
-    }
-  }
-  return undefined;
 }
 ",
   "src/lib/email/email-limits.test.ts": "import { describe, expect, it } from "vitest";
@@ -7826,7 +7947,9 @@ describe("emailCaps", () => {
     for (let i = 0; i < 5; i++) sent.push(await caps.allow("verification", "ada@example.com"));
     expect(sent).toEqual([true, true, true, false, false]);
     expect(await caps.allow("verification", "bob@example.com")).toBe(true);
-    now += 10 * 60_000;
+    now += 10 * 60_000 - 1;
+    expect(await caps.allow("verification", "ada@example.com")).toBe(false);
+    now += 1;
     expect(await caps.allow("verification", "ada@example.com")).toBe(true);
   });
 
@@ -7847,12 +7970,56 @@ describe("emailCaps", () => {
     expect(resets).toEqual([true, true, true, false]);
   });
 
-  it("stops every email once the app sent 30 in 10 minutes, whatever the addresses", async () => {
+  it("stops verification links once the app sent 30 in 10 minutes, whatever the addresses", async () => {
     const caps = emailCaps(memoryAdapter(), () => 0);
     const sent = [];
     for (let i = 0; i < 32; i++) sent.push(await caps.allow("verification", \`user\${i}@example.com\`));
     expect(sent.filter(Boolean)).toHaveLength(30);
     expect(sent.slice(30)).toEqual([false, false]);
+    expect(await caps.allow("password-reset", "user0@example.com")).toBe(true);
+  });
+
+  it("starts over every 10 minutes: steady sign-ups never add up to the limit", async () => {
+    let now = 1_000_000;
+    const caps = emailCaps(memoryAdapter(), () => now);
+    const sent = [];
+    for (let i = 0; i < 90; i++) {
+      sent.push(await caps.allow("verification", \`user\${i}@example.com\`));
+      now += 60_000; // One a minute: 10 in any 10 minutes.
+    }
+    expect(sent.every(Boolean)).toBe(true);
+  });
+
+  // A total here would let anyone stop everyone's resets, by asking for some for accounts of their own.
+  it("has no total for password resets: only the limit per address", async () => {
+    const caps = emailCaps(memoryAdapter(), () => 0);
+    const sent = [];
+    for (let i = 0; i < 40; i++) sent.push(await caps.allow("password-reset", \`user\${i}@example.com\`));
+    expect(sent.every(Boolean)).toBe(true);
+    expect(await caps.allow("verification", "ada@example.com")).toBe(true);
+  });
+});
+
+describe("emailCaps under load", () => {
+  it("holds the limit for requests that arrive together, in a new window and after one", async () => {
+    let now = 0;
+    const caps = emailCaps(memoryAdapter(), () => now);
+    const burst = async () => {
+      const all = Array.from({ length: 6 }, () => caps.allow("password-reset", "ada@example.com"));
+      return (await Promise.all(all)).filter(Boolean).length;
+    };
+    expect(await burst()).toBe(3);
+    now = 10 * 60_000;
+    expect(await burst()).toBe(3);
+  });
+
+  it("refuses when the counter keeps changing under it", async () => {
+    const contended: CapAdapter = {
+      ...memoryAdapter(),
+      findMany: async () => [{ key: "k", count: 0, lastRequest: 0 }],
+      incrementOne: async () => null,
+    };
+    expect(await emailCaps(contended, () => 10 * 60_000).allow("password-reset", "ada@example.com")).toBe(false);
   });
 });
 
@@ -7908,12 +8075,16 @@ describe("sendQueue", () => {
  * (src/lib/auth.ts): a skipped email answers exactly like a sent one.
  */
 
-/** Per address and kind: what the resend button allows. For everyone together: generous for real sign-ups, small for abuse. */
+/**
+ * One address: what the resend button allows, for each kind of email. \`total\`: verification links to everyone together,
+ * generous for real sign-ups and small for abuse, since addresses to sign up with are free to make up.
+ */
 export const EMAIL_LIMITS = { perAddress: 3, total: 30, windowMs: 10 * 60_000 } as const;
 
 /**
- * Counted apart: anyone can have verification links sent to an unverified address, which must not use up the reset link
- * its owner asks for.
+ * Counted apart: anyone can have verification links sent, by signing up or to an unverified address, and that must not
+ * use up the reset links owners ask for. Reset links have no total: they only go to accounts that exist, and with one
+ * anybody could stop everyone's resets by asking for some for accounts of their own.
  */
 export type EmailKind = "verification" | "password-reset";
 
@@ -7936,11 +8107,13 @@ const MODEL = "rateLimit";
 /** Better Auth deletes rate_limit rows idle longer than its longest window (10 minutes): the same window here. */
 const addressKey = (kind: EmailKind, email: string) =>
   \`email-cap:\${kind}:\${createHash("sha256").update(email.trim().toLowerCase()).digest("hex")}\`;
-const TOTAL_KEY = "email-cap:total";
+const TOTAL_KEY = "email-cap:total:verification";
 
 /**
- * Counters in the rate_limit table, updated the way Better Auth's own limiter does (create, or reset after the
- * window, or add one while under the limit, each a single conditional write), so they hold across instances.
+ * Counters in the rate_limit table: create, or reset after the window, or add one while under the limit, each a single
+ * conditional write, so they hold across instances. \`lastRequest\` is when the window started, not the last email
+ * (Better Auth's own limiter moves it each time): otherwise 30 sign-ups an hour would reach a limit of 30 in 10 minutes.
+ * Windows are fixed, so around the end of one, the last emails of it and the first of the next can go out together.
  * Addresses are stored as hashes.
  */
 export function emailCaps(adapter: CapAdapter, clock: () => number = Date.now) {
@@ -7981,7 +8154,6 @@ export function emailCaps(adapter: CapAdapter, clock: () => number = Date.now) {
         { field: "count", operator: "lt", value: max },
       ],
       increment: { count: 1 },
-      set: { lastRequest: now },
     });
     return Boolean(counted);
   };
@@ -7989,7 +8161,8 @@ export function emailCaps(adapter: CapAdapter, clock: () => number = Date.now) {
   return {
     /** Whether an email of this kind to \`email\` may go out now; counts it if so. */
     allow: async (kind: EmailKind, email: string) =>
-      (await consume(addressKey(kind, email), EMAIL_LIMITS.perAddress)) && consume(TOTAL_KEY, EMAIL_LIMITS.total),
+      (await consume(addressKey(kind, email), EMAIL_LIMITS.perAddress)) &&
+      (kind === "password-reset" || consume(TOTAL_KEY, EMAIL_LIMITS.total)),
   };
 }
 
@@ -8059,6 +8232,20 @@ export function linkEmail({ to, subject, intro, url, outro }: LinkEmail): Email 
   "src/lib/email/password-reset-email.ts": "import { linkEmail } from "./link-email";
 import type { Email } from "./send-email";
 
+/** Where a reset link lands: this page with ?token=..., or ?error=INVALID_TOKEN when it is expired or used. */
+const RESET_PAGE = "/reset-password";
+
+/**
+ * Better Auth's reset link, always to the app's reset page. Whoever asks for a link can name another page of the app
+ * (redirectTo), or none (an error page): with the limit per address, 3 such requests would leave its owner without a
+ * link that works.
+ */
+export function resetLink(betterAuthUrl: string): string {
+  const link = new URL(betterAuthUrl);
+  link.searchParams.set("callbackURL", RESET_PAGE);
+  return link.href;
+}
+
 /** The "choose a new password" message, sent from /forgot-password. */
 export function passwordResetEmail(to: string, url: string): Email {
   return linkEmail({
@@ -8084,11 +8271,11 @@ import {
 } from "./send-email";
 import { verificationEmail } from "./verification-email";
 
-// How this app sends email (docs/adr in the Defied Forge repo): Resend when RESEND_API_KEY is set, otherwise the
+// How this app sends email: Resend when RESEND_API_KEY is set, otherwise the
 // server log. Keep these passing when you change send-email.ts or add a sender.
 
 const EMAIL: Email = { to: "ada@example.com", subject: "Hello", html: "<p>Hi</p>", text: "Hi" };
-const LINK = "http://localhost:3000/api/auth/verify-email?token=abc.def&callbackURL=%2F";
+const LINK = "http://localhost:3000/sign-in?verify=abc.def";
 
 describe("consoleSender", () => {
   it("prints the whole message, so a link in it can be followed from the log", async () => {
@@ -8151,17 +8338,17 @@ describe("sendEmail", () => {
       sendEmail(verificationEmail("ada@example.com", LINK), failing, (line) => errors.push(line)),
     ).resolves.toBeUndefined();
     expect(errors.join("\\n")).toContain("connection refused");
-    expect(errors.join("\\n")).not.toContain("token=");
+    expect(errors.join("\\n")).not.toContain("verify=");
   });
 });
 
 describe("verificationEmail", () => {
   it("links to the URL in both parts, escaped in the HTML", () => {
-    const url = 'https://app.example.com/api/auth/verify-email?token=a&callbackURL=%2F"><script>';
+    const url = 'https://app.example.com/sign-in?verify=a&next=%2F"><script>';
     const email = verificationEmail("ada@example.com", url);
     expect(email.to).toBe("ada@example.com");
     expect(email.text).toContain(url);
-    expect(email.html).toContain("token=a&amp;callbackURL=%2F&quot;&gt;&lt;script&gt;");
+    expect(email.html).toContain("verify=a&amp;next=%2F&quot;&gt;&lt;script&gt;");
     expect(email.html).not.toContain("<script>");
   });
 });
@@ -8198,20 +8385,24 @@ describe("emailEnvProblems", () => {
 });
 
 describe("emailNotice", () => {
-  it("warns in production when emails only go to the log, since whoever reads it can use the links", () => {
-    expect(emailNotice({}, true)).toMatch(/RESEND_API_KEY/);
-    expect(emailNotice({ RESEND_API_KEY: "re_x", EMAIL_FROM: "hello@app.example.com" }, true)).toBeUndefined();
+  it("says plainly that nobody can verify an address when a deployed app has no provider", () => {
+    expect(emailNotice({}, false)).toMatch(/RESEND_API_KEY isn't set.*no email.*nobody can verify.*sign in.*reset/i);
   });
 
-  it("says where emails go in development", () => {
-    expect(emailNotice({}, false)).toMatch(/log/);
-    expect(emailNotice({ RESEND_API_KEY: "re_x", EMAIL_FROM: "hello@app.example.com" }, false)).toBeUndefined();
+  it("says where the links are when they are printed", () => {
+    expect(emailNotice({}, true)).toMatch(/printed to this log/);
+  });
+
+  it("says nothing when emails are sent", () => {
+    for (const printed of [true, false]) {
+      expect(emailNotice({ RESEND_API_KEY: "re_x", EMAIL_FROM: "hello@app.example.com" }, printed)).toBeUndefined();
+    }
   });
 });
 ",
   "src/lib/email/send-email.ts": "/**
- * How this app sends email. Resend when RESEND_API_KEY is set (one HTTPS request, no SDK), otherwise the server log:
- * fine on your machine, and the fallback in production too (with a warning at startup, src/instrumentation.ts).
+ * How this app sends email. Resend when RESEND_API_KEY is set (one HTTPS request, no SDK), otherwise the server log, on
+ * your machine only: a deployed app without a key sends no link and prints none (mayWriteLinks in src/lib/auth-env.ts).
  * To use another provider, add a sender here and pick it in emailSender().
  */
 
@@ -8284,12 +8475,12 @@ export function emailEnvProblems(env: EmailEnv): string[] {
 /** Whether emails leave this server; without a provider they are printed to its log. */
 export const sendsEmail = (env: EmailEnv = process.env): boolean => resendKey(env) !== "";
 
-/** What src/instrumentation.ts prints at startup about email, if anything. */
-export function emailNotice(env: EmailEnv, production: boolean): string | undefined {
+/** What src/instrumentation.ts prints at startup about email, if anything. \`printed\`: without a key, links go to the log. */
+export function emailNotice(env: EmailEnv, printed: boolean): string | undefined {
   if (resendKey(env)) return undefined;
-  return production
-    ? "RESEND_API_KEY isn't set: verification links are printed to this server log instead of emailed. Anyone who can read the log can use them to verify an address that isn't theirs. Password reset links are printed only when BETTER_AUTH_URL is on localhost, otherwise not sent at all. Set RESEND_API_KEY and EMAIL_FROM (README, Email)."
-    : "Emails (verification and password reset links) are printed to this log: RESEND_API_KEY isn't set.";
+  return printed
+    ? "Emails (verification and password reset links) are printed to this log: RESEND_API_KEY isn't set."
+    : "RESEND_API_KEY isn't set, so no email is sent: nobody can verify an address, so nobody who signs up with a password can sign in, and nobody can reset a password. Set RESEND_API_KEY and EMAIL_FROM (README, Email).";
 }
 ",
   "src/lib/email/verification-email.ts": "import { linkEmail } from "./link-email";
@@ -8300,9 +8491,10 @@ export function verificationEmail(to: string, url: string): Email {
   return linkEmail({
     to,
     subject: "Verify your email address",
-    intro: "Open this link to verify your email address, then sign in:",
+    intro: "Open this link and sign in with your password to verify your email address:",
     url,
-    outro: "The link expires in 1 hour. If you didn't create an account, ignore this email.",
+    outro:
+      "The link expires in 1 hour, and an account that isn't verified within 24 hours is deleted. If you didn't create one, ignore this email.",
   });
 }
 ",
@@ -8336,8 +8528,34 @@ function configured(): Partial<Record<OAuthProvider, Credentials>> {
   return Object.fromEntries(Object.entries(providers).filter(([, value]) => value !== undefined));
 }
 
-/** Better Auth's \`socialProviders\`: only the configured ones. */
-export const socialProviders = configured;
+/**
+ * Better Auth's \`socialProviders\`: only the configured ones. \`beforeLookup\` gets the profile's email before Better Auth
+ * looks for an account with it.
+ */
+export function socialProviders(beforeLookup: (email: unknown) => Promise<void>) {
+  const mapProfileToUser = async (profile: { email?: unknown }) => {
+    await beforeLookup(profile.email);
+    return {}; // Better Auth's own mapping, unchanged.
+  };
+  return Object.fromEntries(Object.entries(configured()).map(([id, base]) => [id, { ...base, mapProfileToUser }]));
+}
+
+/**
+ * Better Auth's \`user.validateUserInfo\`: no new account for a GitHub/Google profile whose email the provider hasn't
+ * verified. Anyone can put your address in theirs: the account would hold it, and their sign-in would still open it
+ * after you took it back with a password reset. Accounts that exist keep signing in; linking has its own check.
+ * A provider that never says "verified" (Spotify) gets no new users this way: exempt it only if you trust its emails.
+ */
+export function unverifiedProfile({
+  user,
+  source,
+}: Readonly<{ user: { emailVerified?: boolean }; source: { method: string; action: string } }>) {
+  if (source.method !== "oauth" || source.action !== "create-user" || user.emailVerified) return undefined;
+  return {
+    error: "email_not_verified",
+    errorDescription: "The account you chose has an unverified email address. Verify it there, then sign in again.",
+  };
+}
 
 /** The providers to offer on the sign-in and sign-up pages. */
 export function enabledProviders(): OAuthProvider[] {
@@ -8345,28 +8563,29 @@ export function enabledProviders(): OAuthProvider[] {
 }
 ",
   "src/lib/sign-in-notice.ts": "/**
- * What the sign-in page says when another page or an emailed link sent you there: a verification link lands on
- * /sign-in?verified=1, with &error=<code> when it failed, a changed password on /sign-in?reset=1.
+ * What the sign-in page says when another page or an emailed link sent you there: a verification link is
+ * /sign-in?verify=<token>, a changed password lands on /sign-in?reset=1.
  */
-export type SignInNotice = "verified" | "expired" | "invalid" | "password-changed";
+export type SignInNotice = "verify" | "link-failed" | "password-changed";
 
 /** A new verification link needs the account's password: signing in offers it (use-inbox-panel.ts). */
 export const SIGN_IN_NOTICE: Readonly<Record<SignInNotice, string>> = {
-  verified: "Your email is verified. Sign in to continue.",
-  expired: "That link has expired. Sign in to get a new one.",
-  invalid: "That link isn't valid. Sign in to get a new one.",
+  // The second sentence is for someone whose address another person registered: that password isn't theirs.
+  verify:
+    "Sign in to verify your email. If your password isn't accepted, choose a new one with “Forgot your password?”: that verifies it too.",
+  "link-failed":
+    "That link has expired or isn't valid. Sign in to get a new one. If it's been more than 24 hours, the account was deleted: sign up again.",
   "password-changed": "Your password is changed and every device is signed out. Sign in with the new one.",
 };
 
-/**
- * Reads the page's query. Anyone can write that URL, so its text is never shown: only Better Auth's code for an
- * expired link is told apart, and every other error is "invalid".
- */
-export function signInNotice(query: Readonly<Record<string, string | string[] | undefined>>): SignInNotice | undefined {
+/** Reads the page's query. Anyone can write that URL, so its text is never shown. \`linkWorks\`: its token was checked. */
+export function signInNotice(
+  query: Readonly<Record<string, string | string[] | undefined>>,
+  linkWorks: boolean,
+): SignInNotice | undefined {
   if (query.reset === "1") return "password-changed";
-  if (query.verified !== "1") return undefined;
-  if (query.error === undefined) return "verified";
-  return query.error === "TOKEN_EXPIRED" ? "expired" : "invalid";
+  if (query.verify === undefined) return undefined;
+  return linkWorks ? "verify" : "link-failed";
 }
 ",
   "src/lib/site.ts": "import packageJson from "../../package.json";
@@ -8374,7 +8593,143 @@ export function signInNotice(query: Readonly<Record<string, string | string[] | 
 /** The project name lives in the repository's package.json only: rename the app there. */
 export const SITE_NAME = packageJson.name;
 ",
+  "src/lib/unverified-accounts.ts": "import { and, eq, exists, lte, ne, notExists, type SQL, sql } from "drizzle-orm";
+import { db } from "@/db";
+import * as schema from "@/db/schema";
+
+/**
+ * An email/password account that nobody verified is deleted after 24 hours: anyone can register an address that isn't
+ * theirs, and until then its owner can neither sign up nor sign in with GitHub or Google (only reset the password).
+ * Never one that was used: no session, and no way in but its password (GitHub can report an unverified email too).
+ * A table of yours that references \`user\` needs onDelete: "cascade", or an account with a row there can't be deleted.
+ */
+const EXPIRES_AFTER_MS = 24 * 60 * 60_000;
+/** Most accounts one sweep deletes: it runs after a sign-up, and must stay short. */
+const SWEEP_MAX = 20;
+
+/** The accounts to delete, among those \`only\` selects. */
+function expired(only?: SQL): SQL | undefined {
+  const { account, session, user } = schema;
+  const accounts = (ofKind: SQL) =>
+    db
+      .select({ id: account.id })
+      .from(account)
+      .where(and(eq(account.userId, user.id), ofKind));
+  return and(
+    only,
+    eq(user.emailVerified, false),
+    lte(user.createdAt, new Date(Date.now() - EXPIRES_AFTER_MS)),
+    exists(accounts(eq(account.providerId, "credential"))),
+    notExists(accounts(ne(account.providerId, "credential"))),
+    notExists(db.select({ id: session.id }).from(session).where(eq(session.userId, user.id))),
+  );
+}
+
+/** One statement checks and deletes: an email verified in the meantime keeps its account. Logged, never thrown. */
+async function deleteExpired(only: SQL): Promise<void> {
+  const { user, verification } = schema;
+  try {
+    // Its password goes with it (the foreign key cascades); its reset links hold the user's id as their value.
+    const deleted = await db.delete(user).where(expired(only)).returning({ id: user.id });
+    for (const { id } of deleted) await db.delete(verification).where(eq(verification.value, id));
+  } catch (error) {
+    logFailure(error);
+  }
+}
+
+function logFailure(error: unknown): void {
+  console.error(\`Unverified account not deleted: \${error instanceof Error ? error.message : String(error)}\`);
+}
+
+/** Deletes the account of \`email\` if it expired. Before anything that looks the address up. */
+export async function dropExpiredAccount(email: unknown): Promise<void> {
+  if (typeof email === "string") await deleteExpired(eq(schema.user.email, email.toLowerCase()));
+}
+
+/**
+ * Deletes a few expired accounts, whatever their address: nobody may ever come back for theirs. One by one and in
+ * random order, so accounts that can't be deleted never keep the others from their turn.
+ */
+export async function sweepExpiredAccounts(): Promise<void> {
+  const { user } = schema;
+  try {
+    const candidates = db.select({ id: user.id }).from(user).where(expired());
+    const found = await candidates.orderBy(sql\`random()\`).limit(SWEEP_MAX);
+    for (const { id } of found) await deleteExpired(eq(user.id, id));
+  } catch (error) {
+    logFailure(error);
+  }
+}
+",
   "src/lib/utils.ts": "export { cn } from "cn"
+",
+  "src/lib/verification-link.ts": "/**
+ * The link that verifies an email leads to the sign-in page, and does nothing by itself: the email is verified when its
+ * account's password is entered there (src/lib/verify-on-sign-in.ts). Shared by the server and the sign-in form.
+ */
+
+/** The request header in which the sign-in form sends the link's token. */
+export const VERIFICATION_HEADER = "x-verification-token";
+
+/** The link to email: /sign-in?verify=<token>, on the origin of the URL Better Auth made for its own endpoint. */
+export function verificationLink(betterAuthUrl: string, token: string): string {
+  const link = new URL("/sign-in", betterAuthUrl);
+  link.searchParams.set("verify", token);
+  return link.href;
+}
+",
+  "src/lib/verify-on-sign-in.ts": "import { verifyJWT } from "better-auth/crypto";
+
+/**
+ * Verifying an email takes two proofs in one request: the emailed link (the mailbox) and the account's password (the
+ * account). The link alone isn't enough, because anyone can register your address with a password of their own: opening
+ * the link would verify an account they can sign in to.
+ */
+
+/** Whose email the link verifies. */
+export type LinkClaims = Readonly<{ email: string; userId: string }>;
+
+/** What verifying needs from Better Auth's context (\`ctx.context\` in a hook). */
+type AuthContext = Readonly<{
+  secret: string;
+  password: { verify: (input: { hash: string; password: string }) => Promise<boolean> };
+  internalAdapter: {
+    findUserByEmail: (
+      email: string,
+      options: { includeAccounts: boolean },
+    ) => Promise<{
+      user: { id: string; emailVerified: boolean };
+      accounts: { providerId: string; password?: string | null }[];
+    } | null>;
+    updateUser: (userId: string, data: { emailVerified: boolean }) => Promise<unknown>;
+  };
+}>;
+
+/** Reads the token of a verification link: undefined when it is forged, expired or made for something else. */
+export async function linkClaims(token: string, secret: string): Promise<LinkClaims | undefined> {
+  const claims = await verifyJWT<Record<string, unknown>>(token, secret);
+  // \`updateTo\`: Better Auth's tokens for changing an address, not for verifying one.
+  if (!claims || claims.updateTo !== undefined) return undefined;
+  const { email, userId } = claims;
+  return typeof email === "string" && typeof userId === "string" ? { email, userId } : undefined;
+}
+
+/**
+ * Runs before a sign-in that carries a link's token: marks the email verified when the token is for that very account
+ * and the password is right. Otherwise it changes nothing, and Better Auth answers the sign-in as it would without it.
+ */
+export async function verifyOnSignIn(context: AuthContext, token: string, body: unknown): Promise<void> {
+  const { email, password } = (body ?? {}) as Record<string, unknown>;
+  if (typeof email !== "string" || typeof password !== "string") return;
+  const claims = await linkClaims(token, context.secret);
+  if (!claims || claims.email !== email.toLowerCase()) return;
+  const found = await context.internalAdapter.findUserByEmail(claims.email, { includeAccounts: true });
+  // The id too: the account may have been deleted, and the address registered again by someone else.
+  if (!found || found.user.id !== claims.userId || found.user.emailVerified) return;
+  const hash = found.accounts.find(({ providerId }) => providerId === "credential")?.password;
+  if (!hash || !(await context.password.verify({ hash, password }))) return;
+  await context.internalAdapter.updateUser(found.user.id, { emailVerified: true });
+}
 ",
   "tsconfig.json": "{
   "compilerOptions": {
@@ -8475,7 +8830,6 @@ exports[`golden: the default stack with shadcn/ui > produces exactly this file l
   "src/lib/auth-rate-limit.ts",
   "src/lib/auth.ts",
   "src/lib/body-limit.ts",
-  "src/lib/dev-loopback.ts",
   "src/lib/email/email-limits.test.ts",
   "src/lib/email/email-limits.ts",
   "src/lib/email/link-email.ts",
@@ -8486,7 +8840,10 @@ exports[`golden: the default stack with shadcn/ui > produces exactly this file l
   "src/lib/oauth.ts",
   "src/lib/sign-in-notice.ts",
   "src/lib/site.ts",
+  "src/lib/unverified-accounts.ts",
   "src/lib/utils.ts",
+  "src/lib/verification-link.ts",
+  "src/lib/verify-on-sign-in.ts",
   "tsconfig.json",
   "vitest.config.ts",
 ]

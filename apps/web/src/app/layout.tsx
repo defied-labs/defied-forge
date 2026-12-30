@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Inter, JetBrains_Mono, Lora } from "next/font/google";
 import "../index.css";
 import Providers from "@/components/providers";
+import { HOME_SEO, SITE_NAME, SITE_URL } from "@/lib/seo";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -20,9 +21,11 @@ const mono = JetBrains_Mono({
   display: "swap",
 });
 
+/** Only the fallback (the 404 page): every page sets its own with `pageMetadata`. */
 export const metadata: Metadata = {
-  title: { default: "Defied Forge", template: "%s · Defied Forge" },
-  description: "Pick your stack once. Defied Forge resolves a validated project config from the CLI or the browser.",
+  metadataBase: new URL(SITE_URL),
+  title: { default: SITE_NAME, template: `%s · ${SITE_NAME}` },
+  description: HOME_SEO.description,
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

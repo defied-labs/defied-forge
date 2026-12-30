@@ -7,7 +7,7 @@ import { sqlScalar } from "./database.js";
 import { startGitHubStub } from "./github-stub.js";
 import { authPost, sessionCookie, waitForPage } from "./http.js";
 import { exitCode, freePort, portIsFree, startNext, stopProcessTree } from "./processes.js";
-import { verificationLink } from "./servers.js";
+import { fromLink, verificationLink } from "./servers.js";
 import { app, authIt, FAKE_GITHUB, FAKE_GOOGLE, MINUTES, PASSWORD } from "./stack.js";
 
 /** `next start` with other settings: callbacks, account linking, startup refusals, client IPs. */
@@ -41,7 +41,7 @@ export function authProductionTests(): void {
 
   // Account squatting: someone signs up with another person's email and never verifies it. When the owner later signs
   // in with GitHub (which says the email is theirs and verified), linking it would hand them the squatter's account,
-  // password included: accountLinking.requireLocalEmailVerified refuses. Once the owner verifies, GitHub links.
+  // password included: accountLinking.requireLocalEmailVerified refuses. Once that account is verified, GitHub links.
   // GitHub itself is a local stub: a preload sends the server's fetches to github.com / api.github.com there.
   authIt(
     "GitHub sign-in doesn't link to an unverified local account with its email; it links once that email is verified",
@@ -104,9 +104,15 @@ export function authProductionTests(): void {
         ]);
         expect(github.requests[0]).toContain("forge-test-client");
 
-        // The owner opens the link in their mailbox; now GitHub may link and sign them in.
-        const opened = await fetch(await verificationLink(email, server.log), { redirect: "manual", headers });
-        expect(opened.status, await opened.clone().text()).toBe(302);
+        // An account whose email was verified, with the emailed link and its password: now GitHub may link to it.
+        const token = fromLink(await verificationLink(email, server.log));
+        const verified = await authPost(
+          serverBase,
+          "sign-in/email",
+          { email, password: PASSWORD },
+          { ...headers, ...token },
+        );
+        expect(verified.status, await verified.clone().text()).toBe(200);
         const linked = await signInWithGitHub();
         expect(linked.status, server.log()).toBe(302);
         expect(linked.location).not.toMatch(/error=/);

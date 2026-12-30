@@ -1,16 +1,17 @@
 ---
 title: forge.json
-description: The format of the file every Forge project carries (version 1), and what Forge promises about it.
+seoTitle: "forge.json reference"
+description: "Reference for forge.json: every field, the JSON Schema for editor completion, and what version 1 guarantees when you regenerate a project."
 ---
 
 `forge.json` sits at the root of every generated project and records the stack it was generated from.
-`forge generate` reads it back and produces the same project again, byte for byte (only the random secret in the
-local `.env` differs).
+With the same CLI version, `forge generate` reads it back and produces the same project again, byte for byte (only the
+random values in the local `.env` differ).
 
 ```json title="forge.json"
 {
   "version": 1,
-  "generator": "@defied/forge-cli@0.1.0",
+  "generator": "@defied/forge-cli@0.2.0",
   "name": "shop",
   "layout": "single",
   "backend": "next",
@@ -27,8 +28,9 @@ local `.env` differs).
 
 | Field | Type | Meaning |
 | --- | --- | --- |
+| `$schema` | string, optional | Address of the [JSON Schema](#json-schema), for editors. Forge ignores it and doesn't copy it into the projects it generates. |
 | `version` | `1` | File format version. Required. |
-| `generator` | string, optional | The CLI package and version that wrote the file. Informational: Forge never reads it back. |
+| `generator` | string, optional | The CLI package and version that wrote the file. When it is another release, `forge generate` says that some files may differ from the original project, and goes on. |
 | `name` | string | Project name: 1–214 characters, lowercase letters, digits, `.`, `_`, `-`, starting with a letter or digit, never a Windows device name. Used as the package name. |
 | `layout`, `backend`, `database`, `auth`, `lint`, `packageManager` | string | One of the values listed in [forge create](/docs/cli/create#stack-options). |
 | `ui` | string, optional | The UI library, as above. Absent means `prism`: files written before the field existed keep their meaning. `forge create` always writes it. |
@@ -42,8 +44,9 @@ Unknown keys are an error, not ignored: a typo can't silently fall back to a def
 ## JSON Schema
 
 The format is published as a JSON Schema (draft 2020-12) at [`/schema/forge-v1.json`](/schema/forge-v1.json), generated from
-the same definition the CLI validates with. Editors use it for completion and validation. The schema covers the fields,
-their values, the name pattern and "no unknown keys"; the cross-field rules are only enforced by the CLI.
+the same definition the CLI validates with. Editors use it for completion and validation: put its address in `$schema`
+(CLI versions up to 0.2.0 refuse that key). The schema covers the fields, their values, the name pattern and "no unknown
+keys"; the cross-field rules are only enforced by the CLI.
 
 ## Versioning
 

@@ -5,9 +5,9 @@ import { describe, expect, it } from "vitest";
 import { workflowProblems } from "./workflow-rules.js";
 
 /**
- * plan/ is private and the repository is public. On 20/12 it turned out plan/ had been published (tag 0.1.0, PR refs):
- * `.gitignore` ended without a newline, so the next appended pattern fused into `plan.release` and matched nothing.
- * These run in every `pnpm test` (CI's ci job included), on the index, so a staged ignored file fails before a commit.
+ * The repository is public and `.gitignore` is all that keeps local files out of it. It must end with a newline and
+ * hold each pattern on a line of its own: text appended to an unfinished last line joins that pattern, and then
+ * neither matches. Checked on git's index, so a staged ignored file fails before it is committed.
  */
 const ROOT = join(import.meta.dirname, "..", "..", "..");
 const gitignore = readFileSync(join(ROOT, ".gitignore"), "utf8");
@@ -57,7 +57,7 @@ describe(".gitignore", () => {
     expect(gitignore.endsWith("\n")).toBe(true);
   });
 
-  it.each(["plan/", ".release/", ".env", ".env*.local"])("ignores %s on a line of its own", (pattern) => {
+  it.each(["plan/", "docs/adr/", ".release/", ".env", ".env*.local"])("ignores %s on a line of its own", (pattern) => {
     expect(lines).toContain(pattern);
   });
 });

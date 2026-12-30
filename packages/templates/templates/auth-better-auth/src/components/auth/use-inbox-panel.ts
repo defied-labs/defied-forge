@@ -9,14 +9,14 @@ const COPY = {
     title: "Check your inbox",
     // Sign-up answers the same when the address already has an account, and mails nothing: said to everyone.
     before: "If",
-    after: " doesn't have an account yet, we sent it a link. Open it to verify your address, then sign in.",
-    hint: "Nothing after a few minutes? Check your spam folder, or sign in: if the address isn't verified yet, you can ask for a new link there.",
+    after: " doesn't have an account yet, we sent it a link. Open it and sign in to verify your address.",
+    hint: "Nothing after a few minutes? Check your spam folder, or sign in: if the address isn't verified yet, you can ask for a new link there. An account not verified within 24 hours is deleted.",
     back: "Use another email",
   },
   unverified: {
     title: "Verify your email",
     before: "You can sign in once you've verified",
-    after: ". Open the link we sent there, or ask for a new one.",
+    after: ". Open the link we sent there and sign in from it, or ask for a new one.",
     hint: "Nothing in your inbox? Check your spam folder.",
     back: "Back to sign in",
   },
@@ -47,8 +47,8 @@ export function useInboxPanel({ email, reason }: PendingEmail) {
 
   return {
     copy,
-    // Never right after a sign-up: the address may have an unverified account someone else made, with their own
-    // password. A new link would have its owner verify that account for them. A refused sign-in proves the password.
+    // Only after a refused sign-in, which proves the password. Right after a sign-up the address may already have an
+    // unverified account someone else made: a link to it is no use without that account's password.
     canResend: reason === "unverified",
     sending: status === "sending",
     message: status === "sent" ? REQUESTED : error,

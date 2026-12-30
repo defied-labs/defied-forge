@@ -2,7 +2,7 @@ import type { Module, NextStep } from "@defied-forge/generator";
 import type { ProjectConfig } from "@defied-forge/stack-config";
 import { TEMPLATE_FILES } from "../generated/files";
 import { PACKAGE_MANAGERS } from "../package-managers";
-import { README_SQLITE } from "../readme";
+import { readmeSqlite } from "../readme";
 import { addonDocker } from "./addons";
 import { authBetterAuth } from "./auth-better-auth";
 import { composeDatabase } from "./db-compose";
@@ -15,14 +15,14 @@ const DATA_DIR = "RUN mkdir -p /app/data && chown 1001:1001 /app/data";
 
 // Runs as root (the build stage's package manager cache lives there), then hands the files to uid 1001.
 const composeService = (
-  pushCommand: string,
+  migrateCommand: string,
   workingDir: string,
-) => `# One-shot: creates/updates the tables before the app starts (development schema sync).
+) => `# One-shot: applies the migrations before the app starts.
 migrate:
   build:
     context: .
     target: build
-${workingDir}  command: ["sh", "-c", "${pushCommand} && chown -R 1001:1001 /app/data"]
+${workingDir}  command: ["sh", "-c", "${migrateCommand} && chown -R 1001:1001 /app/data"]
   environment:
     DATABASE_URL: file:/app/data/app.db
   volumes:
@@ -33,8 +33,8 @@ function slots(config: ProjectConfig): Record<string, string> {
     "home-included": usesDbPackage(config)
       ? '"Drizzle ORM on SQLite (libSQL, packages/db)",'
       : '"Drizzle ORM on SQLite (libSQL, src/db)",',
-    "readme-sections": README_SQLITE(usesDbPackage(config)),
-    gitignore: "# Local SQLite database\nlocal.db*",
+    "readme-sections": readmeSqlite(config),
+    gitignore: "# Local SQLite database and its copies (not source files)\nlocal.db*\n!local.db*.ts\n!local.db*.tsx",
   };
   if (!authBetterAuth.when(config)) fills["schema-exports"] = "export {};";
   const compose = composeDatabase(config);

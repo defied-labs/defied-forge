@@ -3,7 +3,7 @@
  * names only; the generator takes versions from here, so no two modules can disagree.
  *
  * Next/React/Tailwind/TypeScript match what apps/web runs in this monorepo.
- * Bumps go through the nightly matrix before they merge.
+ * Before merging a bump, start the build matrix by hand on its branch.
  */
 export const VERSIONS = {
   next: "16.4.6",

@@ -17,7 +17,7 @@ describe("devBaseURL (generated src/lib/auth-env.ts): OAuth callbacks in develop
     [{ PORT: "3101" }, "http://localhost:3101"],
     [{ PORT: "3101", BETTER_AUTH_URL: "" }, "http://localhost:3101"],
     // A value someone changed stays as written: they know where the browser reaches the app (port forwarding,
-    // docker -p 8080:3000, a TLS proxy on https://localhost, a tunnel such as ngrok).
+    // docker -p 8080:3000, a TLS proxy on https://localhost). assertAuthEnv refuses the public ones under next dev.
     [{ PORT: "3101", BETTER_AUTH_URL: "http://localhost:8080" }, undefined],
     [{ PORT: "3101", BETTER_AUTH_URL: "https://localhost:3000" }, undefined],
     [{ PORT: "3101", BETTER_AUTH_URL: "https://localhost" }, undefined],

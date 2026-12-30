@@ -76,6 +76,17 @@
     -moz-osx-font-smoothing: grayscale;
   }
 
+  /* The builder's fixed command bar (below lg): room for it under the footer, and around the option that has focus. */
+  @media (width < 64rem) {
+    html:has([data-bottom-bar]) {
+      scroll-padding-bottom: 7rem;
+    }
+
+    body:has([data-bottom-bar]) {
+      padding-bottom: 4rem;
+    }
+  }
+
   ::selection {
     background: var(--prism-color-primary);
     color: var(--prism-color-primary-fg);

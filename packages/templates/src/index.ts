@@ -64,7 +64,7 @@ export function generateProject(config: ProjectConfig): GenerateResult {
   });
 }
 
-export { POSTGRES_APP_ROLE_SQL } from "./modules/db-postgres-drizzle";
+export { postgresAppRoleSql } from "./modules/db-postgres-drizzle";
 export { PACKAGE_MANAGERS } from "./package-managers";
 export {
   BUN_VERSION,

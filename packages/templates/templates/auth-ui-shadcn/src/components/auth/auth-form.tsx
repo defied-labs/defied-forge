@@ -12,8 +12,11 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
-export function AuthForm({ mode, providers, notice }: AuthFormProps) {
-  const { copy, error, busy, pendingEmail, lastEmail, emailField, startOver, onSocial, onSubmit } = useAuthForm(mode);
+export function AuthForm({ mode, providers, notice, verificationToken }: AuthFormProps) {
+  const { copy, error, busy, pendingEmail, lastEmail, emailField, startOver, onSocial, onSubmit } = useAuthForm(
+    mode,
+    verificationToken,
+  );
   const invalid = error !== null;
   // Unique per form: a page can hold two (a dialog and the page), and labels and the error must point at their own.
   const id = useId();

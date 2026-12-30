@@ -1,6 +1,7 @@
 import type { Files } from "@defied-forge/generator";
 import type { ProjectConfig, UiLibrary } from "@defied-forge/stack-config";
 import { TEMPLATE_FILES } from "./generated/files";
+import { webPrefix } from "./stack-facts";
 
 /**
  * Per UI library: the files that draw the app. Logic stays in the shared modules (base, auth, the API client);
@@ -22,7 +23,7 @@ export const UI_LAYERS: Readonly<Record<UiLibrary, Readonly<{ app: Files; auth: 
 
 /**
  * Paths in the web app each library's CLI writes (prism sync, shadcn add/init): lint and format tools skip them, so
- * a CLI update never fails your checks. Directories without a trailing slash; any depth (apps/web/... too).
+ * a CLI update never fails your checks. Directories without a trailing slash; relative to the web app's folder.
  */
 export const UI_GENERATED_PATHS: Readonly<Record<UiLibrary, readonly string[]>> = {
   prism: ["src/components/ui", "prism.json"],
@@ -37,12 +38,17 @@ export const UI_GENERATED_PATHS: Readonly<Record<UiLibrary, readonly string[]>> 
   ],
 };
 
+/** The same from the repository's root, for the tools that run there. */
+export const uiGeneratedPaths = (config: ProjectConfig) =>
+  UI_GENERATED_PATHS[config.ui].map((path) => `${webPrefix(config)}${path}`);
+
 /** "Prism's components in `src/components/ui` are excluded (...)": the lint READMEs' last sentence. */
-export const UI_LINT_NOTE: Readonly<Record<UiLibrary, string>> = {
-  prism: "Prism's components in `src/components/ui` are excluded (`prism sync` rewrites them).",
-  shadcn:
-    "shadcn/ui's files (`src/components/ui`, `src/lib/utils.ts`, `src/app/globals.css`, `components.json`,\n`src/hooks/use-mobile.ts`) are excluded: `shadcn add` writes them in its own style.",
-};
+export function uiLintNote(config: ProjectConfig): string {
+  const web = webPrefix(config);
+  return config.ui === "prism"
+    ? `Prism's components in \`${web}src/components/ui\` are excluded (\`prism sync\` rewrites them).`
+    : `shadcn/ui's files (\`${web}src/components/ui\`, \`${web}src/lib/utils.ts\`, \`${web}src/app/globals.css\`,\n\`${web}components.json\`, \`${web}src/hooks/use-mobile.ts\`) are excluded: \`shadcn add\` writes them in its own style.`;
+}
 
 /**
  * The README's UI section. In a Turborepo the library's CLI must run in apps/web: from the root it finds no
@@ -50,5 +56,5 @@ export const UI_LINT_NOTE: Readonly<Record<UiLibrary, string>> = {
  */
 export function readmeUi(config: ProjectConfig, intro: string): string {
   if (config.layout !== "turborepo") return intro;
-  return `${intro}\n\nIn this monorepo the components are in \`apps/web\`: run these commands from there (\`cd apps/web\`).`;
+  return `${intro}\n\nIn this monorepo run these commands from \`apps/web\` (\`cd apps/web\`).`;
 }

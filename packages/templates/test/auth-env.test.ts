@@ -2,16 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { authBetterAuth } from "../src/modules/auth-better-auth";
 import { VERSIONS } from "../src/versions";
 // The generated app's own module (copied verbatim into every auth project), tested as it ships.
-import {
-  assertAuthEnv,
-  authEnvProblems,
-  devRequestProblem,
-  isDevelopmentBuild,
-} from "../templates/auth-better-auth/src/lib/auth-env";
+import { assertAuthEnv, authEnvProblems, isDevelopmentBuild } from "../templates/auth-better-auth/src/lib/auth-env";
 
 const base = {
   BETTER_AUTH_URL: "https://app.example.com",
-  BETTER_AUTH_SECRET: "q3T9vZ1mK8pR2xW7nB4cY6hJ0sL5dF3gA9eU1iO7tMw=", // what the CLI writes: 32 random bytes, base64
+  BETTER_AUTH_SECRET: "q3T9vZ1mK8pR2xW7nB4cY6hJ0sL5dF3gA9eU1iO7tMw", // what the CLI writes: 32 random bytes, base64url
 };
 
 describe("authEnvProblems (generated src/lib/auth-env.ts)", () => {
@@ -189,6 +184,8 @@ describe("x-forwarded-for in AUTH_IP_HEADER (generated src/lib/auth-env.ts)", ()
   it.each([
     { AUTH_IP_HEADER: "x-forwarded-for" },
     { AUTH_IP_HEADER: "X-Forwarded-For" },
+    // A TLS proxy on this machine is still a proxy that appends.
+    { AUTH_IP_HEADER: "x-forwarded-for", BETTER_AUTH_URL: "https://localhost" },
     { AUTH_IP_HEADER: " x-forwarded-for , " },
     // Better Auth falls back to the next header whenever x-real-ip is missing.
     { AUTH_IP_HEADER: "x-real-ip, x-forwarded-for" },
@@ -237,6 +234,14 @@ describe("assertAuthEnv in a production build (generated src/lib/auth-env.ts)", 
     expect(() => assertAuthEnv({ ALLOW_DEVELOPMENT_BUILD: "1", BETTER_AUTH_URL: "http://localhost:3000" })).toThrow(
       /BETTER_AUTH_SECRET/,
     );
+  });
+
+  it.each(["0", "true"])("takes ALLOW_DEVELOPMENT_BUILD=%s for no opt-in", (value) => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("__NEXT_DEV_SERVER", "");
+    vi.stubEnv("NEXT_RUNTIME", "nodejs");
+    const env = { ALLOW_DEVELOPMENT_BUILD: value, BETTER_AUTH_URL: "http://localhost:3000" };
+    expect(() => assertAuthEnv(env)).toThrow(/development build/);
   });
 
   it("refuses ALLOW_DEVELOPMENT_BUILD=1 for a development build with a public BETTER_AUTH_URL", () => {
@@ -304,60 +309,10 @@ describe("assertAuthEnv under next dev (generated src/lib/auth-env.ts)", () => {
     expect(() => assertAuthEnv({ BASE_URL: "/", NUXT_PUBLIC_AUTH_URL: "https://app.example.com" })).toThrow(/next dev/);
     expect(() => assertAuthEnv({ BASE_URL: "/" })).not.toThrow();
   });
-});
 
-// A tunnel (cloudflared, ngrok, ssh -R) or `-H 0.0.0.0` puts next dev, with rate limiting off, in front of other
-// people while BETTER_AUTH_URL stays localhost. Next fills x-forwarded-host/for itself (from Host and the socket), so
-// the values tell: a request from this machine's browser has a local Host and only loopback hops.
-describe("devRequestProblem (generated src/lib/auth-env.ts)", () => {
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
-
-  const request = (headers: Record<string, string>) => new Request("http://localhost:3000/api/auth/ok", { headers });
-  const local = { host: "localhost:3000", "x-forwarded-host": "localhost:3000", "x-forwarded-for": "::1" };
-
-  it("lets this machine's browser through: local Host, loopback hops (what Next fills in)", () => {
-    vi.stubEnv("__NEXT_DEV_SERVER", "1");
-    for (const headers of <Record<string, string>[]>[
-      local,
-      { host: "127.0.0.1:3101", "x-forwarded-host": "127.0.0.1:3101", "x-forwarded-for": "127.0.0.1" },
-      { host: "[::1]:3000", "x-forwarded-for": "::ffff:127.0.0.1" },
-    ]) {
-      expect(devRequestProblem(request(headers)), JSON.stringify(headers)).toBeUndefined();
-    }
-  });
-
-  it.each([
-    ["a tunnel's Host", { ...local, host: "abc.trycloudflare.com", "x-forwarded-host": "abc.trycloudflare.com" }],
-    ["a LAN Host (-H 0.0.0.0)", { ...local, host: "192.168.1.20:3000", "x-forwarded-host": "192.168.1.20:3000" }],
-    ["a forwarded host behind a rewritten Host", { ...local, "x-forwarded-host": "abc.ngrok.app" }],
-    ["a client address from a proxy", { ...local, "x-forwarded-for": "203.0.113.9" }],
-    ["a client address before the loopback hop", { ...local, "x-forwarded-for": "203.0.113.9, 127.0.0.1" }],
-    ["a LAN client", { ...local, "x-forwarded-for": "192.168.1.30" }],
-    ["Cloudflare's client IP header", { ...local, "cf-connecting-ip": "203.0.113.9" }],
-    ["a Forwarded header", { ...local, forwarded: "for=203.0.113.9" }],
-    ["x-real-ip", { ...local, "x-real-ip": "203.0.113.9" }],
-    ["no Host", { "x-forwarded-for": "::1" }],
-    // Next always adds the socket's address: an empty header was sent to hide it (red-team).
-    ["no x-forwarded-for at all", { host: "localhost:3000" }],
-    ["an empty x-forwarded-for", { ...local, "x-forwarded-for": "" }],
-    ["an x-forwarded-for of commas only", { ...local, "x-forwarded-for": " , ," }],
-  ])("refuses %s under next dev", (_case, headers) => {
-    vi.stubEnv("__NEXT_DEV_SERVER", "1");
-    expect(devRequestProblem(request(headers))).toMatch(/next dev/);
-  });
-
-  it("checks nothing outside next dev (production has its own rate limits and IP rules)", () => {
-    vi.stubEnv("__NEXT_DEV_SERVER", "");
-    expect(devRequestProblem(request({ host: "app.example.com", "x-forwarded-for": "203.0.113.9" }))).toBeUndefined();
-  });
-
-  // Better Auth trusts BETTER_AUTH_TRUSTED_ORIGINS in every mode: under dev it would let a tunnel's page sign in.
+  // Better Auth trusts BETTER_AUTH_TRUSTED_ORIGINS in every mode, so dev refuses it as production does.
   it("refuses BETTER_AUTH_TRUSTED_ORIGINS under next dev too", () => {
-    vi.stubEnv("NODE_ENV", "development");
-    vi.stubEnv("__NEXT_DEV_SERVER", "1");
-    vi.stubEnv("NEXT_RUNTIME", "nodejs");
+    nextDev();
     expect(() => assertAuthEnv({ BETTER_AUTH_TRUSTED_ORIGINS: "https://abc.trycloudflare.com" })).toThrow(
       /BETTER_AUTH_TRUSTED_ORIGINS/,
     );

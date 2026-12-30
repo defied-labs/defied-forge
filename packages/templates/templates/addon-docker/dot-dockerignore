@@ -1,9 +1,11 @@
 **/node_modules
 **/.next
 **/.turbo
-**/dist
+# forge:slot dockerignore-output
 # Local databases hold real accounts and sessions.
 **/local.db*
+!**/local.db*.ts
+!**/local.db*.tsx
 .git
 # Secrets never go into the image (Next copies .env* into .next/standalone): pass them at runtime.
 **/.env*

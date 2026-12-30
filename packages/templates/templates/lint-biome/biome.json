@@ -6,7 +6,6 @@
       "**",
       "!**/.next",
       "!**/.turbo",
-      "!**/dist",
       "!**/next-env.d.ts",
       "!**/drizzle/meta",
       // forge:slot biome-ui-ignores

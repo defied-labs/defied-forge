@@ -191,14 +191,35 @@ function stagePackage(root, stageRoot, stage) {
   return manifest;
 }
 
-function alreadyPublished(name, version) {
-  const result = spawnSync("npm", ["view", `${name}@${version}`, "version"], {
-    // An explicit cwd in this repository: Windows looks for commands in the current folder first.
-    cwd: ROOT,
-    encoding: "utf8",
-    shell: windows,
-  });
-  return result.status === 0 && result.stdout.trim() === version;
+/** npm's JSON answer to `args`, run in `cwd` (always explicit: Windows looks for commands in the current folder first). */
+function npmJson(args, cwd) {
+  const result = spawnSync("npm", [...args, "--json"], { cwd, encoding: "utf8", shell: windows });
+  if (result.status !== 0 || result.stdout.trim() === "") return undefined;
+  try {
+    return JSON.parse(result.stdout);
+  } catch {
+    throw new Error(`npm ${args[0]} didn't answer with JSON`);
+  }
+}
+
+/**
+ * Whether this version is on npm already: after every ordinary merge (published from an earlier commit; the tag job
+ * checks who signed it), and on a re-run, where npm must hold the very package this commit builds.
+ */
+function alreadyPublished({ name, version }, dir) {
+  const onNpm = npmJson(["view", `${name}@${version}`], ROOT);
+  if (onNpm === undefined) return false;
+  const { gitHead, dist } = onNpm;
+  if (typeof gitHead !== "string" || !/^[0-9a-f]{40}$/.test(gitHead))
+    throw new Error(`${name}@${version} is on npm without the commit it was published from: release.yml didn't do it`);
+  const { GITHUB_SHA: commit } = process.env;
+  if (gitHead === commit) {
+    const integrity = npmJson(["pack", "--dry-run", "--ignore-scripts"], dir)?.[0]?.integrity;
+    if (!integrity || dist?.integrity !== integrity)
+      throw new Error(`${name}@${version} on npm isn't the package this commit builds (another integrity)`);
+  }
+  console.log(`${name}@${version} is already on npm, from commit ${gitHead}: nothing to publish.`);
+  return true;
 }
 
 /** Packs the staged folder and prints the path of the .tgz npm would publish. */
@@ -212,12 +233,9 @@ function pack(stageRoot, stage) {
   console.log(join(stageRoot, tarball));
 }
 
-/** Publishes `dir` with provenance, unless the version is already on npm (a re-run). */
+/** Publishes `dir` with provenance, unless the version is already on npm. */
 function publish(manifest, dir) {
-  if (alreadyPublished(manifest.name, manifest.version)) {
-    console.log(`${manifest.name}@${manifest.version} is already on npm: nothing to publish.`);
-    return;
-  }
+  if (alreadyPublished(manifest, dir)) return;
   // Provenance links the package to this workflow run; it needs the GitHub OIDC token (id-token: write).
   // --ignore-scripts: npm would otherwise run prepublishOnly/prepack/prepare/publish from the staged manifest here,
   // in the job that holds the OIDC token.
@@ -255,7 +273,8 @@ if (invokedDirectly) {
   try {
     main(process.argv.slice(2));
   } catch (error) {
-    console.error(`publish-cli: ${error instanceof Error ? error.message : String(error)}`);
+    // GitHub's runner runs `##[name]` anywhere in a line as a command: a staged file could be named that way.
+    console.error(`publish-cli: ${error instanceof Error ? error.message : String(error)}`.replaceAll("##[", "#_["));
     process.exit(1);
   }
 }

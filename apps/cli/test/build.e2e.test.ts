@@ -7,6 +7,7 @@ import { authProductionTests } from "./stack/auth-production.js";
 import { devServerTests } from "./stack/dev-server.js";
 import { developmentBuildTests } from "./stack/development-build.js";
 import { dockerTests } from "./stack/docker.js";
+import { dropClosedConnections } from "./stack/http.js";
 import { repositoryTests } from "./stack/repository.js";
 import { runningAppTests } from "./stack/running-app.js";
 import { startServers, stopRunningApp, stopServers } from "./stack/servers.js";
@@ -28,7 +29,7 @@ import {
  * Generate & build, for one stack: `forge create app --yes --install $FORGE_BUILD_ARGS`, then
  * every exit criterion that applies to it, for real: lint, types, tests, the CI workflow's own
  * commands in a fresh clone without secrets, the database + sign-up/sign-in, and the Docker
- * image via `docker compose up --build`. The matrix workflows run this once per stack.
+ * image via `docker compose up --build`. The matrix workflow runs this once per stack.
  *   pnpm --filter @defied/forge-cli test:build                       # the default stack
  *   FORGE_BUILD_ARGS="--pm bun --lint none" pnpm ... test:build      # any other stack
  * Needs the network and Docker. FORGE_SKIP_DOCKER=1 skips only the parts that need Docker.
@@ -54,11 +55,7 @@ afterAll(({}, file) => {
   expect(AUTH_TESTS.filter((name) => !ran.has(name))).toEqual([]);
 });
 
-/**
- * `exec` blocks the event loop. Past the server's 5 s keep-alive, fetch's idle connection is closed but Node hasn't seen
- * it: on Windows the next fetch reused it and failed with ECONNRESET. One turn of the loop is enough to drop it.
- */
-beforeEach(() => new Promise<void>((resolve) => setImmediate(resolve)));
+beforeEach(dropClosedConnections);
 
 // The lint, Vitest, git, database and auth tests run only when the stack has them: a default that lost one would turn
 // them into skips, and CI's generate-build green.

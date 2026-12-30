@@ -9,7 +9,8 @@ on:
 permissions:
   contents: read
 
-# main's ruleset requires these three jobs by name: rename one there too, or no PR can merge.
+# main's ruleset requires ci, generate-build and generate-build-api by name: rename one there too, or no PR can merge.
+# It doesn't require test-windows.
 jobs:
   ci:
     name: Lint, Type Check & Build
@@ -47,6 +48,35 @@ jobs:
 
       - name: Build
         run: pnpm run build
+
+  # The CLI finds commands, stops processes and creates links differently on Windows; its tests for that ran nowhere else.
+  test-windows:
+    name: Test (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The job's token stays out of .git/config: later steps install third-party code.
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          # No dependency cache: a cache written from another job's third-party code would run in every PR's checks.
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: pnpm install
+
+      - name: Test
+        run: pnpm run test
 
   generate-build:
     name: Generate & build (base + biome, pnpm)

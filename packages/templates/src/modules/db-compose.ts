@@ -7,6 +7,10 @@ import type { ProjectConfig } from "@defied-forge/stack-config";
  */
 type ComposeDatabase = Readonly<{ environment: string; rest: string }>;
 
+/** Postgres as compose's other services reach it: the password is the one the db service's init script gives the role. */
+// biome-ignore lint/suspicious/noTemplateCurlyInString: compose's interpolation, not a JS template.
+export const COMPOSE_DATABASE_URL = "postgres://app:${POSTGRES_APP_PASSWORD}@db:5432/app";
+
 const MIGRATE_DONE = `  migrate:
     condition: service_completed_successfully`;
 
@@ -15,7 +19,7 @@ export function composeDatabase(config: ProjectConfig): ComposeDatabase | undefi
     return {
       // env_file loads .env, which holds the superuser's password for the db service: blank it here, so code running
       // in the app or the API can't log in as the superuser.
-      environment: 'DATABASE_URL: postgres://app:app@db:5432/app\nPOSTGRES_PASSWORD: ""',
+      environment: `DATABASE_URL: ${COMPOSE_DATABASE_URL}\nPOSTGRES_PASSWORD: ""`,
       rest: `depends_on:
   db:
     condition: service_healthy

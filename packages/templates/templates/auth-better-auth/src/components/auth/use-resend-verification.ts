@@ -2,7 +2,6 @@
 
 import { useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
-import { VERIFIED_URL } from "./use-auth-form";
 
 // Better Auth refuses these only when this browser has a session (signed in meanwhile, in another tab).
 const REFUSED: Readonly<Record<string, string>> = {
@@ -28,7 +27,7 @@ export function useResendVerification() {
     setStatus("sending");
     setError(null);
     try {
-      const { error: failure } = await authClient.sendVerificationEmail({ email, callbackURL: VERIFIED_URL });
+      const { error: failure } = await authClient.sendVerificationEmail({ email });
       if (!failure) {
         setStatus("sent");
       } else {

@@ -73,21 +73,32 @@ jobs:
           path: ${{ runner.temp }}/snapshots
       - name: Apply only template snapshot paths
         run: |
-          # The patch is untrusted: git apply's messages (whitespace warnings echo patch lines) are prefixed, so none of
-          # them starts a log line and is read as a workflow command (::add-mask::, ::stop-commands::...).
+          # Text from the patch: GitHub's runner reads `::name::` at the start of a line, and `##[name]` anywhere in one,
+          # as a command (::add-mask::, ::stop-commands::...), and a lone carriage return ends a line too.
+          show() { printf '%s\n' "$2" | tr '\r' '\n' | sed "s/##\[/#_[/g; /^\$/d; s/^/$1: /"; }
+          refuse() { echo "::error::$1"; show refused "$2"; exit 1; }
+          # Sets `out` to what the patch changes, with git's warnings: git repeats a planted .gitattributes' lines there,
+          # and a warning is not an allowed path. When git fails (a .gitmodules it can't read) no path is listed: refuse.
+          staged() {
+            if ! out=$(git diff --cached --no-renames --ignore-submodules=none "$@" 2>&1); then
+              refuse "can't read what the patch changes" "$out"
+            fi
+          }
+          # git apply's whitespace warnings echo the patch's lines.
           if ! applied=$(git apply --index "$RUNNER_TEMP/snapshots/snapshots.patch" 2>&1); then
-            printf '%s\n' "$applied" | sed 's/^/git apply: /'; echo "::error::the patch doesn't apply"; exit 1
+            show "git apply" "$applied"; echo "::error::the patch doesn't apply"; exit 1
           fi
-          printf '%s\n' "$applied" | sed '/^$/d; s/^/git apply: /'
+          show "git apply" "$applied"
           # Symlinks, submodules or mode changes could point a template at anything on a user's machine.
-          if git diff --cached --summary | grep -E 'mode (120000|160000)|mode change'; then
-            echo "::error::refusing a symlink, submodule or mode change"; exit 1
-          fi
+          staged --summary
+          modes=$(printf '%s\n' "$out" | grep -E 'mode (120000|160000)|mode change' || true)
+          if [ -n "$modes" ]; then refuse "refusing a symlink, submodule or mode change" "$modes"; fi
           # Exactly what sync-shadcn.mts and sync-prism.mts write. Not files.ts (code the CLI runs: rebuilt below), not
           # the hand-written index.ts barrels, and no dot-<name> segment: it becomes .<name> (.npmrc, .github...) in
           # every generated project.
           allowed='^packages/templates/(templates/(ui-shadcn|ui-prism)/src/components/ui/[A-Za-z0-9][A-Za-z0-9-]*\.tsx|templates/ui-shadcn/(components\.json|src/lib/utils\.ts|src/app/globals\.css)|templates/ui-prism/prism\.json|licenses/(shadcn-ui|defied-prism)\.json|src/ui\.lock\.json)$'
-          paths=$(git diff --cached --name-only --no-renames)
+          staged --name-only
+          paths=$out
           refused=$(printf '%s\n' "$paths" | grep -Ev "$allowed" || true)
           dotted=$(printf '%s\n' "$paths" | grep -E '(^|/)dot-' || true)
           # Bundlers try index.tsx before the barrel's index.ts (tsc doesn't), and Index.tsx is index.tsx on macOS/Windows.
@@ -95,9 +106,8 @@ jobs:
           # Windows device names: Git for Windows can't check them out, and generation would fail for every user.
           device=$(printf '%s\n' "$paths" | grep -Ei '/(con|prn|aux|nul|com[0-9]|lpt[0-9])\.[^/]*$' || true)
           if [ -n "$refused$dotted$barrel$device" ]; then
-            # Prefixed: a path printed at the start of a line could be read as a workflow command (::...).
             echo "::error::refusing paths the syncs don't write"
-            printf '%s\n' "$refused" "$dotted" "$barrel" "$device" | sed '/^$/d; s/^/refused: /'
+            show refused "$refused"; show refused "$dotted"; show refused "$barrel"; show refused "$device"
             exit 1
           fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

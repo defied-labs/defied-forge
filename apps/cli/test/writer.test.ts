@@ -106,7 +106,21 @@ describe("localEnvFile", () => {
       { key: "S", example: "", description: "s", local: "secret" },
       { key: "E", example: "plain", description: "e" },
     ]);
-    expect(/^S=(.+)$/m.exec(file ?? "")?.[1]).toMatch(/^[A-Za-z0-9+/]{43}=$/);
+    expect(/^S=(.+)$/m.exec(file ?? "")?.[1]).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(file).toMatch(/^E=plain$/m);
+  });
+
+  // DATABASE_URL holds the database role's password, which is random: both lines must have the same one.
+  it("puts a variable's value where another's says <NAME>, and leaves any other <...> as it is", () => {
+    const file = localEnvFile([
+      { key: "URL", example: "postgres://app:<PASSWORD>@localhost/<PASSWORD>", description: "u <PASSWORD>" },
+      { key: "PASSWORD", example: "", description: "p", local: "secret" },
+      { key: "FROM", example: "App <hello@example.com> <OTHER>", description: "f" },
+    ]);
+    const secret = /^PASSWORD=(.+)$/m.exec(file ?? "")?.[1];
+    expect(secret).toHaveLength(43);
+    expect(file).toContain(`\nURL=postgres://app:${secret}@localhost/${secret}\n`);
+    expect(file).toContain("\nFROM=App <hello@example.com> <OTHER>\n");
+    expect(file).toContain("# u <PASSWORD>\n");
   });
 });

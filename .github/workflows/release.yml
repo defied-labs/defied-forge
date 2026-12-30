@@ -8,9 +8,10 @@ name: Release
 # those exact bytes, uploads them and hands their artifact id and SHA-256 to `publish` as job outputs (another job of
 # this run can re-upload an artifact, but can't rewrite build-cli's outputs). `publish` is the only job with the OIDC
 # id-token: it runs npm and publish-cli.mjs, which compares the download with this checkout and with build-cli's digest
-# (a no-op when the version is already on npm). `version` runs changesets with a read-only token and uploads its diff;
-# `version-pr` applies it only if it is a version bump and opens the "Version packages" PR; `tag` tags the commit npm
-# says it published and creates the GitHub release. The jobs that write to the repository run no package code.
+# (a no-op when the version is already on npm, from another commit or with these very bytes). `version` runs changesets
+# with a read-only token and uploads its diff; `version-pr` applies it only if it is a version bump and opens the
+# "Version packages" PR; `tag` tags the commit npm says it published, once the version's signed provenance names it too,
+# and creates the GitHub release. The jobs that write to the repository run no package code.
 # Third-party actions are pinned to commit SHAs (Dependabot proposes updates).
 on:
   push:
@@ -179,18 +180,32 @@ jobs:
           path: ${{ runner.temp }}/version
       - name: Apply only the version bump
         run: |
-          git apply --index "$RUNNER_TEMP/version/version.patch"
-          if git diff --cached --summary | grep -E 'mode (120000|160000)|mode change'; then
-            echo "::error::refusing a symlink, submodule or mode change"; exit 1
+          # Text from the patch: GitHub's runner reads `::name::` at the start of a line, and `##[name]` anywhere in one,
+          # as a command (::add-mask::, ::stop-commands::...), and a lone carriage return ends a line too.
+          show() { printf '%s\n' "$2" | tr '\r' '\n' | sed "s/##\[/#_[/g; /^\$/d; s/^/$1: /"; }
+          refuse() { echo "::error::$1"; show refused "$2"; exit 1; }
+          # Sets `out` to what the patch changes, with git's warnings: git repeats a planted .gitattributes' lines there,
+          # and a warning is not an allowed path. When git fails (a .gitmodules it can't read) no path is listed: refuse.
+          staged() {
+            if ! out=$(git diff --cached --no-renames --ignore-submodules=none "$@" 2>&1); then
+              refuse "can't read what the patch changes" "$out"
+            fi
+          }
+          # git apply's whitespace warnings echo the patch's lines.
+          if ! applied=$(git apply --index "$RUNNER_TEMP/version/version.patch" 2>&1); then
+            show "git apply" "$applied"; echo "::error::the patch doesn't apply"; exit 1
           fi
-          outside=$(git diff --cached --name-only --no-renames | grep -Ev '^(\.changeset/[A-Za-z0-9._-]+\.md|apps/cli/CHANGELOG\.md|apps/cli/package\.json)$' || true)
-          if [ -n "$outside" ]; then
-            echo "::error::refusing paths outside the version bump"; printf '%s\n' "$outside"; exit 1
-          fi
+          show "git apply" "$applied"
+          staged --summary
+          modes=$(printf '%s\n' "$out" | grep -E 'mode (120000|160000)|mode change' || true)
+          if [ -n "$modes" ]; then refuse "refusing a symlink, submodule or mode change" "$modes"; fi
+          staged --name-only
+          outside=$(printf '%s\n' "$out" | grep -Ev '^(\.changeset/[A-Za-z0-9._-]+\.md|apps/cli/CHANGELOG\.md|apps/cli/package\.json)$' || true)
+          if [ -n "$outside" ]; then refuse "refusing paths outside the version bump" "$outside"; fi
           # Changesets are consumed (deleted), never added or edited.
-          if git diff --cached --name-status --no-renames -- .changeset | grep -v '^D'; then
-            echo "::error::refusing a changeset that is added or edited"; exit 1
-          fi
+          staged --name-status -- .changeset
+          written=$(printf '%s\n' "$out" | grep -v '^D' || true)
+          if [ -n "$written" ]; then refuse "refusing a changeset that is added or edited" "$written"; fi
           # package.json: the "version" line only, and upwards. Without its one version line, the file must be byte for
           # byte what it was (a diff filter misses unindented lines, and JSON takes the last of two equal keys).
           version_line='^  "version": "[0-9]+\.[0-9]+\.[0-9]+",$'
@@ -232,23 +247,57 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Only the commit npm says it published (gitHead): a later run never tags a version built from another commit.
-      # A re-run of the publishing run tags it if the first try failed after publishing.
+      # Only the commit npm says it published (gitHead), and only when the provenance npm serves says so too: signed for
+      # this repository's release.yml on main. A version published any other way fails here on the next push to main.
+      # A re-run of the publishing run finishes what the first try didn't.
       - name: Tag the published version
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # npm's and gh's text: see version-pr's show().
+          show() { printf '%s\n' "$2" | tr '\r' '\n' | sed "s/##\[/#_[/g; /^\$/d; s/^/$1: /"; }
           version=$(jq -r .version apps/cli/package.json)
           tag="@defied/forge-cli@$version"
-          published=$(npm view "@defied/forge-cli@$version" gitHead 2>/dev/null || true)
+          work="$RUNNER_TEMP/published"; mkdir -p "$work"
+          # `publish` succeeded, so the version is on npm, but npm can take minutes to show it (0.1.5, 0.1.6 and 0.1.7
+          # were never tagged: "not there yet" was read as "nothing to tag"). Wait 10 minutes, then fail.
+          for attempt in $(seq 1 40); do
+            published=$(npm view "$tag" gitHead 2> "$work/npm.log" || true)
+            if [ -n "$published" ] &&
+              curl -fsS --max-time 30 "https://registry.npmjs.org/-/npm/v1/attestations/@defied%2fforge-cli@$version" > "$work/attestations.json" 2> "$work/npm.log" &&
+              jq -ce '.attestations[] | select(.predicateType == "https://slsa.dev/provenance/v1") | .bundle' "$work/attestations.json" > "$work/provenance.jsonl" 2> "$work/npm.log"; then
+              break
+            fi
+            if [ "$attempt" = 40 ]; then
+              echo "::error::npm doesn't show $tag, its commit or its provenance: re-run this job later"
+              show npm "$(cat "$work/npm.log")"; exit 1
+            fi
+            sleep 15
+          done
+          if ! printf '%s' "$published" | grep -qxE '[0-9a-f]{40}' || [ "${#published}" != 40 ]; then
+            echo "::error::npm's gitHead for $tag is not a commit"; show gitHead "$published"; exit 1
+          fi
+          npm pack "$tag" --ignore-scripts --pack-destination "$work" > "$work/npm.log" 2>&1 || { show npm "$(cat "$work/npm.log")"; echo "::error::can't download $tag"; exit 1; }
+          if ! refused=$(gh attestation verify "$work/defied-forge-cli-$version.tgz" --bundle "$work/provenance.jsonl" \
+            --digest-alg sha512 --repo "$GITHUB_REPOSITORY" --deny-self-hosted-runners --source-digest "$published" \
+            --cert-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" 2>&1); then
+            echo "::error::$tag on npm has no valid provenance from release.yml: someone else may have published it"
+            show gh "$refused"; exit 1
+          fi
           if [ "$published" != "$GITHUB_SHA" ]; then
-            echo "$tag was not published from this commit (${published:-not on npm}): nothing to tag."; exit 0
+            echo "$tag was published from another commit ($published): nothing to tag."; exit 0
           fi
-          if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null; then
-            echo "$tag already exists."; exit 0
+          # The exact name (ls-remote matches the end of one) and, for an annotated tag, the commit it is on (`^{}`).
+          tagged=$(git ls-remote --tags origin | awk -v ref="refs/tags/$tag" '$2 == ref || $2 == ref "^{}" { sha = $1 } END { print sha }')
+          if [ -n "$tagged" ] && [ "$tagged" != "$GITHUB_SHA" ]; then
+            echo "::error::$tag already exists, on another commit ($tagged): someone else may have pushed it"; exit 1
+          elif [ -n "$tagged" ]; then
+            echo "$tag already exists."
+          else
+            git tag "$tag" "$GITHUB_SHA"
+            git push origin "refs/tags/$tag"
           fi
-          git tag "$tag" "$GITHUB_SHA"
-          git push origin "refs/tags/$tag"
+          if gh release view "$tag" > /dev/null 2>&1; then echo "Its release already exists."; exit 0; fi
           # The CHANGELOG section of this version, as changesets wrote it.
           awk -v heading="## $version" '$0 == heading { found = 1; next } found && /^## / { exit } found' apps/cli/CHANGELOG.md > "$RUNNER_TEMP/notes.md"
           gh release create "$tag" --title "$tag" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag

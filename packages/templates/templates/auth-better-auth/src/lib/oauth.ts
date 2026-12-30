@@ -28,8 +28,34 @@ function configured(): Partial<Record<OAuthProvider, Credentials>> {
   return Object.fromEntries(Object.entries(providers).filter(([, value]) => value !== undefined));
 }
 
-/** Better Auth's `socialProviders`: only the configured ones. */
-export const socialProviders = configured;
+/**
+ * Better Auth's `socialProviders`: only the configured ones. `beforeLookup` gets the profile's email before Better Auth
+ * looks for an account with it.
+ */
+export function socialProviders(beforeLookup: (email: unknown) => Promise<void>) {
+  const mapProfileToUser = async (profile: { email?: unknown }) => {
+    await beforeLookup(profile.email);
+    return {}; // Better Auth's own mapping, unchanged.
+  };
+  return Object.fromEntries(Object.entries(configured()).map(([id, base]) => [id, { ...base, mapProfileToUser }]));
+}
+
+/**
+ * Better Auth's `user.validateUserInfo`: no new account for a GitHub/Google profile whose email the provider hasn't
+ * verified. Anyone can put your address in theirs: the account would hold it, and their sign-in would still open it
+ * after you took it back with a password reset. Accounts that exist keep signing in; linking has its own check.
+ * A provider that never says "verified" (Spotify) gets no new users this way: exempt it only if you trust its emails.
+ */
+export function unverifiedProfile({
+  user,
+  source,
+}: Readonly<{ user: { emailVerified?: boolean }; source: { method: string; action: string } }>) {
+  if (source.method !== "oauth" || source.action !== "create-user" || user.emailVerified) return undefined;
+  return {
+    error: "email_not_verified",
+    errorDescription: "The account you chose has an unverified email address. Verify it there, then sign in again.",
+  };
+}
 
 /** The providers to offer on the sign-in and sign-up pages. */
 export function enabledProviders(): OAuthProvider[] {

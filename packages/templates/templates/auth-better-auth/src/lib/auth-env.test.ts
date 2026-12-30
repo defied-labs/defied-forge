@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { assertAuthEnv, authEnvProblems, mayWriteResetLink } from "./auth-env";
+import { assertAuthEnv, authEnvProblems, mayWriteLinks } from "./auth-env";
 
 // The checks that stop a production server from starting with unsafe auth settings (src/instrumentation.ts runs them).
 // Keep these passing when you change auth-env.ts: each one is a way to deploy an app anyone can break into.
@@ -13,7 +13,7 @@ const DEPLOYED = {
 };
 
 describe("authEnvProblems", () => {
-  // Without RESEND_API_KEY verification links go to the log (a warning at startup, not a refusal).
+  // Without RESEND_API_KEY a deployed app sends no email (a warning at startup, not a refusal).
   it("refuses a Resend key without a usable EMAIL_FROM, and accepts no key at all", () => {
     expect(authEnvProblems({ ...DEPLOYED, RESEND_API_KEY: "re_x" })).toEqual([expect.stringContaining("EMAIL_FROM")]);
     expect(authEnvProblems({ ...DEPLOYED, RESEND_API_KEY: "re_x", EMAIL_FROM: "hello@app.example.com" })).toEqual([]);
@@ -56,8 +56,8 @@ describe("authEnvProblems", () => {
   });
 });
 
-// A reset link in a deployed app's log hands any account to whoever reads the logs.
-describe("mayWriteResetLink", () => {
+// In a deployed app's log, a reset link hands any account to whoever reads it, and a verification link an address.
+describe("mayWriteLinks", () => {
   it.each([
     ["deployed without an email provider", DEPLOYED, true, false],
     ["deployed with one", { ...DEPLOYED, RESEND_API_KEY: "re_x" }, true, true],
@@ -73,7 +73,7 @@ describe("mayWriteResetLink", () => {
     ["next dev", { ...DEPLOYED, NODE_ENV: "development" as const }, false, true],
     ["a production build started with another NODE_ENV", { ...DEPLOYED, NODE_ENV: "test" as const }, true, false],
   ])("%s", (_case, env, production, expected) => {
-    expect(mayWriteResetLink(env, production)).toBe(expected);
+    expect(mayWriteLinks(env, production)).toBe(expected);
   });
 });
 

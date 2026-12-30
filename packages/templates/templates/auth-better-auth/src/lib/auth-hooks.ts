@@ -57,10 +57,16 @@ export function cappedSession(session: SessionData): { data: { userAgent?: strin
   return { data: { userAgent: cut(userAgent, USER_AGENT_MAX) } };
 }
 
-/** Sign-up and update-user: the first field over its limit, as the 422 message, or undefined. */
+/**
+ * Sign-up and update-user: the first field that isn't text or is over its limit, as the 422 message, or undefined.
+ * Better Auth checks no type on update-user: an object would reach the database. `image: null` removes the image.
+ */
 export function profileProblem(path: string, body: unknown): string | undefined {
   if (!PROFILE_PATHS.has(path) || typeof body !== "object" || body === null) return undefined;
   const fields = body as Record<string, unknown>;
+  if (fields.name !== undefined && typeof fields.name !== "string") return "name must be text.";
+  if (fields.image !== undefined && fields.image !== null && typeof fields.image !== "string")
+    return "image must be text.";
   for (const [field, max] of Object.entries(PROFILE_LIMITS)) {
     const value = fields[field];
     if (typeof value === "string" && value.length > max) return `${field} is longer than ${max} characters.`;

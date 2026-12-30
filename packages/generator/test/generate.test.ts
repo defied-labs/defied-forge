@@ -50,6 +50,10 @@ describe("generate", () => {
     });
   });
 
+  it("accepts a project whose own name reads like a marker", () => {
+    expect(run([base], { ...config, name: "forge-slot" }).tree.get("README.md")).toBe("# forge-slot\n");
+  });
+
   it("fills slots at the marker's indentation, in module order", () => {
     const providers: Module = {
       id: "a",
@@ -94,11 +98,10 @@ describe("generate", () => {
     );
   });
 
-  // Machine-only variables (compose's superuser password, its project name) are not part of a deployment: the README
-  // says to pass every .env.example variable to production.
+  // A value for this copy only (compose's project name): another clone doesn't need it.
   it("keeps localOnly variables out of .env.example, and writes none when every variable is local", () => {
     const password: EnvVar = {
-      key: "POSTGRES_PASSWORD",
+      key: "COPY_ID",
       example: "",
       description: "local",
       local: "secret",
@@ -117,7 +120,7 @@ describe("generate", () => {
     expect(result.tree.get(".env.example")).toBe(
       "# Postgres connection\nDATABASE_URL=postgres://localhost:5432/shop\n",
     );
-    expect(result.env.map((variable) => variable.key)).toEqual(["DATABASE_URL", "POSTGRES_PASSWORD"]);
+    expect(result.env.map((variable) => variable.key)).toEqual(["DATABASE_URL", "COPY_ID"]);
     const onlyLocal: Module = { ...local, env: [password] };
     expect(run([base, onlyLocal]).tree.has(".env.example")).toBe(false);
   });
@@ -446,6 +449,23 @@ describe("generate: conflicts are errors, never silent", () => {
     fails([extra({ files: { web: { "README.md": "# forge:slot install\n" } } })], /malformed forge:slot marker/));
   it("a marker with the wrong closer", () =>
     fails([extra({ files: { web: { "a.ts": "// forge:slot x -->\n" } } })], /malformed forge:slot marker/));
+  // A marker the engine doesn't recognise isn't filled: it must stop generation, not reach the project as a comment.
+  const MISSPELT = [
+    "forge:Slot x",
+    "FORGE:SLOT x",
+    "forge-slot x",
+    "forge_slot x",
+    "forge: slot x",
+    "forge slot x",
+    "forge::slot x",
+    "forge/slot x",
+  ];
+  it.each([...MISSPELT, "forge:slot X", "forge:slot"])("a marker written %j", (marker) =>
+    fails([extra({ files: { web: { "a.ts": `// ${marker}\n` } } })], /malformed forge:slot marker/),
+  );
+  it.each(MISSPELT)("a fill that contains %j", (marker) =>
+    fails([base, extra({ slots: { imports: `// ${marker}` } })], /contains a forge:slot marker/),
+  );
   it("an integer-like package.json field", () =>
     fails([extra({ packageJson: { root: { fields: { "10": 1 } } } })], /"10" is not a valid field name/));
 });

@@ -3,7 +3,8 @@ import type { ProjectConfig } from "@defied-forge/stack-config";
 import { agentsSlots } from "../agent-rules";
 import { TEMPLATE_FILES } from "../generated/files";
 import { PACKAGE_MANAGERS } from "../package-managers";
-import { README_AGENTS, README_CI, README_DOCKER, README_TESTS } from "../readme";
+import { README_AGENTS, readmeCi, readmeDocker, readmeTests } from "../readme";
+import { outputFolders } from "../stack-facts";
 
 const STANDALONE = '// Self-contained server in .next/standalone, used by the Dockerfile.\noutput: "standalone",';
 
@@ -13,7 +14,8 @@ function dockerSlots(config: ProjectConfig): Record<string, string> {
   const monorepo = config.layout === "turborepo";
   return {
     "home-included": '"Dockerfile and compose.yaml",',
-    "readme-sections": README_DOCKER,
+    "readme-sections": readmeDocker(config),
+    "dockerignore-output": outputFolders(config, ["dist"]),
     ...(pm.dockerSetup ? { "docker-setup": pm.dockerSetup } : {}),
     "docker-install": monorepo
       ? `RUN ${pm.installCommand}`
@@ -72,7 +74,7 @@ function ciSteps(config: ProjectConfig): string {
   ].join("\n");
 }
 
-/** GitHub Actions: lint, type check, test, build on every push to main and every PR. */
+/** GitHub Actions: the project's checks (ciSteps) on every push to main and every PR. */
 export const addonGithubActions: Module = {
   id: "addon/github-actions",
   when: (config) => config.addons.includes("github-actions"),
@@ -80,13 +82,13 @@ export const addonGithubActions: Module = {
   files: { root: TEMPLATE_FILES["addon-github-actions"] },
   slots: (config) => ({
     "home-included": '"GitHub Actions CI",',
-    "readme-sections": README_CI(PACKAGE_MANAGERS[config.packageManager].lockfile),
+    "readme-sections": readmeCi(config),
     "ci-setup": PACKAGE_MANAGERS[config.packageManager].ciSetup,
     "ci-steps": ciSteps(config),
   }),
 };
 
-/** Vitest: `test` script, config with the app's "@/" alias, and an example test. */
+/** Vitest: `test` script and config with the app's "@/" alias. The tests of generated code come with its own modules. */
 export const addonVitest: Module = {
   id: "addon/vitest",
   when: (config) => config.addons.includes("vitest"),
@@ -97,7 +99,7 @@ export const addonVitest: Module = {
   },
   slots: (config) => ({
     "home-included": '"Vitest unit tests",',
-    "readme-sections": README_TESTS(config.layout === "turborepo"),
+    "readme-sections": readmeTests(config),
   }),
 };
 

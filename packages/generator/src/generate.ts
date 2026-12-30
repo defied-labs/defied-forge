@@ -55,11 +55,7 @@ export function generate({ config, modules, versions, placeholders = {} }: Gener
   );
 
   const entries: [string, string][] = [...raw].map(([path, content]) => {
-    const filled = fillSlots(path, content, fills);
-    // Anything still mentioning forge:slot is a malformed marker or one in the wrong comment syntax for the file.
-    if (containsMarker(filled))
-      throw new GeneratorError(`${path}: malformed forge:slot marker (wrong comment syntax for this file type?)`);
-    return [path, filled];
+    return [path, fillSlots(path, content, fills)];
   });
   for (const [dir, fragments] of packageFragments(selected, config, dirs)) {
     entries.push([`${dir}package.json`, buildPackageJson(workspacePackageName(dir, config.name), fragments, versions)]);
@@ -149,7 +145,12 @@ function collectFiles(
         const owner = owners.get(path);
         if (owner !== undefined) throw new GeneratorError(`${path} is written by both ${owner} and ${module.id}`);
         owners.set(path, module.id);
-        files.set(path, interpolate(path, toLf(content), values));
+        const template = toLf(content);
+        // What still reads like a marker without the real ones is misspelt, or in the wrong comment syntax for the file.
+        // Before the values go in: the project's name may read like one too.
+        if (containsMarker(fillSlots(path, template, new Map())))
+          throw new GeneratorError(`${path}: malformed forge:slot marker (wrong comment syntax for this file type?)`);
+        files.set(path, interpolate(path, template, values));
       }
     }
   }

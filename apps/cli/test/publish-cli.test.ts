@@ -1,6 +1,16 @@
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -319,5 +329,125 @@ describe("THIRD_PARTY_LICENSES.md", () => {
     expect(names).toEqual(sorted);
     expect(licenses.thirdPartyLicenses(CLI)).toBe(licensesText);
     expect(licensesText).not.toMatch(/\r/);
+  });
+});
+
+// The publish job runs on every push to main: mostly ordinary merges, whose version has been on npm for a while.
+describe("--from-stage when the version may be on npm", () => {
+  const COMMIT = "2222222222222222222222222222222222222222";
+  const OTHER = "1111111111111111111111111111111111111111";
+  const BUILT = "sha512-built";
+  let bin = "";
+  beforeEach(() => {
+    bin = mkdtempSync(join(tmpdir(), "forge-fake-npm-"));
+  });
+  afterEach(() => rmSync(bin, { recursive: true, force: true }));
+
+  const view = () => `root: view ${manifest.name}@${manifest.version} --json`;
+  const PACK = "stage: pack --dry-run --ignore-scripts --json";
+  const PUBLISH = "stage: publish --access public --provenance --ignore-scripts";
+
+  /**
+   * The script as the job runs it, with an `npm` first on PATH that records its calls and their folder. `view` prints
+   * `onNpm`, or what npm prints for a version it doesn't have; `raw` is printed as it is.
+   */
+  function run(onNpm: unknown, { raw, built = BUILT }: { raw?: string; built?: string | null } = {}) {
+    const missing = { error: { code: "E404", summary: "No match found for version" } };
+    const answers = {
+      view: raw ?? JSON.stringify(onNpm ?? missing),
+      pack: JSON.stringify([built === null ? {} : { integrity: built }]),
+    };
+    writeFileSync(
+      join(bin, "npm.mjs"),
+      `import { appendFileSync, realpathSync } from "node:fs";
+const args = process.argv.slice(2);
+const at = (folder) => realpathSync.native(process.cwd()) === realpathSync.native(folder);
+const folder = at(${JSON.stringify(ROOT)}) ? "root" : at(${JSON.stringify(stage)}) ? "stage" : process.cwd();
+appendFileSync(${JSON.stringify(join(bin, "calls.log"))}, folder + ": " + args.join(" ") + "\\n");
+console.log(${JSON.stringify(answers)}[args[0]] ?? "");
+if (args[0] === "view") process.exit(${onNpm === undefined && raw === undefined ? 1 : 0});
+`,
+    );
+    writeFileSync(join(bin, "npm.cmd"), '@node "%~dp0npm.mjs" %*\r\n');
+    writeFileSync(join(bin, "npm"), '#!/bin/sh\nexec node "$(dirname "$0")/npm.mjs" "$@"\n');
+    chmodSync(join(bin, "npm"), 0o755);
+    const pathKey = Object.keys(process.env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
+    const result = spawnSync(process.execPath, [join(ROOT, "scripts", "publish-cli.mjs"), "--from-stage"], {
+      cwd: ROOT,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        [pathKey]: `${bin}${delimiter}${process.env[pathKey] ?? ""}`,
+        FORGE_STAGE_DIR: stage,
+        FORGE_STAGE_SHA256: publish.stageDigest(stage),
+        GITHUB_SHA: COMMIT,
+      },
+    });
+    const log = join(bin, "calls.log");
+    const calls = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
+    return { code: result.status, output: result.stdout + result.stderr, calls };
+  }
+  const version = (gitHead: string | undefined, integrity: string | undefined) => ({ gitHead, dist: { integrity } });
+
+  it("publishes a version npm doesn't have", () => {
+    const { code, output, calls } = run(undefined);
+    expect(code, output).toBe(0);
+    expect(calls).toEqual([view(), PUBLISH]);
+  });
+
+  it("does nothing after an ordinary merge: the version was published from another commit", () => {
+    const { code, output, calls } = run(version(OTHER, "sha512-older"));
+    expect(code, output).toBe(0);
+    expect(output).toContain(OTHER);
+    expect(calls).toEqual([view()]);
+  });
+
+  it("does nothing on a re-run whose package is the one on npm", () => {
+    const { code, output, calls } = run(version(COMMIT, BUILT));
+    expect(code, output).toBe(0);
+    expect(calls).toEqual([view(), PACK]);
+  });
+
+  it.each([
+    ["other bytes", version(COMMIT, "sha512-other"), BUILT],
+    ["no integrity", version(COMMIT, undefined), BUILT],
+    ["no integrity, when npm pack gives none either", version(COMMIT, undefined), null],
+  ])("fails when npm says this commit published %s", (_case, onNpm, built) => {
+    const { code, output, calls } = run(onNpm, { built });
+    expect(code, output).toBe(1);
+    expect(output).toMatch(/isn't the package this commit builds/);
+    expect(calls).toEqual([view(), PACK]);
+  });
+
+  it.each([
+    undefined,
+    "",
+    "cc00882",
+    `${OTHER}1`,
+    `${OTHER}\n`,
+    `x\n${OTHER}`,
+    `${OTHER}\n::warning::one ##[warning]two`,
+  ])("fails when the version on npm names %j as its commit, without printing it", (gitHead) => {
+    const { code, output, calls } = run(version(gitHead, BUILT));
+    expect(code, output).toBe(1);
+    expect(output).toMatch(/without the commit it was published from/);
+    expect(output).not.toMatch(/^::|##\[/m);
+    expect(calls).toEqual([view()]);
+  });
+
+  it("fails on an answer that isn't JSON, without printing it", () => {
+    const { code, output, calls } = run(undefined, { raw: "##[warning]one\n::warning::two" });
+    expect(code, output).toBe(1);
+    expect(output).not.toMatch(/^::|##\[/m);
+    expect(calls).toEqual([view()]);
+  });
+
+  it("prints a staged file's name so that it can't be a workflow command", () => {
+    writeFileSync(join(stage, "##[warning]x ##[warning]y"), "x");
+    const { code, output, calls } = run(undefined);
+    expect(code, output).toBe(1);
+    expect(output).toMatch(/\[warning\]x.*\[warning\]y/);
+    expect(output).not.toContain("##[");
+    expect(calls).toEqual([]);
   });
 });

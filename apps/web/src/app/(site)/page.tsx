@@ -12,12 +12,17 @@ import {
   TestTube2,
   Workflow,
 } from "lucide-react";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { CommandBox } from "@/components/site/command-box";
 import { HeroVisual } from "@/components/site/hero-visual";
+import { JsonLd } from "@/components/site/json-ld";
 import { Container, Section } from "@/components/site/layout";
 import { Accent, Display, Lead } from "@/components/site/typography";
 import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui";
+import { HOME_SEO, pageMetadata, softwareJsonLd } from "@/lib/seo";
+
+export const metadata: Metadata = pageMetadata(HOME_SEO);
 
 const PLUMBING = [
   {
@@ -38,7 +43,7 @@ const PLUMBING = [
   {
     icon: TestTube2,
     title: "Testing",
-    text: "A runner, the first tests, and the config nobody remembers.",
+    text: "A runner and its config, plus tests for the auth and API code we generate.",
   },
   {
     icon: GitBranch,
@@ -74,11 +79,16 @@ const STATUS = [
 ] as const;
 
 /** What `forge create my-app --yes` really produces today; the hero shows it instead of invented copy. */
-const HERO_RUN = generateProject({ name: "my-app", ...DEFAULTS, addons: [...DEFAULTS.addons] });
+const HERO_RUN = generateProject({
+  name: "my-app",
+  ...DEFAULTS,
+  addons: [...DEFAULTS.addons],
+});
 
 export default function Home() {
   return (
     <>
+      <JsonLd data={softwareJsonLd()} />
       <section className="relative overflow-hidden">
         <Container className="grid grid-cols-[minmax(0,1fr)] items-center gap-10 py-16 sm:py-24 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
           <div className="flex flex-col gap-6">
@@ -90,13 +100,14 @@ export default function Home() {
             </Display>
             <Lead className="max-w-xl">
               Pick a production stack once, from the terminal or the browser. Defied Forge checks every combination with
-              a single schema and generates the project. Every combination is built and served in CI every week.
+              a single schema and generates the project. A build matrix builds and serves stacks in the CI every night.
             </Lead>
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center lg:flex-col lg:items-start xl:flex-row xl:items-center">
               <CommandBox
-                command="npx @defied/forge-cli create my-app"
+                command="npx --yes @defied/forge-cli create my-app"
                 label="Create command"
-                className="sm:min-w-88"
+                className="sm:min-w-112"
+                wrap
               />
               <Link
                 href="/new"
@@ -119,7 +130,7 @@ export default function Home() {
         eyebrow="The problem"
         title={
           <>
-            Six things every project needs, <Accent italic>none</Accent> of them your product
+            Six things every project needs, <Accent italic>none</Accent> of them are your product
           </>
         }
         description="Teams lose their first weeks wiring the same infrastructure. It is never the part customers pay for."
