@@ -10,7 +10,8 @@ forge generate [target] [options]
 Reads `forge.json` (version `1`), validates it with the same schema and rules as `forge create`, and writes the project into
 `target`: a missing or empty folder. With no `target`, the folder is named after the `name` in `forge.json`. It never prompts.
 
-The same `forge.json` and CLI version always produce the same files, byte for byte.
+The same `forge.json` and CLI version always produce the same files, byte for byte. When another release of Forge wrote
+the file, `forge generate` says that some files may differ from the original project and generates it anyway.
 
 ## Options
 

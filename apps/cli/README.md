@@ -48,8 +48,8 @@ npx @defied/forge-cli create shop --yes --db sqlite-drizzle --pm bun
 
 ## forge.json
 
-Every project records its stack in `forge.json` (format version 1). `forge generate` rebuilds the same project from
-it into an empty folder:
+Every project records its stack in `forge.json` (format version 1). `forge generate` rebuilds the project from
+it into an empty folder. Another release of Forge may write some files differently, and says so:
 
 ```bash
 npx @defied/forge-cli generate copy --config shop/forge.json

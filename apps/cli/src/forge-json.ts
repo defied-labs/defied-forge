@@ -3,15 +3,45 @@ import { VERSION } from "./meta.js";
 
 /**
  * forge.json v1 is a public format (defined in @defied-forge/stack-config, published as a JSON Schema on the site):
- * `forge generate` reads back what `forge create` wrote. Any change to its shape needs a version bump and a migration.
+ * `forge generate` reads back what `forge create` wrote. What may change within a version is said there.
  */
 export const CONFIG_FILE = "forge.json";
 export { FORGE_JSON_VERSION };
 /** Far above any real config; stops a huge file from being read into memory. */
 export const MAX_FORGE_JSON_BYTES = 64 * 1024;
 
+const GENERATOR_PREFIX = "@defied/forge-cli@";
+
 export function forgeJson(config: ProjectConfig): string {
-  return `${JSON.stringify({ version: FORGE_JSON_VERSION, generator: `@defied/forge-cli@${VERSION}`, ...config }, null, 2)}\n`;
+  return `${JSON.stringify({ version: FORGE_JSON_VERSION, generator: `${GENERATOR_PREFIX}${VERSION}`, ...config }, null, 2)}\n`;
+}
+
+/** What a forge.json says: the stack, and the Forge version that wrote it when `generator` names one. */
+export type ForgeFile = Readonly<{ config: ProjectConfig; writer?: string }>;
+
+const RELEASE = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
+
+/** The version in `generator`, only when it is a plain release of this CLI: the file may come from anyone. */
+function writerVersion(generator: string | undefined): string | undefined {
+  if (!generator?.startsWith(GENERATOR_PREFIX)) return undefined;
+  const version = generator.slice(GENERATOR_PREFIX.length);
+  return RELEASE.test(version) ? version : undefined;
+}
+
+/**
+ * What to tell someone whose forge.json was written by another Forge version: releases generate different files from the
+ * same config. Undefined when there is nothing to compare. It never suggests running the old version: a file claiming
+ * one could lead to a release with known problems.
+ */
+export function writerWarning(writer: string | undefined, current: string = VERSION): string | undefined {
+  const written = RELEASE.exec(writer ?? "");
+  const running = RELEASE.exec(current);
+  if (!written || !running) return undefined;
+  const difference = [1, 2, 3].map((part) => Number(written[part]) - Number(running[part])).find((step) => step !== 0);
+  if (difference === undefined) return undefined;
+  return difference > 0
+    ? `${CONFIG_FILE} was written by Forge ${writer}, newer than this one (${current}). Update Forge to get the same files.`
+    : `${CONFIG_FILE} was written by Forge ${writer}, this is ${current}: some files may differ from the original project.`;
 }
 
 const NAMED_ESCAPES: Readonly<Record<string, string>> = { "\n": "\\n", "\r": "\\r", "\t": "\\t" };
@@ -37,12 +67,12 @@ function visibleControls(text: string): string {
 }
 
 /** Validates forge.json text: JSON, then version 1 (with a clear message), then the full strict v1 schema and its rules. */
-export function parseForgeJson(text: string): Result<ProjectConfig> {
+export function parseForgeJson(text: string): Result<ForgeFile> {
   const result = parseUnsafe(text);
   return result.ok ? result : { ok: false, errors: result.errors.map(visibleControls) };
 }
 
-function parseUnsafe(text: string): Result<ProjectConfig> {
+function parseUnsafe(text: string): Result<ForgeFile> {
   let data: unknown;
   try {
     // Windows PowerShell 5 writes UTF-8 with a BOM.
@@ -55,15 +85,18 @@ function parseUnsafe(text: string): Result<ProjectConfig> {
   }
   const { version } = data as Record<string, unknown>;
   if (version !== FORGE_JSON_VERSION) {
+    const update = Number.isInteger(version) && Number(version) > FORGE_JSON_VERSION ? " Update Forge to read it." : "";
     return {
       ok: false,
-      errors: [`${CONFIG_FILE} has version ${JSON.stringify(version)}; this CLI reads version ${FORGE_JSON_VERSION}.`],
+      errors: [
+        `${CONFIG_FILE} has version ${JSON.stringify(version)}; this CLI reads version ${FORGE_JSON_VERSION}.${update}`,
+      ],
     };
   }
   const parsed = forgeJsonSchema.safeParse(data);
   if (parsed.success) {
-    const { version: _version, generator: _generator, ...config } = parsed.data;
-    return { ok: true, value: config };
+    const { $schema: _schema, version: _version, generator, ...config } = parsed.data;
+    return { ok: true, value: { config, writer: writerVersion(generator) } };
   }
   return {
     ok: false,

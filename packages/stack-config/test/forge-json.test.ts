@@ -33,6 +33,11 @@ describe("forge.json v1", () => {
     expect(forgeJsonSchema.safeParse({ ...valid, ui: "chakra" }).success).toBe(false);
   });
 
+  it("accepts a $schema link, as text only", () => {
+    expect(forgeJsonSchema.safeParse({ $schema: "https://example.com/forge-v1.json", ...valid }).success).toBe(true);
+    expect(forgeJsonSchema.safeParse({ $schema: 1, ...valid }).success).toBe(false);
+  });
+
   it.each([
     ["another version", { ...valid, version: 2 }],
     ["an unknown key", { ...valid, extra: true }],
@@ -52,20 +57,18 @@ describe("forge.json v1", () => {
     };
     expect(schema.title).toBe("forge.json (version 1)");
     expect(schema.additionalProperties).toBe(false);
-    expect(schema.required).toEqual(
-      expect.arrayContaining([
-        "version",
-        "name",
-        "layout",
-        "backend",
-        "database",
-        "auth",
-        "addons",
-        "lint",
-        "packageManager",
-      ]),
-    );
-    expect(schema.required).not.toContain("generator");
+    // Exact: what forge.json may leave out ($schema, generator, ui) is optional for editors too.
+    expect([...schema.required].sort()).toEqual([
+      "addons",
+      "auth",
+      "backend",
+      "database",
+      "layout",
+      "lint",
+      "name",
+      "packageManager",
+      "version",
+    ]);
     expect(schema.properties.version?.const).toBe(FORGE_JSON_VERSION);
     expect(schema.properties.backend?.enum).toEqual([...BACKENDS]);
     expect(schema.properties.lint?.enum).toEqual([...LINTERS]);

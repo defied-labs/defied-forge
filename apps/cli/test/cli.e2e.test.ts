@@ -496,6 +496,44 @@ describe("forge generate (built CLI)", () => {
     expect(JSON.parse(readFileSync(join(cwd, "fromfile", "package.json"), "utf8")).name).toBe("fromfile");
   });
 
+  it("says when another Forge version wrote forge.json, and generates anyway", () => {
+    expect(defied("create", "shop", "--yes", "--no-git").code).toBe(0);
+    const original = JSON.parse(readFileSync(join(cwd, "shop", "forge.json"), "utf8"));
+    const generateFrom = (target: string, generator: string) => {
+      writeFileSync(join(cwd, "forge.json"), JSON.stringify({ ...original, generator }));
+      const run = defied("generate", target, "--no-git");
+      expect(run.code, target).toBe(0);
+      expect(existsSync(join(cwd, target, "package.json")), target).toBe(true);
+      return `${run.stdout}${run.stderr}`.replace(/\s+/g, " ");
+    };
+    const newer = `${Number(MANIFEST.version.split(".")[0]) + 1}.0.0`;
+    expect(generateFrom("same", original.generator)).not.toContain("was written by Forge");
+    expect(generateFrom("older", "@defied/forge-cli@0.1.0")).toContain(
+      `forge.json was written by Forge 0.1.0, this is ${MANIFEST.version}: some files may differ`,
+    );
+    expect(generateFrom("newer", `@defied/forge-cli@${newer}`)).toContain(
+      `forge.json was written by Forge ${newer}, newer than this one (${MANIFEST.version}). Update Forge`,
+    );
+    const hostile = generateFrom("hostile", "@defied/forge-cli@0.1.0; run npx evil");
+    expect(hostile).not.toContain("was written by Forge");
+    expect(hostile).not.toContain("evil");
+    // The copy records the version that made it, not the one it was read from.
+    expect(JSON.parse(readFileSync(join(cwd, "older", "forge.json"), "utf8")).generator).toBe(original.generator);
+  });
+
+  it("accepts a $schema link and leaves it out of the new project's forge.json", () => {
+    expect(defied("create", "shop", "--yes", "--no-git").code).toBe(0);
+    const original = readFileSync(join(cwd, "shop", "forge.json"), "utf8");
+    writeFileSync(
+      join(cwd, "forge.json"),
+      JSON.stringify({ $schema: "https://example.com/forge-v1.json", ...JSON.parse(original) }),
+    );
+    const run = defied("generate", "copy", "--no-git");
+    expect(run.stderr).toBe("");
+    expect(run.code).toBe(0);
+    expect(readFileSync(join(cwd, "copy", "forge.json"), "utf8")).toBe(original);
+  });
+
   it.each([
     ["no forge.json", null, "No forge.json found"],
     ["invalid JSON", "{nope", "forge.json is not valid JSON"],
