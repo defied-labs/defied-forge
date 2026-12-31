@@ -1,5 +1,51 @@
 # @defied/forge-cli
 
+## 0.2.1
+
+### Patch Changes
+
+- ddeab97: Better Auth projects, three fixes around email addresses:
+
+  - A GitHub or Google account whose email isn't verified there no longer gets an account in the app. Anyone could hold your address that way, and their GitHub sign-in still opened the account after you took it back with a password reset. Accounts that already exist keep signing in, so in a deployed app look for two kinds of users: those with `email_verified` false and a GitHub or Google account, and those whose GitHub or Google account is older than their password (`created_at` in `account`). The second kind are mostly people who added a password with a reset, but it is also what an account taken back from someone else looks like. If you added other providers, check that they say when an email is verified: those that never do get no new users.
+  - A password reset link always opens `/reset-password`. Whoever asked for the link could choose another page or an error page, and three such requests every 10 minutes left the owner of an address without a link that worked.
+  - The limit of 30 verification emails is for each 10-minute window. It counted every email since the last 10-minute pause, so an app with steady sign-ups stopped sending verification links for a while after 30 of them.
+
+- ffe3aa8: Generated ignore files no longer hide your own files. `.gitignore` skips `dist`, `out` and `coverage` only where a build or a test run writes them, so a page at `src/app/out` is committed; `.dockerignore` does the same for `dist`. Biome and Prettier skip the UI library's files only in the web app, so `apps/api/src/lib/utils.ts` is checked.
+- 59a048a: Better Auth projects, `dev`:
+
+  - The dev server no longer inspects each auth request or takes over the second loopback address. Two protections stay: `dev` listens on this machine only (`next dev -H localhost`), and it refuses to start when `BETTER_AUTH_URL` isn't on localhost.
+  - So `next dev -H <address>` now starts, and a tunnel pointed at the dev server is no longer refused. Don't use one: rate limiting is off under `dev`.
+  - The README says how to sign in from a phone, Codespaces or a remote machine. It also corrects the command that opens the dev server from a phone: with `-H 0.0.0.0`, which it suggested before, Next.js 16 blocks part of the page and its buttons do nothing.
+
+- fb09b54: Better Auth projects, emails:
+
+  - A flood of sign-ups can no longer stop password resets. The limit on what the app mails (30 emails per 10 minutes) was one for all emails, so 30 sign-ups were enough. It now counts verification links only; reset links keep their limits per address and per IP (3 per 10 minutes).
+  - One client IP can sign up 5 times per 10 minutes. It was 3 per 10 seconds. If many of your users share an IP, raise it in `customRules` in `src/lib/auth.ts`.
+  - A deployed app without `RESEND_API_KEY` no longer writes verification links to its log, as already for reset links: it sends nothing. At startup it warns that nobody can verify an address, so nobody who signs up with a password can sign in. On localhost the links are still printed.
+
+- c830dbe: `forge generate` says when another version of Forge wrote `forge.json`: some files may differ from the original project. It generates the project anyway. A file with a newer format version is still refused, and the message now says to update Forge.
+
+  `forge.json` may have a `$schema` key, so editors can check it against the published JSON Schema. That schema no longer lists `ui` as required: the CLI never did.
+
+- 9773589: Better Auth projects: the dev server refuses auth requests from other websites also when `TEST` is set in its environment, as it is when Vitest starts it. Better Auth turns that check off there by default. Production builds already refused them.
+- 71f154d: Fixes for `git` and `--install` after a project is written:
+
+  - Run from the home folder, `forge create` finds npm, pnpm, bun, volta and nvm installs below it again, and from a drive's root (`C:\`, `/`) it finds git and the package manager. 0.2.0 ignored every PATH entry below the folder it ran in. A `git` or package manager in that folder itself, in the new project, or in a `node_modules` below or above them still never runs.
+  - A project path too long for Windows to start a program in is reported as that, not as "pnpm was not found" or "git was not found".
+  - `--install` is no longer skipped because of a plain `package.json` in a folder above the project: only below a workspace root (`workspaces` in `package.json`, or `pnpm-workspace.yaml`).
+  - On Windows, a git hook that runs past the time limit is stopped together with the shell programs it is running, such as `sleep` or `npx`. Before, those kept running.
+  - On Windows, `--install` in a network folder (`\\server\share`) with a package manager that is a `.cmd` file (npm, pnpm) says it can't run there. It ran the install in `C:\Windows` before, and could report success.
+
+- 4b026ef: Better Auth projects: a profile update whose name or image isn't text is refused with a 422. It used to reach the database and answer with a server error.
+- 4b026ef: Projects with Postgres and Docker give the database role the app uses a random password of its own (it was `app`). `.env.example` now lists both database passwords, empty, so whoever clones the project knows what to fill in before `docker compose up`.
+- 4b026ef: The generated README describes the project you chose: paths under `apps/web` in a monorepo, and the API server, the database, the Docker services, the CI steps and the tests only when the project has them. AGENTS.md says when CI runs (pushes to `main` and pull requests), and `.gitignore` covers `coverage/`.
+- 8312092: Better Auth projects, account takeover fixed: someone could register your email address with a password of their own and wait. As soon as you opened the verification email, their password signed in to a verified account in your name.
+
+  - The emailed link now opens the sign-in page, and the address is verified only when that account's password is entered there. Better Auth's `/verify-email` endpoint, which needs only the link, is off.
+  - An account nobody verified is deleted after 24 hours, so its address can sign up again, or sign in with GitHub or Google. Accounts with a session or a GitHub/Google sign-in are never deleted.
+
+  Projects you already created don't change by themselves. In one created with 0.2.0, a password reset takes such an account back until you copy the change over. In one created with 0.1.x, where emails aren't verified at all, don't copy the deletion (`unverified-accounts.ts`) unless you first mark your existing users as verified: it would delete them.
+
 ## 0.2.0
 
 ### Minor Changes
